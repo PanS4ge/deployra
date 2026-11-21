@@ -29,7 +29,14 @@
             </a>
           </div>
         </td>
-        <td class="mono small" style="white-space: pre-wrap; word-break: break-word">{{ h.html }}</td>
+        <td class="mono small" style="white-space: pre-wrap; word-break: break-word">
+          {% if h.is_json %}
+          <button type="button" class="btn icon sm ghost" onclick="toggleJsonLine(this)" title="Formatuj JSON" style="float: right; margin-left: 6px; padding: 2px 5px; font-size: 0.75rem; border: 1px solid var(--border)">
+            <i class="bi bi-braces"></i>
+          </button>
+          {% endif %}
+          <span class="log-text">{{ h.html }}</span>
+        </td>
       </tr>
     {% endfor %}
     </tbody>

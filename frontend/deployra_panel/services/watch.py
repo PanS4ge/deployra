@@ -184,8 +184,54 @@ async def task_failed(panel: Any, task: dict, status: str, output: str) -> None:
                        output=(output or "")[-800:]), "err"))  # fmt: skip
 
 
+# --- ochrona przed pętlą awarii (CrashLoop) --------------------------------------------------------
+
+
+async def crash_loops(panel: Any) -> None:
+    """Wykrywa kontenery w pętli awarii (stan 'restarting' lub pętla crash-loop) na węzłach."""
+    config = alerts.settings(panel).get("container_crash_loop") or {}
+    if not config.get("enabled", True):
+        return
+
+    nodes = panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired'")
+    for node in nodes:
+        client = panel.node_client(node)
+        if not client:
+            continue
+        try:
+            containers = await asyncio.wait_for(client.get("/api/containers"), 10)
+        except Exception:  # noqa: BLE001
+            continue
+
+        for c in containers or []:
+            cid = str(c.get("Id", ""))[:12]
+            if not cid:
+                continue
+            name = (c.get("Names") or [""])[0].lstrip("/") or cid
+            target_id = abs(hash(f"{node['id']}:{cid}")) % 100000000
+            full_name = f"{node['name']} · {name}"
+            state = c.get("State") or ""
+            is_restarting = False
+            if isinstance(state, str):
+                is_restarting = state.lower() == "restarting"
+            elif isinstance(state, dict):
+                is_restarting = bool(state.get("Restarting")) or str(state.get("Status", "")).lower() == "restarting"
+
+            bad = is_restarting
+            await _set(
+                panel,
+                "container_crash_loop",
+                "container",
+                target_id,
+                full_name,
+                bad,
+                t("alerts.text.container_crash_loop", name=full_name),
+                t("alerts.ok.container_crash_loop", name=full_name),
+            )
+
+
 async def tick(panel: Any, hourly: bool) -> None:
-    for check in ([gateways, panel_backup] + ([certificates] if hourly else [])):
+    for check in ([gateways, panel_backup, crash_loops] + ([certificates] if hourly else [])):
         try:
             await check(panel)
         except Exception as exc:  # noqa: BLE001 — jedna kontrola nie zatrzymuje pozostałych

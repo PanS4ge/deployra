@@ -1,0 +1,231 @@
+"""Katalog aplikacji (App Store / Marketplace) — instalacja 1 kliknięciem z wolumenami i automatycznym proxy SSL."""
+
+from __future__ import annotations
+
+import re
+import secrets
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import ValidationError
+
+from deployra_common import envfile
+from deployra_common.schemas import AppSource, AppSpec, VolumeMount
+
+from ..context import Panel, get_panel
+from ..deps import current_user, require
+from ..i18n import t
+from ..permissions import Permission
+from ..services import deploy, resources
+from ..web import redirect, render, toast
+
+router = APIRouter(dependencies=[Depends(current_user)])
+
+CATEGORIES = [
+    ("all", "marketplace.category_all", "grid"),
+    ("security", "marketplace.category_security", "shield-lock"),
+    ("productivity", "marketplace.category_productivity", "briefcase"),
+    ("monitoring", "marketplace.category_monitoring", "activity"),
+    ("analytics", "marketplace.category_analytics", "bar-chart"),
+    ("database", "marketplace.category_database", "database"),
+    ("cms", "marketplace.category_cms", "journal-richtext"),
+    ("media", "marketplace.category_media", "film"),
+    ("games", "marketplace.category_games", "controller"),
+]
+
+
+def slugify(text: str) -> str:
+    table = str.maketrans("ąćęłńóśźż", "acelnoszz")
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower().translate(table)).strip("-")
+    return slug[:40].strip("-") or "app"
+
+
+def _lines(text: str) -> list[str]:
+    return [line.strip() for line in (text or "").splitlines() if line.strip() and not line.strip().startswith("#")]
+
+
+def _volumes(text: str) -> list[VolumeMount]:
+    out = []
+    for line in _lines(text):
+        source, sep, target = line.rpartition(":")
+        ro = False
+        if target in ("ro", "rw") and ":" in source:
+            ro, (source, _, target) = target == "ro", source.rpartition(":")
+        if not sep:
+            raise ValueError(t("msg.bad_volume", line=line))
+        out.append(VolumeMount(source=source, target=target, read_only=ro))
+    return out
+
+
+@router.get("/apps/marketplace")
+@router.get("/marketplace")
+def marketplace_list(
+    request: Request,
+    category: str = "all",
+    q: str = "",
+    panel: Panel = Depends(get_panel),
+):
+    all_templates = panel.plugins.app_templates()
+    query = (q or "").strip().lower()
+
+    filtered = []
+    for tpl in all_templates:
+        tpl_cat = tpl.get("category", "general")
+        if category != "all" and tpl_cat != category:
+            continue
+        if query:
+            name_match = query in str(tpl.get("name", "")).lower()
+            desc_match = query in str(tpl.get("description", "")).lower()
+            key_match = query in str(tpl.get("key", "")).lower()
+            if not (name_match or desc_match or key_match):
+                continue
+        filtered.append(tpl)
+
+    nodes = panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired' ORDER BY name")
+    settings = panel.db.settings()
+
+    return render(
+        request,
+        "apps/marketplace.html",
+        title=t("marketplace.title"),
+        templates=filtered,
+        total_count=len(all_templates),
+        categories=CATEGORIES,
+        current_category=category,
+        q=q,
+        nodes=nodes,
+        base_domain=settings.get("base_domain", ""),
+        has_gateway=bool(panel.gateway()),
+    )
+
+
+@router.get("/apps/marketplace/{template_key:path}/install")
+@router.get("/marketplace/{template_key:path}/install")
+def marketplace_install_view(
+    request: Request,
+    template_key: str,
+    panel: Panel = Depends(get_panel),
+    user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT)),
+):
+    prefill = panel.plugins.app_template(template_key)
+    if not prefill:
+        raise HTTPException(404, t("msg.no_template"))
+
+    nodes = panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired' ORDER BY name")
+    free = {n["id"]: resources.node_free(n["id"]) for n in nodes}
+    settings = panel.db.settings()
+
+    return render(
+        request,
+        "apps/marketplace_install.html",
+        title=t("marketplace.configure_install", name=prefill["name"]),
+        template=prefill,
+        template_key=template_key,
+        nodes=nodes,
+        free=free,
+        base_domain=settings.get("base_domain", ""),
+        has_gateway=bool(panel.gateway()),
+    )
+
+
+@router.post("/apps/marketplace/{template_key:path}/install")
+@router.post("/marketplace/{template_key:path}/install")
+async def marketplace_install_submit(
+    request: Request,
+    template_key: str,
+    panel: Panel = Depends(get_panel),
+    user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT)),
+):
+    prefill = panel.plugins.app_template(template_key)
+    if not prefill:
+        return toast(t("msg.no_template"), "err", status=404)
+
+    form = await request.form()
+    name = str(form.get("name") or prefill["name"]).strip()[:60]
+    base_slug = slugify(str(form.get("slug") or name))
+
+    # Generowanie unikalnego sluga w razie duplikatu
+    slug = base_slug
+    counter = 1
+    while panel.db.get("apps", slug, key="slug"):
+        counter += 1
+        slug = f"{base_slug}-{counter}"
+
+    node_id = int(form.get("node_id") or 0)
+    node = panel.node(node_id)
+    if not node or node["status"] != "paired":
+        return toast(t("msg.pick_paired_node"), "err", status=400)
+
+    # Przygotowanie domen dla Proxy Host i SSL
+    domains_raw = str(form.get("domains") or "").strip()
+    domains = [d.lower() for d in _lines(domains_raw.replace(",", "\n"))]
+
+    force_ssl = bool(form.get("force_ssl", True))
+    options = {
+        "https": bool(domains),
+        "force_ssl": force_ssl,
+        "dns": bool(form.get("dns")),
+    }
+
+    # Zmienne środowiskowe z formularza lub z szablonu
+    env_text = str(form.get("env") or prefill.get("env", ""))
+    try:
+        env, scopes = envfile.parse(env_text)
+    except ValueError:
+        env, scopes = {}, {}
+
+    # Wolumeny
+    volumes_text = str(form.get("volumes") or prefill.get("volumes", ""))
+    try:
+        volumes = _volumes(volumes_text)
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+
+    # Źródło (obraz lub compose)
+    src_data = prefill["source"]
+    if src_data.get("kind") == "compose":
+        source = AppSource(
+            kind="compose",
+            compose=src_data.get("compose", ""),
+            expose_service=src_data.get("expose_service") or None,
+        )
+    else:
+        source = AppSource(
+            kind="image",
+            image=src_data.get("image", ""),
+        )
+
+    try:
+        spec = AppSpec(
+            slug=slug,
+            source=source,
+            container_port=prefill.get("container_port"),
+            env=env,
+            env_scopes=scopes,
+            volumes=volumes,
+            memory_mb=prefill.get("memory_mb"),
+            domains=domains,
+            zero_downtime=False,
+        )
+        app_id = deploy.create_app_row(panel, name, node["id"], spec, options)
+    except (ValidationError, ValueError) as exc:
+        err_msg = str(exc)
+        if isinstance(exc, ValidationError):
+            err_msg = "\n".join(f"{e['msg']}" for e in exc.errors())
+        return toast(err_msg, "err", status=400)
+
+    # Specjalna obsługa Minecraft Paper (auto-pair code)
+    if spec.env.get("DEPLOYRA_PAIR_CODE") == "auto":
+        from .minecraft import panel_url
+        from ..services import minecraft
+
+        _, code = minecraft.create(panel, name or slug, app_id)
+        spec.env.update(DEPLOYRA_PAIR_CODE=code, DEPLOYRA_PANEL_URL=panel_url(request, panel))
+        panel.db.update("apps", app_id, spec=deploy.store(panel, spec, options))
+
+    app = panel.db.get("apps", app_id)
+    job = panel.jobs.start("deploy", f"Deploy {slug}", lambda j: deploy.run(panel, j, app_id))
+    panel.db.update("apps", app_id, last_job=job.id)
+    panel.notify(t("msg.notify_deploying", user=user["email"], slug=slug, node=node["name"]))
+
+    return redirect(request, f"/apps/{app_id}?job={job.id}")

@@ -91,7 +91,8 @@
       "node_ram": "RAM {value}%",
       "cert_expiring": "Certyfikat odnowiony",
       "gateway_offline": "Bramka znów odpowiada",
-      "tunnel_peer_offline": "Bramka brzegowa znów połączona"
+      "tunnel_peer_offline": "Bramka brzegowa znów połączona",
+      "container_crash_loop": "Kontener ustabilizowany / przestał restartować"
     },
     "resolved": "minął",
     "resolved_title": "{name}: wróciło do normy",
@@ -119,7 +120,8 @@
       "panel_backup_failed": "Kopia stanu panelu nie wyszła",
       "gateway_offline": "Bramka nie odpowiada",
       "tunnel_peer_offline": "Bramka brzegowa bez połączenia z hubem",
-      "volume_backup_failed": "Kopia wolumenów nie wyszła"
+      "volume_backup_failed": "Kopia wolumenów nie wyszła",
+      "container_crash_loop": "Kontener: pętla awarii (CrashLoop)"
     },
     "rule_column": "Reguła",
     "rules": "Reguły",
@@ -137,7 +139,8 @@
       "cert_expiring": "Wygasa za {days} dni (próg {threshold}). Odnowienie zwykle odbywa się samo — sprawdź DNS i port 80 na bramce.",
       "task_failed": "Status: {status}\n{output}",
       "gateway_offline": "API bramki nie odpowiada od ponad {minutes} min.",
-      "tunnel_peer_offline": "Bramka brzegowa nie zrobiła handshake'u WireGuard z hubem od ponad {minutes} min — strony przez nią mogą nie działać."
+      "tunnel_peer_offline": "Bramka brzegowa nie zrobiła handshake'u WireGuard z hubem od ponad {minutes} min — strony przez nią mogą nie działać.",
+      "container_crash_loop": "Kontener {name} znajduje się w pętli awarii (stan restarting). Sprawdź logi kontenera."
     },
     "threshold": "Próg",
     "title": {
@@ -163,7 +166,8 @@
       "panel_backup_failed": "{name}: kopia stanu panelu nie wyszła",
       "gateway_offline": "{name}: bramka nie odpowiada",
       "tunnel_peer_offline": "{name}: brak połączenia z hubem",
-      "volume_backup_failed": "{name}: kopia wolumenów nie wyszła"
+      "volume_backup_failed": "{name}: kopia wolumenów nie wyszła",
+      "container_crash_loop": "{name}: pętla awarii (CrashLoop)"
     }
   },
   "analytics": {
@@ -1058,7 +1062,35 @@
     "dns": "DNS",
     "map": "Mapa",
     "security": "Podatności",
-    "databases": "Bazy danych"
+    "databases": "Bazy danych",
+    "marketplace": "App Store"
+  },
+  "marketplace": {
+    "title": "App Store",
+    "subtitle": "Katalog gotowych aplikacji do uruchomienia 1 kliknięciem z wolumenami i automatycznym proxy SSL",
+    "search": "Szukaj aplikacji...",
+    "category_all": "Wszystkie",
+    "category_security": "Bezpieczeństwo",
+    "category_productivity": "Produktywność",
+    "category_monitoring": "Monitoring",
+    "category_analytics": "Analityka",
+    "category_database": "Bazy danych",
+    "category_cms": "CMS i blog",
+    "category_media": "Media",
+    "category_games": "Gry",
+    "install": "Zainstaluj",
+    "one_click_install": "1-Click Deploy",
+    "configure_install": "Zainstaluj aplikację: {name}",
+    "node_label": "Węzeł docelowy",
+    "domain_label": "Domena (opcjonalnie)",
+    "domain_hint": "Jeśli podasz domenę (np. vault.twojadomena.pl), Deployra automatycznie utworzy Proxy Host i wygeneruje certyfikat SSL.",
+    "force_ssl": "Wymuś bezpieczne połączenie HTTPS",
+    "installed_success": "Rozpoczęto instalację {name} na węźle {node}",
+    "port_hint": "Port kontenera: {port}",
+    "ram_hint": "Zalecany RAM: {ram} MB",
+    "volumes_hint": "Wolumeny:",
+    "empty": "Brak aplikacji spełniających kryteria wyszukiwania",
+    "wizard_custom": "Zaawansowany kreator"
   },
   "networks": {
     "delete_confirm": "Usunąć sieć {name}?",

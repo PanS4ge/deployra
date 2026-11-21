@@ -1,26 +1,17 @@
 {
   "id": "apps-catalog",
   "name": {"pl": "Katalog aplikacji", "en": "App catalog"},
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Deployra",
   "description": {
-    "pl": "Szablony popularnych aplikacji w kreatorze",
-    "en": "Popular app templates for the wizard"
+    "pl": "Szablony popularnych aplikacji w kreatorze i App Store",
+    "en": "Popular app templates for the wizard and App Store"
   },
   "app_templates": [
     {
-      "id": "uptime-kuma",
-      "name": "Uptime Kuma",
-      "description": {"pl": "Monitoring stron i usług z ładnymi statusami", "en": "Website and service monitoring with status pages"},
-      "icon": "activity",
-      "image": "louislam/uptime-kuma:1",
-      "container_port": 3001,
-      "volumes": ["uptime-kuma:/app/data"],
-      "memory_mb": 256
-    },
-    {
       "id": "vaultwarden",
       "name": "Vaultwarden",
+      "category": "security",
       "description": {"pl": "Lekki serwer haseł zgodny z Bitwarden", "en": "Lightweight Bitwarden-compatible password server"},
       "icon": "key",
       "image": "vaultwarden/server:latest",
@@ -30,20 +21,44 @@
       "memory_mb": 128
     },
     {
-      "id": "gitea",
-      "name": "Gitea",
-      "description": {"pl": "Własny GitHub: repozytoria, PR-y, issue", "en": "Self-hosted GitHub: repositories, PRs, issues"},
-      "icon": "git",
-      "image": "gitea/gitea:latest",
-      "container_port": 3000,
-      "env": {"USER_UID": "1000", "USER_GID": "1000"},
-      "volumes": ["gitea:/data"],
+      "id": "nextcloud",
+      "name": "Nextcloud",
+      "category": "productivity",
+      "description": {"pl": "Prywatna chmura: pliki, kalendarz, kontakty i biuro", "en": "Private cloud: files, calendar, contacts, and office"},
+      "icon": "cloud",
+      "image": "nextcloud:apache",
+      "container_port": 80,
+      "env": {"SQLITE_DATABASE": "nextcloud"},
+      "volumes": ["nextcloud-data:/var/www/html"],
+      "memory_mb": 512
+    },
+    {
+      "id": "uptime-kuma",
+      "name": "Uptime Kuma",
+      "category": "monitoring",
+      "description": {"pl": "Monitoring stron i usług z ładnymi statusami", "en": "Website and service monitoring with status pages"},
+      "icon": "activity",
+      "image": "louislam/uptime-kuma:1",
+      "container_port": 3001,
+      "volumes": ["uptime-kuma:/app/data"],
+      "memory_mb": 256
+    },
+    {
+      "id": "plausible",
+      "name": "Plausible Analytics",
+      "category": "analytics",
+      "description": {"pl": "Lekka, prywatna analityka stron internetowych (zgodna z RODO)", "en": "Lightweight, privacy-friendly web analytics (GDPR compliant)"},
+      "icon": "bar-chart",
+      "image": "ghcr.io/plausible/community-edition:latest",
+      "container_port": 8000,
+      "env": {"BASE_URL": "http://localhost:8000", "SECRET_KEY_BASE": "${RANDOM}"},
       "memory_mb": 256
     },
     {
       "id": "n8n",
       "name": "n8n",
-      "description": {"pl": "Automatyzacje i integracje bez kodu", "en": "No-code automations and integrations"},
+      "category": "productivity",
+      "description": {"pl": "Automatyzacje i integracje procesów bez kodu", "en": "No-code workflow automations and integrations"},
       "icon": "diagram-2",
       "image": "n8nio/n8n:latest",
       "container_port": 5678,
@@ -52,9 +67,68 @@
       "memory_mb": 512
     },
     {
+      "id": "ghost",
+      "name": "Ghost",
+      "category": "cms",
+      "description": {"pl": "Nowoczesna platforma do blogowania i publikacji newsletterów", "en": "Modern blogging and publishing platform"},
+      "icon": "journal-richtext",
+      "image": "ghost:5-alpine",
+      "container_port": 2368,
+      "env": {"NODE_ENV": "production"},
+      "volumes": ["ghost-content:/var/lib/ghost/content"],
+      "memory_mb": 256
+    },
+    {
+      "id": "jellyfin",
+      "name": "Jellyfin",
+      "category": "media",
+      "description": {"pl": "System domowego kina i streamingu filmów, seriali oraz muzyki", "en": "Home media system for movies, TV shows, and music streaming"},
+      "icon": "film",
+      "image": "jellyfin/jellyfin:latest",
+      "container_port": 8096,
+      "volumes": ["jellyfin-config:/config", "jellyfin-cache:/cache"],
+      "memory_mb": 512
+    },
+    {
+      "id": "postgres",
+      "name": "PostgreSQL 16",
+      "category": "database",
+      "description": {"pl": "Wydajna relacyjna baza danych SQL", "en": "High performance relational SQL database"},
+      "icon": "database",
+      "image": "postgres:16-alpine",
+      "container_port": 5432,
+      "env": {"POSTGRES_USER": "deployra", "POSTGRES_PASSWORD": "${RANDOM}", "POSTGRES_DB": "deployra"},
+      "volumes": ["postgres-data:/var/lib/postgresql/data"],
+      "memory_mb": 256
+    },
+    {
+      "id": "redis",
+      "name": "Redis 7",
+      "category": "database",
+      "description": {"pl": "Szybki magazyn klucz-wartość w pamięci RAM do cache i kolejek", "en": "Fast in-memory key-value data store for cache and queues"},
+      "icon": "lightning-charge",
+      "image": "redis:7-alpine",
+      "container_port": 6379,
+      "volumes": ["redis-data:/data"],
+      "memory_mb": 128
+    },
+    {
+      "id": "gitea",
+      "name": "Gitea",
+      "category": "productivity",
+      "description": {"pl": "Własny GitHub: repozytoria git, PR-y, issue i wiki", "en": "Self-hosted GitHub: repositories, PRs, issues, and wiki"},
+      "icon": "git",
+      "image": "gitea/gitea:latest",
+      "container_port": 3000,
+      "env": {"USER_UID": "1000", "USER_GID": "1000"},
+      "volumes": ["gitea:/data"],
+      "memory_mb": 256
+    },
+    {
       "id": "grafana",
       "name": "Grafana",
-      "description": {"pl": "Wykresy i dashboardy", "en": "Charts and dashboards"},
+      "category": "monitoring",
+      "description": {"pl": "Wykresy, panele metryk i wizualizacje danych", "en": "Charts, metric dashboards, and data visualization"},
       "icon": "graph-up",
       "image": "grafana/grafana-oss:latest",
       "container_port": 3000,
@@ -65,7 +139,8 @@
     {
       "id": "filebrowser",
       "name": "File Browser",
-      "description": {"pl": "Pliki serwera w przeglądarce", "en": "Server files in the browser"},
+      "category": "productivity",
+      "description": {"pl": "Zarządzanie plikami serwera przez przeglądarkę", "en": "Server files management via web browser"},
       "icon": "folder2-open",
       "image": "filebrowser/filebrowser:latest",
       "container_port": 80,
@@ -75,6 +150,7 @@
     {
       "id": "wordpress",
       "name": "WordPress",
+      "category": "cms",
       "description": {"pl": "WordPress + MariaDB (docker-compose)", "en": "WordPress + MariaDB (docker-compose)"},
       "icon": "wordpress",
       "kind": "compose",
@@ -86,6 +162,7 @@
     {
       "id": "minecraft",
       "name": "Minecraft (Paper)",
+      "category": "games",
       "description": {"pl": "Serwer Minecraft z panelem w Deployrze (konsola, gracze, pliki)", "en": "Minecraft server managed from Deployra (console, players, files)"},
       "icon": "controller",
       "kind": "compose",

@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stack" style="max-width: 720px; margin: 0 auto; gap: 16px"
+     x-data="{
+       name: {{ template.name | tojson | forceescape }},
+       slug: {{ template.slug | tojson | forceescape }},
+       slugEdited: false,
+       domains: '',
+       base: {{ base_domain | tojson | forceescape }},
+       node: {{ (nodes[0].id if nodes else 0) | tojson }},
+       advanced: false,
+       sync() {
+         if (!this.slugEdited && this.name) {
+           this.slug = this.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+         }
+         if (this.base && this.slug && !this.domains) {
+           this.domains = this.slug + '.' + this.base;
+         }
+       }
+     }" x-init="sync()">
+
+  <div class="row" style="margin-bottom: 4px">
+    <a href="/apps/marketplace" class="btn ghost sm"><i class="bi bi-arrow-left"></i> {{ t("marketplace.title") }}</a>
+  </div>
+
+  {# Karta aplikacji #}
+  <div class="card">
+    <div class="card-body row" style="gap: 16px; align-items: center">
+      <div style="width: 54px; height: 54px; border-radius: 12px; background: rgba(99, 102, 241, 0.12); display: flex; align-items: center; justify-content: center; font-size: 1.8rem; color: var(--primary); flex-shrink: 0">
+        <i class="bi bi-{{ template.icon or 'box' }}"></i>
+      </div>
+      <div style="flex: 1">
+        <div class="row" style="gap: 8px; align-items: center">
+          <h2 style="margin: 0">{{ template.name }}</h2>
+          <span class="badge">{{ template.category }}</span>
+        </div>
+        <div class="muted small" style="margin-top: 4px">{{ template.description }}</div>
+      </div>
+    </div>
+  </div>
+
+  {# Formularz instalacji #}
+  <form method="post" action="/apps/marketplace/{{ template_key }}/install" class="card">
+    <div class="card-head">
+      <h3><i class="bi bi-rocket-takeoff"></i> {{ t("marketplace.one_click_install") }}</h3>
+    </div>
+
+    <div class="card-body stack" style="gap: 16px">
+      {# Nazwa i identyfikator #}
+      <div class="grid grid-2" style="gap: 12px">
+        <div class="field">
+          <label>{{ t("common.name") }}</label>
+          <input class="input" name="name" x-model="name" @input="sync()" required maxlength="60">
+        </div>
+        <div class="field">
+          <label>Slug (identyfikator)</label>
+          <input class="input mono" name="slug" x-model="slug" @input="slugEdited = true" required pattern="^[a-z0-9][a-z0-9-]{0,39}$">
+        </div>
+      </div>
+
+      {# Wybór węzła #}
+      <div class="field">
+        <label>{{ t("marketplace.node_label") }}</label>
+        {% if nodes %}
+        <div class="grid grid-2" style="gap: 8px">
+          {% for n in nodes %}{% set fr = free.get(n.id) %}
+          <label class="choice" :class="node == {{ n.id }} && 'on'" style="cursor: pointer; padding: 10px; display: flex; align-items: center; gap: 10px">
+            <input type="radio" name="node_id" value="{{ n.id }}" x-model.number="node" style="display: none">
+            <i class="bi bi-hdd-network" style="font-size: 1.2rem"></i>
+            <div style="flex: 1; min-width: 0">
+              <div style="font-weight: 500">{{ n.name }}</div>
+              <div class="small muted">
+                {% if fr and fr.ram_free_mb is not none %}RAM wolny: {{ fr.ram_free_mb }} MB{% else %}Online{% endif %}
+              </div>
+            </div>
+            <i class="bi bi-check2 text-primary" x-show="node == {{ n.id }}"></i>
+          </label>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="callout err">
+          <i class="bi bi-exclamation-triangle"></i>
+          <div>{{ t("msg.pick_paired_node") }}</div>
+        </div>
+        {% endif %}
+      </div>
+
+      {# Domena i Proxy #}
+      <div class="field" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 12px">
+        <label style="font-weight: 600; display: flex; align-items: center; gap: 6px">
+          <i class="bi bi-globe2 text-primary"></i> {{ t("marketplace.domain_label") }}
+        </label>
+        <div class="hint" style="margin-bottom: 8px">{{ t("marketplace.domain_hint") }}</div>
+        <input class="input mono" name="domains" x-model="domains" placeholder="app.twojadomena.pl">
+        {% if has_gateway %}
+        <label class="row" style="gap: 8px; align-items: center; margin-top: 8px; cursor: pointer">
+          <input type="checkbox" name="force_ssl" value="1" checked>
+          <span class="small">{{ t("marketplace.force_ssl") }}</span>
+        </label>
+        {% endif %}
+      </div>
+
+      {# Sekcja zaawansowana (zwijana) #}
+      <div>
+        <button type="button" class="btn sm ghost" @click="advanced = !advanced" style="padding: 0">
+          <i class="bi" :class="advanced ? 'bi-chevron-down' : 'bi-chevron-right'"></i>
+          <span style="font-weight: 500">Ustawienia zaawansowane (zmienne, wolumeny)</span>
+        </button>
+
+        <div x-show="advanced" x-cloak style="margin-top: 12px" class="stack" style="gap: 12px">
+          {% if template.env %}
+          <div class="field">
+            <label>Zmienne środowiskowe (.env)</label>
+            <textarea class="textarea mono" name="env" rows="4" style="font-size: 0.82rem">{{ template.env }}</textarea>
+          </div>
+          {% endif %}
+
+          {% if template.volumes %}
+          <div class="field">
+            <label>Wolumeny dyskowe</label>
+            <textarea class="textarea mono" name="volumes" rows="3" style="font-size: 0.82rem">{{ template.volumes }}</textarea>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="card-foot row between" style="align-items: center">
+      <a href="/apps/marketplace" class="btn ghost">{{ t("common.cancel") }}</a>
+      <button type="submit" class="btn primary" {% if not nodes %}disabled{% endif %}>
+        <span class="spin"></span>
+        <i class="bi bi-rocket-takeoff"></i> {{ t("marketplace.one_click_install") }}
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}

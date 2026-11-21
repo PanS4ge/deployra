@@ -141,3 +141,31 @@ def test_failed_task_and_auto_backup_alert(admin, events, monkeypatch):
     asyncio.run(watch.panel_backup(panel))
     asyncio.run(watch.panel_backup(panel))
     assert calls == [1] and events[-1][0] == "panel_backup_failed"  # drugi raz za wcześnie — bez kopii
+
+
+def test_crash_loop_detection(admin):
+    panel = admin.app.state.panel
+    node_id = panel.db.insert("nodes", name="node1", status="paired", transport="wireguard", tunnel_ip="10.66.0.2")
+    node = panel.db.get("nodes", node_id)
+
+    class MockClient:
+        def __init__(self, containers):
+            self.containers = containers
+
+        async def get(self, path, *args, **kwargs):
+            return self.containers
+
+    # 1. Kontener w stanie restarting
+    panel.node_client = lambda n: MockClient([
+        {"Id": "c1234567890ab", "Names": ["/broken-app"], "State": "restarting"}
+    ])
+    asyncio.run(watch.crash_loops(panel))
+    assert len(_firing(panel, "container_crash_loop")) == 1
+
+    # 2. Kontener wraca do normy (running)
+    panel.node_client = lambda n: MockClient([
+        {"Id": "c1234567890ab", "Names": ["/broken-app"], "State": "running"}
+    ])
+    asyncio.run(watch.crash_loops(panel))
+    assert len(_firing(panel, "container_crash_loop")) == 0
+

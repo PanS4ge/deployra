@@ -14,6 +14,10 @@
         {% for r in ranges %}<option value="{{ r }}" {{ "selected" if r == span }}>{{ r }}</option>{% endfor %}
       </select>
       <button class="btn primary"><span class="spin"></span><i class="bi bi-search"></i> {{ t("logs.search") }}</button>
+      <label class="row" style="gap: 6px; align-items: center; margin-left: 8px; font-size: 0.85rem; cursor: pointer; user-select: none">
+        <input type="checkbox" id="live-toggle" onchange="toggleLiveRefresh(this)">
+        <i class="bi bi-broadcast text-primary"></i> <b>Live</b>
+      </label>
     </div>
     <div class="row small muted mono" style="gap: 10px; flex-wrap: wrap">
       <span>"{{ t('logs.phrase') }}"</span><span>/regex/</span><span>-{{ t("logs.word") }}</span><span>app:</span><span>container:</span><span>node:</span><span>level:error|warn</span>
@@ -28,6 +32,42 @@
     const input = document.querySelector('#log-form [name=q]');
     if (!input.value.includes(term)) input.value = (input.value + ' ' + term).trim();
     htmx.trigger('#log-form', 'submit');
+  }
+
+  let liveTimer = null;
+  function toggleLiveRefresh(cb) {
+    if (cb.checked) {
+      liveTimer = setInterval(() => {
+        htmx.trigger('#log-form', 'submit');
+      }, 5000);
+    } else if (liveTimer) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+    }
+  }
+
+  function toggleJsonLine(btn) {
+    const parent = btn.parentElement;
+    const textEl = parent.querySelector('.log-text');
+    if (!textEl) return;
+    if (btn.dataset.formatted === '1') {
+      textEl.innerHTML = btn.dataset.raw;
+      btn.dataset.formatted = '0';
+      btn.classList.remove('primary');
+      btn.classList.add('ghost');
+    } else {
+      try {
+        if (!btn.dataset.raw) btn.dataset.raw = textEl.innerHTML;
+        const textContent = textEl.textContent || textEl.innerText;
+        const parsed = JSON.parse(textContent);
+        textEl.textContent = JSON.stringify(parsed, null, 2);
+        btn.dataset.formatted = '1';
+        btn.classList.remove('ghost');
+        btn.classList.add('primary');
+      } catch (e) {
+        // Ignoruj błędy parsowania
+      }
+    }
   }
 </script>
 {% endblock %}

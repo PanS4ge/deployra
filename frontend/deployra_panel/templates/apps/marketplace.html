@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block actions %}
+{% if has(user, P.ALLOW_DEPLOYMENT) %}
+<a class="btn ghost" href="/apps"><i class="bi bi-arrow-left"></i> {{ t("nav.apps") }}</a>
+<a class="btn primary" href="/apps/new"><i class="bi bi-plus-lg"></i> {{ t("apps.new") }}</a>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="stack" style="gap: 16px">
+  <div class="card" style="background: linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(168, 85, 247, 0.05) 100%);">
+    <div class="card-body row between" style="align-items: center; gap: 16px; flex-wrap: wrap">
+      <div>
+        <h2 style="margin: 0 0 4px 0; display: flex; align-items: center; gap: 8px">
+          <i class="bi bi-shop text-primary"></i> {{ t("marketplace.title") }}
+        </h2>
+        <div class="muted small">{{ t("marketplace.subtitle") }}</div>
+      </div>
+      <form method="get" action="/apps/marketplace" class="row" style="gap: 8px; flex: 1; max-width: 420px">
+        <input type="hidden" name="category" value="{{ current_category }}">
+        <div class="search" style="flex: 1">
+          <i class="bi bi-search"></i>
+          <input class="input" type="search" name="q" value="{{ q }}" placeholder="{{ t('marketplace.search') }}" autocomplete="off">
+        </div>
+        <button type="submit" class="btn"><i class="bi bi-search"></i></button>
+      </form>
+    </div>
+  </div>
+
+  {# Zakładki kategorii #}
+  <div class="row" style="gap: 8px; flex-wrap: wrap">
+    {% for cat_id, cat_label, cat_icon in categories %}
+    <a href="/apps/marketplace?category={{ cat_id }}{{ '&q=' + (q | urlencode) if q else '' }}"
+       class="btn sm {{ 'primary' if current_category == cat_id else 'ghost' }}"
+       style="border-radius: 20px; font-weight: 500">
+      <i class="bi bi-{{ cat_icon }}"></i> {{ t(cat_label) }}
+    </a>
+    {% endfor %}
+  </div>
+
+  {# Siatka aplikacji #}
+  {% if templates %}
+  <div class="grid grid-3" style="gap: 16px">
+    {% for tpl in templates %}
+    <div class="card" style="display: flex; flex-direction: column; height: 100%; transition: transform 0.15s, box-shadow 0.15s">
+      <div class="card-head" style="align-items: flex-start; gap: 12px; padding-bottom: 8px">
+        <div style="width: 44px; height: 44px; border-radius: 10px; background: rgba(99, 102, 241, 0.12); display: flex; align-items: center; justify-content: center; font-size: 1.4rem; color: var(--primary); flex-shrink: 0">
+          <i class="bi bi-{{ tpl.icon }}"></i>
+        </div>
+        <div style="flex: 1; min-width: 0">
+          <div class="row between" style="align-items: center; margin-bottom: 2px">
+            <h3 style="margin: 0; font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">
+              {{ tpl.name }}
+            </h3>
+            <span class="badge" style="font-size: 0.72rem; text-transform: uppercase">
+              {{ tpl.category }}
+            </span>
+          </div>
+          <div class="small muted mono" style="font-size: 0.75rem">{{ tpl.plugin }}</div>
+        </div>
+      </div>
+
+      <div class="card-body" style="flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding-top: 4px">
+        <div class="small" style="color: var(--text-muted); line-height: 1.45; min-height: 40px">
+          {{ tpl.description }}
+        </div>
+
+        <div class="row" style="gap: 6px; flex-wrap: wrap">
+          {% if tpl.container_port %}
+          <span class="badge" title="{{ t('marketplace.port_hint', port=tpl.container_port) }}" style="font-size: 0.75rem">
+            <i class="bi bi-signpost-split"></i> :{{ tpl.container_port }}
+          </span>
+          {% endif %}
+          {% if tpl.memory_mb %}
+          <span class="badge" title="{{ t('marketplace.ram_hint', ram=tpl.memory_mb) }}" style="font-size: 0.75rem">
+            <i class="bi bi-memory"></i> {{ tpl.memory_mb }} MB
+          </span>
+          {% endif %}
+          <span class="badge" style="font-size: 0.75rem">
+            <i class="bi bi-box"></i> {{ tpl.kind }}
+          </span>
+        </div>
+
+        <div class="row between" style="align-items: center; padding-top: 8px; border-top: 1px solid var(--border)">
+          <a href="/apps/new?template={{ tpl.key }}" class="small muted" title="{{ t('marketplace.wizard_custom') }}">
+            <i class="bi bi-sliders"></i> {{ t("marketplace.wizard_custom") }}
+          </a>
+          <a href="/apps/marketplace/{{ tpl.key }}/install" class="btn primary sm">
+            <i class="bi bi-rocket-takeoff"></i> {{ t("marketplace.install") }}
+          </a>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card">
+    <div class="card-body" style="text-align: center; padding: 48px 16px">
+      <i class="bi bi-inbox" style="font-size: 2.5rem; color: var(--muted); display: block; margin-bottom: 12px"></i>
+      <div class="muted">{{ t("marketplace.empty") }}</div>
+      <div style="margin-top: 16px">
+        <a href="/apps/marketplace" class="btn ghost sm"><i class="bi bi-arrow-counterclockwise"></i> {{ t("marketplace.category_all") }}</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

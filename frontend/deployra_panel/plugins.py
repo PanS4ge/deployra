@@ -63,6 +63,7 @@ class AppTemplate(BaseModel):
     volumes: list[str] = Field(default_factory=list)
     memory_mb: int | None = Field(default=None, ge=16)
     slug: str = ""
+    category: str = "general"
 
 
 class Manifest(BaseModel):
@@ -440,8 +441,19 @@ class PluginManager:
             if not plugin.enabled:
                 continue
             for tpl in plugin.app_templates:
-                out.append({"key": f"{plugin.id}:{tpl.id}", "plugin": plugin.name, "name": localized(tpl.name),
-                            "description": localized(tpl.description), "icon": tpl.icon, "kind": tpl.kind})  # fmt: skip
+                out.append({
+                    "key": f"{plugin.id}:{tpl.id}",
+                    "id": tpl.id,
+                    "plugin": plugin.name,
+                    "name": localized(tpl.name),
+                    "description": localized(tpl.description),
+                    "icon": tpl.icon,
+                    "kind": tpl.kind,
+                    "category": getattr(tpl, "category", "general") or "general",
+                    "container_port": tpl.container_port,
+                    "memory_mb": tpl.memory_mb,
+                    "volumes": tpl.volumes,
+                })
         return sorted(out, key=lambda item: item["name"].lower())
 
     def app_template(self, key: str) -> dict[str, Any] | None:
@@ -458,6 +470,11 @@ class PluginManager:
             return re.sub(r"\$\{RANDOM\}", lambda _: secrets.token_urlsafe(24), text)
 
         return {
+            "key": key,
+            "id": tpl.id,
+            "category": getattr(tpl, "category", "general") or "general",
+            "icon": tpl.icon,
+            "description": localized(tpl.description),
             "kind": tpl.kind, "name": localized(tpl.name), "slug": tpl.slug or tpl.id, "container_port": tpl.container_port,
             "source": {"kind": tpl.kind, "image": tpl.image, "compose": fill(tpl.compose), "expose_service": tpl.expose_service},
             "env": "".join(f"{k}={fill(v)}\n" for k, v in tpl.env.items()), "volumes": "".join(f"{v}\n" for v in tpl.volumes),

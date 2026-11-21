@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import status_badge, empty, uptime_badge, heartbeat, app_icon with context %}
-{% block actions %}{% if has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn primary" href="/apps/new"><i class="bi bi-rocket-takeoff"></i> {{ t("apps.new") }}</a>{% endif %}{% endblock %}
+{% block actions %}{% if has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn ghost" href="/apps/marketplace" style="margin-right: 6px"><i class="bi bi-shop"></i> {{ t("marketplace.title") }}</a><a class="btn primary" href="/apps/new"><i class="bi bi-rocket-takeoff"></i> {{ t("apps.new") }}</a>{% endif %}{% endblock %}
 {% block content %}
 {% if apps %}
 <div class="stack" x-data="appList({{ items | jsonattr }})">

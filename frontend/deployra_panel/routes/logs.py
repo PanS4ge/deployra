@@ -68,6 +68,8 @@ async def logs_search(request: Request, q: str = "", range: str = "1h", source: 
             if source == "containers" and "nginx" in cname:
                 continue
             hit["node"] = node
+            line_str = (hit.get("line") or "").strip()
+            hit["is_json"] = line_str.startswith("{") and line_str.endswith("}")
             hit["html"] = Markup(logquery.highlight(hit["line"], query.must))
             hits.append(hit)
     hits.sort(key=lambda h: h["ts"] or 0, reverse=True)

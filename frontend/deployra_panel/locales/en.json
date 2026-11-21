@@ -91,7 +91,8 @@
       "node_ram": "RAM {value}%",
       "cert_expiring": "Certificate renewed",
       "gateway_offline": "The gateway responds again",
-      "tunnel_peer_offline": "The edge gateway is connected again"
+      "tunnel_peer_offline": "The edge gateway is connected again",
+      "container_crash_loop": "Container stabilized / stopped restarting"
     },
     "resolved": "resolved",
     "resolved_title": "{name}: back to normal",
@@ -119,7 +120,8 @@
       "panel_backup_failed": "Panel state backup failed",
       "gateway_offline": "Gateway not responding",
       "tunnel_peer_offline": "Edge gateway not connected to the hub",
-      "volume_backup_failed": "Volume backup failed"
+      "volume_backup_failed": "Volume backup failed",
+      "container_crash_loop": "Container: crash loop (Restarting)"
     },
     "rule_column": "Rule",
     "rules": "Rules",
@@ -137,7 +139,8 @@
       "cert_expiring": "Expires in {days} days (threshold {threshold}). Renewal normally happens on its own — check DNS and port 80 on the gateway.",
       "task_failed": "Status: {status}\n{output}",
       "gateway_offline": "The gateway API hasn't responded for over {minutes} min.",
-      "tunnel_peer_offline": "The edge gateway hasn't completed a WireGuard handshake with the hub for over {minutes} min — sites through it may be down."
+      "tunnel_peer_offline": "The edge gateway hasn't completed a WireGuard handshake with the hub for over {minutes} min — sites through it may be down.",
+      "container_crash_loop": "Container {name} is stuck in a crash loop (state restarting). Check container logs."
     },
     "threshold": "Threshold",
     "title": {
@@ -163,7 +166,8 @@
       "panel_backup_failed": "{name}: panel state backup failed",
       "gateway_offline": "{name}: gateway not responding",
       "tunnel_peer_offline": "{name}: no connection to the hub",
-      "volume_backup_failed": "{name}: volume backup failed"
+      "volume_backup_failed": "{name}: volume backup failed",
+      "container_crash_loop": "{name}: crash loop (Restarting)"
     }
   },
   "analytics": {
@@ -1058,7 +1062,35 @@
     "dns": "DNS",
     "map": "Map",
     "security": "Vulnerabilities",
-    "databases": "Databases"
+    "databases": "Databases",
+    "marketplace": "App Store"
+  },
+  "marketplace": {
+    "title": "App Store",
+    "subtitle": "Ready-to-run 1-click self-hosted applications with volumes and automatic SSL proxy",
+    "search": "Search applications...",
+    "category_all": "All",
+    "category_security": "Security",
+    "category_productivity": "Productivity",
+    "category_monitoring": "Monitoring",
+    "category_analytics": "Analytics",
+    "category_database": "Databases",
+    "category_cms": "CMS & Blogs",
+    "category_media": "Media",
+    "category_games": "Games",
+    "install": "Install",
+    "one_click_install": "1-Click Deploy",
+    "configure_install": "Install Application: {name}",
+    "node_label": "Target Node",
+    "domain_label": "Domain (optional)",
+    "domain_hint": "If provided (e.g. vault.yourdomain.com), Deployra automatically creates a Proxy Host and issues an SSL certificate.",
+    "force_ssl": "Force HTTPS",
+    "installed_success": "Installation of {name} started on node {node}",
+    "port_hint": "Container port: {port}",
+    "ram_hint": "Recommended RAM: {ram} MB",
+    "volumes_hint": "Volumes:",
+    "empty": "No applications found matching the search criteria",
+    "wizard_custom": "Advanced Wizard"
   },
   "networks": {
     "delete_confirm": "Delete network {name}?",

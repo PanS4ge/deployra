@@ -55,6 +55,7 @@ RULES: dict[str, Rule] = {
     "gateway_offline": Rule("event", level="err"),  # API bramki nie odpowiada
     "tunnel_peer_offline": Rule("event", level="err"),  # bramka brzegowa bez handshake'u z hubem
     "volume_backup_failed": Rule("event", level="err"),  # nowa wersja obrazu aplikacji / aktualizacja automatyczna
+    "container_crash_loop": Rule("container", level="err"),  # kontener w pętli restartów / restarting
 }
 
 
