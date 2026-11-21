@@ -13,6 +13,7 @@
 {% if has(user, P.ALLOW_SEEKING_CONTAINER) %}<a class="btn ghost" href="/apps/{{ app.id }}/logs"><i class="bi bi-journal-text"></i> {{ t("apps.logs") }}</a>{% endif %}
 {% if has(user, P.ALLOW_CONTAINER_TERMINAL) and app.kind not in ("static", "compose") %}<a class="btn ghost" href="/apps/{{ app.id }}/terminal" hx-boost="false"><i class="bi bi-terminal"></i> Terminal</a>{% endif %}
 {% if has(user, P.ALLOW_CONTAINER_FILES) %}<a class="btn ghost" href="/apps/{{ app.id }}/files"><i class="bi bi-folder2-open"></i> {{ t("containers.files") }}</a>{% endif %}
+{% if has(user, P.ALLOW_CONTAINER_FILES) and (app.domains or app.host_port or spec.container_port) %}<a class="btn ghost" href="/apps/{{ app.id }}/editor" title="{{ t('apps.visual_editor') }}"><i class="bi bi-window-split"></i> {{ t("apps.visual_editor") }}</a>{% endif %}
 {% endif %}
 {% if has(user, P.ALLOW_DATABASES) %}<a class="btn ghost" href="/apps/{{ app.id }}/database"><i class="bi bi-database"></i> {{ t("db.app_button") }}</a>{% endif %}
 {% if mc_server %}<a class="btn ghost" href="/minecraft/{{ mc_server.id }}"><i class="bi bi-controller"></i> Minecraft</a>{% endif %}

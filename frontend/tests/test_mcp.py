@@ -115,10 +115,21 @@ def test_mcp_direct_jsonrpc_post(panel: Panel, client: TestClient):
     assert "nodes" in status_obj
     assert "apps" in status_obj
 
-    # 7. tools/call: nieznane narzędzie
+    # 7. tools/call: deployra_sql_query (wymaga ALLOW_SETTINGS)
+    panel.db.update("users", user_id, permissions=f"{Permission.ALLOW_MCP.value}{Permission.ALLOW_SETTINGS.value}")
+    sql_res = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "deployra_sql_query", "arguments": {"sql": "SELECT count(*) as cnt FROM users"}}},
+        headers=headers,
+    )
+    assert sql_res.status_code == 200
+    assert sql_res.json()["result"]["isError"] is False
+    assert "cnt" in sql_res.json()["result"]["content"][0]["text"]
+
+    # 8. tools/call: nieznane narzędzie
     unknown_res = client.post(
         "/mcp",
-        json={"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "non_existent_tool", "arguments": {}}},
+        json={"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "non_existent_tool", "arguments": {}}},
         headers=headers,
     )
     assert unknown_res.status_code == 200

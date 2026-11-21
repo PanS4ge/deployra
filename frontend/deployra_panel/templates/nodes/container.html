@@ -20,6 +20,12 @@
 {% endif %}
 {% if has(user, P.ALLOW_CONTAINER_FILES) and (st.Running or c.Mounts) %}
 <a class="btn sm" href="/nodes/{{ node.id }}/containers/{{ c.Id[:12] }}/files{{ epa }}"><i class="bi bi-folder2-open"></i> {{ t("containers.files") }}</a>
+{% if (c.NetworkSettings or {}).Ports %}
+<a class="btn sm" href="/nodes/{{ node.id }}/containers/{{ c.Id[:12] }}/editor{{ epa }}" title="{{ t('containers.visual_editor') }}"><i class="bi bi-window-split"></i> {{ t("containers.visual_editor") }}</a>
+{% endif %}
+{% endif %}
+{% if has(user, P.ALLOW_PROXY) and web_port %}
+<a class="btn sm primary" href="/proxy/hosts/new?node_id={{ node.id }}&port={{ web_port }}&hint={{ name }}"><i class="bi bi-globe2"></i> {{ t("containers.connect_proxy") }}</a>
 {% endif %}
 {% if has(user, P.ALLOW_CONTAINER_TERMINAL) and st.Running %}
 <a class="btn sm cool" href="/nodes/{{ node.id }}/containers/{{ c.Id[:12] }}/terminal{{ epa }}" hx-boost="false"><i class="bi bi-terminal"></i> Terminal</a>
@@ -90,13 +96,24 @@
         <dt>{{ t("containers.image") }}</dt><dd class="mono small">{{ c.Config.Image }}</dd>
         <dt>{{ t("containers.command_short") }}</dt><dd class="mono small">{{ ((c.Config.Entrypoint or []) + (c.Config.Cmd or [])) | join(" ") or "—" }}</dd>
         <dt>Start</dt><dd>{{ st.StartedAt | dt }} <span class="muted small">({{ st.StartedAt | ago }})</span></dd>
-        <dt>Restart</dt><dd>{{ (c.HostConfig.RestartPolicy or {}).get("Name") or "no" }} · {{ t("containers.restarts", count=c.RestartCount) }}</dd>
+        <dt>Restart</dt><dd>{{ ((c.HostConfig or {}).RestartPolicy or {}).get("Name") or "no" }} · {{ t("containers.restarts", count=c.RestartCount or 0) }}</dd>
         <dt>{{ t("nodes.tab_networks") }}</dt><dd class="small">{% for net, cfg in ((c.NetworkSettings or {}).Networks or {}).items() %}<span class="pill">{{ net }} · {{ cfg.IPAddress or "—" }}</span> {% endfor %}</dd>
         <dt>{{ t("containers.ports_short") }}</dt>
         <dd class="mono small">
           {% for port, bindings in ((c.NetworkSettings or {}).Ports or {}).items() %}
             {% if bindings %}{% for b in bindings %}{{ b.HostIp or "*" }}:{{ b.HostPort }} → {{ port }}<br>{% endfor %}{% else %}{{ port }} <span class="muted">{{ t("containers.unpublished") }}</span><br>{% endif %}
           {% else %}<span class="muted">{{ t("updates.none") }}</span>{% endfor %}
+        </dd>
+        <dt>{{ t("containers.connected_domains") }}</dt>
+        <dd>
+          {% for s in connected_sites %}
+            <a class="badge ok" href="/proxy/hosts/{{ s.id }}"><i class="bi bi-globe2"></i> {{ s.domains | join(", ") }}</a>
+          {% else %}
+            <span class="muted small">{{ t("containers.no_proxy_domains") }}</span>
+            {% if has(user, P.ALLOW_PROXY) and web_port %}
+              · <a href="/proxy/hosts/new?node_id={{ node.id }}&port={{ web_port }}&hint={{ name }}" class="small bold"><i class="bi bi-plus-lg"></i> {{ t("containers.connect_proxy") }}</a>
+            {% endif %}
+          {% endfor %}
         </dd>
         <dt>{{ t("containers.mounts") }}</dt>
         <dd class="mono small">{% for m in c.Mounts or [] %}{{ m.Name or m.Source }} → {{ m.Destination }} {{ "(ro)" if not m.RW }}<br>{% else %}<span class="muted">{{ t("updates.none") }}</span>{% endfor %}</dd>

@@ -38,8 +38,15 @@ def find_covering(panel: Any, domains: list[str]) -> dict | None:
 
 
 def request_for(panel: Any, cert: dict) -> CertRequest:
-    email = panel.db.setting("acme_email") or ""
-    token = panel.sealer.unseal(panel.db.setting("cloudflare_token")) if cert["challenge"] == "dns-cloudflare" else None
+    email = (panel.db.setting("acme_email") or "").strip()
+    if not email or len(email) < 3 or "@" not in email:
+        raise ValueError(t("certs.no_email"))
+    token = None
+    if cert["challenge"] == "dns-cloudflare":
+        raw = panel.db.setting("cloudflare_token")
+        token = panel.sealer.unseal(raw) if raw else None
+        if not token:
+            raise ValueError(t("msg.no_cf_token"))
     return CertRequest(
         id=cert["id"], domains=cert["domains"], challenge=cert["challenge"], email=email, cloudflare_token=token,
         staging=bool(panel.db.setting("acme_staging", False)),
@@ -87,4 +94,10 @@ async def sync_from_gateway(panel: Any) -> None:
                 panel.db.update("certificates", cert["id"], status="missing")
             continue
         status = "expired" if info["days_left"] < 0 else ("expiring" if info["days_left"] < 14 else "valid")
-        panel.db.update("certificates", cert["id"], status=status, expires_at=info["not_after"])
+        panel.db.update(
+            "certificates",
+            cert["id"],
+            status=status,
+            expires_at=info["not_after"],
+            error=None if status == "valid" else cert.get("error"),
+        )

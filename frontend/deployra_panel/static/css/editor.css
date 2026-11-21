@@ -1,0 +1,150 @@
+/* Deployra — Edytor wizualny i uniwersalny edytor plików */
+
+.visual-editor-container {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 160px);
+  height: 80vh;
+}
+
+.visual-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.visual-editor-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  background: rgba(4, 5, 12, 0.5);
+}
+
+.visual-editor-code-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 320px;
+  height: 100%;
+  border-right: 1px solid var(--border);
+  background: rgba(6, 8, 20, 0.85);
+  position: relative;
+}
+
+.visual-editor-line-numbers {
+  width: 44px;
+  padding: 12px 6px 12px 0;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  user-select: none;
+  background: rgba(10, 14, 32, 0.6);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.visual-editor-textarea {
+  flex: 1;
+  height: 100%;
+  padding: 12px 14px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  outline: none;
+  resize: none;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  overflow-y: auto;
+  tab-size: 2;
+}
+
+.visual-editor-textarea::selection {
+  background: rgba(139, 92, 246, 0.4);
+}
+
+.visual-editor-preview-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 320px;
+  height: 100%;
+  background: rgba(13, 17, 41, 0.5);
+  overflow: hidden;
+}
+
+.visual-editor-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  background: rgba(16, 20, 46, 0.8);
+  border-bottom: 1px solid var(--border);
+}
+
+.visual-editor-preview-frame-wrap {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12px;
+  overflow: auto;
+  background: radial-gradient(circle at center, rgba(34, 211, 238, 0.05), transparent 70%);
+}
+
+.visual-editor-preview-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 480px;
+  background: #ffffff;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  transition: max-width 0.25s ease;
+}
+
+/* Tryby urządzeń */
+.device-desktop .visual-editor-preview-frame {
+  max-width: 100%;
+}
+.device-tablet .visual-editor-preview-frame {
+  max-width: 768px;
+}
+.device-mobile .visual-editor-preview-frame {
+  max-width: 375px;
+}
+
+/* Dolny pasek stanu */
+.visual-editor-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+}
+
+.visual-editor-statusbar kbd {
+  background: rgba(139, 92, 246, 0.15);
+  border: 1px solid var(--border);
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 11px;
+}

@@ -1,0 +1,41 @@
+{% if error %}
+<div class="callout warn small" style="margin-top: 8px"><i class="bi bi-exclamation-triangle"></i> {{ error }}</div>
+{% elif not containers %}
+<div class="small muted" style="margin-top: 8px; padding: 6px 10px; background: var(--bg-hover); border-radius: var(--radius)">
+  {{ t("site.no_containers_with_ports") }}
+</div>
+{% else %}
+<div class="stack" style="gap: 8px; margin-top: 8px; max-height: 280px; overflow-y: auto; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card)">
+  <div class="small bold muted row" style="justify-content: space-between; padding: 0 4px">
+    <span><i class="bi bi-box-seam"></i> {{ t("site.running_containers") }} ({{ node.name }})</span>
+    <span class="muted" style="font-weight: normal">{{ t("site.pick_container_hint") }}</span>
+  </div>
+  {% for c in containers %}
+  <div class="card" style="padding: 8px 12px; margin: 0; background: var(--bg-hover)">
+    <div class="row" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px">
+      <div class="stack" style="gap: 2px">
+        <div>
+          <span class="bold">{{ c.name }}</span>
+          {% if c.suggested_tpl %}
+          <span class="badge info sm"><i class="bi bi-magic"></i> {{ c.suggested_tpl }}</span>
+          {% endif %}
+        </div>
+        <div class="mono small muted trunc" style="max-width: 280px" title="{{ c.image }}">{{ c.image }}</div>
+      </div>
+      <div class="row" style="gap: 6px; flex-wrap: wrap">
+        {% for p in c.ports %}
+        <button type="button" class="btn sm"
+                :class="port == '{{ p.port }}' ? 'primary' : 'ghost'"
+                @click="port = '{{ p.port }}'; {% if c.suggested_tpl %}setTpl('{{ c.suggested_tpl }}', getTplData('{{ c.suggested_tpl }}'));{% endif %} showContainers = false"
+                title="Port {{ p.port }}{% if p.is_host %} (host){% endif %}">
+          <i class="bi bi-plug"></i> :{{ p.port }}
+        </button>
+        {% else %}
+        <span class="small muted">{{ t("containers.unpublished") }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}

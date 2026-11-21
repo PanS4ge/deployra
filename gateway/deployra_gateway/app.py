@@ -530,6 +530,7 @@ async def renew_due(ctx: Context) -> None:
         def work(job: Job, req: CertRequest = req) -> bool:
             changed = certs.run_lego(job, ctx.config, req, "renew")
             if changed:
+                certs.remember(ctx.state, req)
                 ctx.apply_proxy()
                 job.log(tr("gw.renewed"))
             return changed

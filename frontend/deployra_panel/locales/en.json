@@ -359,7 +359,8 @@
     "other_containers": "Containers outside apps",
     "other_containers_toggle": "Containers",
     "no_other_containers": "Every container is an app",
-    "adopt_short": "Take over"
+    "adopt_short": "Take over",
+    "visual_editor": "Edit mode"
   },
   "auth": {
     "login": "Sign in",
@@ -538,6 +539,8 @@
     "command": "Command (optional)",
     "command_placeholder": "e.g. --port 8080",
     "command_short": "Command",
+    "connect_proxy": "Connect domain (Proxy)",
+    "connected_domains": "Connected domains (Proxy)",
     "crumb": "containers",
     "delete_confirm": "Delete container {name}?",
     "delete_hint": "Deleting a container can't be undone. Delete app containers from the app itself.",
@@ -547,6 +550,7 @@
     "empty_dir": "Directory is empty",
     "env": "Variables (KEY=value)",
     "env_vars": "Environment variables ({count}) — may contain secrets",
+    "no_proxy_domains": "No connected domains",
     "files": "Files",
     "files_title": "Container File Manager",
     "new_folder": "New folder",
@@ -622,7 +626,8 @@
     "drop_here": "Drop files or folders",
     "uploading": "Uploading",
     "rename": "Rename",
-    "renamed": "Renamed to {name}"
+    "renamed": "Renamed to {name}",
+    "visual_editor": "Edit mode"
   },
   "dashboard": {
     "apps_error": "with errors: {count}",
@@ -816,7 +821,9 @@
     "term_retry": "connection lost — retrying in",
     "term_enter_again": "Enter = new session",
     "term_error_hint": "The container is stopped or has no shell (distroless image) — use the Files tab instead.",
-    "term_reauth": "confirm your identity (password / 2FA) and try again"
+    "term_reauth": "confirm your identity (password / 2FA) and try again",
+    "editor_unsaved_confirm": "You have unsaved changes. Are you sure you want to switch files?",
+    "editor_read_error": "Error reading file"
   },
   "logs": {
     "bad_level": "Level: {levels}",
@@ -1548,6 +1555,10 @@
     "no_cert": "none (HTTP only)",
     "node_port": "Port on a node",
     "options": "Options",
+    "pick_container": "Pick from container",
+    "pick_container_hint": "Click a container port to automatically fill port and template",
+    "running_containers": "Running containers",
+    "no_containers_with_ports": "No containers with published ports on this node",
     "preserve_path": "Preserve path",
     "public": "public",
     "public_ip": "Gateway public IP",
@@ -1906,7 +1917,10 @@
       "local_image": "locally built image — update from source",
       "no_updater": "no updater"
     },
-    "mode_helper_hint": "The node has no updater of its own — the panel starts an updater container with the new image on it, which swaps the node and goes back to the old one on failure"
+    "mode_helper_hint": "The node has no updater of its own — the panel starts an updater container with the new image on it, which swaps the node and goes back to the old one on failure",
+    "beta_channel": "Beta channel (prereleases)",
+    "beta_hint": "Check and install beta prereleases before official stable releases.",
+    "beta_confirm": "Beta versions may contain bugs and unexpected changes. Are you sure you want to join the beta channel?"
   },
   "uptime": {
     "changed": "changed {ago}",
@@ -2757,5 +2771,32 @@
     "bad_file": "This is not a Deployra volume backup",
     "truncated": "The backup file is incomplete (truncated)",
     "bad_key": "Can't decrypt — a different panel key (secret.key) or a modified file"
+  },
+  "editor": {
+    "title": "Visual editor",
+    "choose_file": "Select file to edit",
+    "no_web_file_detected": "Could not automatically detect the website file. Select a file from the list below:",
+    "search_files": "Search files in container...",
+    "save": "Save",
+    "saving": "Saving...",
+    "saved": "Saved",
+    "unsaved": "Unsaved changes",
+    "click_to_edit": "Click-to-edit text",
+    "click_to_edit_hint": "Click any text on the page to edit it",
+    "mode_split": "Split",
+    "mode_code": "Code only",
+    "mode_preview": "Preview only",
+    "device_desktop": "Desktop",
+    "device_tablet": "Tablet",
+    "device_mobile": "Mobile",
+    "not_found": "File does not exist",
+    "select_file_hint": "Select a file from the file tree to start editing",
+    "auto_detected_hint": "Website entry file automatically detected from container configuration",
+    "indent": "Indent",
+    "exit": "Exit",
+    "standard_preview": "Standard preview",
+    "auto_detected": "Auto",
+    "container": "Container",
+    "path": "Path"
   }
 }

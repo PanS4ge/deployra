@@ -39,6 +39,8 @@
     "key_taken": "ten klucz jest już przypisany do innego peera",
     "lego_failed": "lego zakończyło się błędem (sprawdź DNS domeny i dostępność portu 80)",
     "lego_no_files": "lego nie utworzyło plików certyfikatu",
+    "lego_renew_fallback": "Brak certyfikatu w lego — pobieranie nowego (run)...",
+    "lego_renew_retry_run": "Odnowienie nie powiodło się, próba ponownego wystawienia (run)...",
     "locked": "zbyt wiele nieudanych prób — spróbuj za kilka minut",
     "log": {
       "address": "Adres bramki: {address}",

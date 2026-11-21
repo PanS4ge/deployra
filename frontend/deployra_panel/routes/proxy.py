@@ -164,7 +164,93 @@ def _form_context(panel: Panel, site: dict | None, kind: str) -> dict:
 def new_site(request: Request, kind: str = "proxy", panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
     if kind not in KIND_TITLE:
         kind = "proxy"
-    return render(request, "proxy/site_form.html", title=t("msg.title_new", kind=t(KIND_TITLE[kind]).lower()), **_form_context(panel, None, kind))
+    target_node = int(request.query_params["node_id"]) if request.query_params.get("node_id", "").isdigit() else None
+    target_port = int(request.query_params["port"]) if request.query_params.get("port", "").isdigit() else None
+    target_scheme = request.query_params.get("scheme", "http")
+    domains_param = request.query_params.get("domains") or request.query_params.get("domain") or ""
+    domains_list = [d.strip() for d in domains_param.split(",") if d.strip()] or ([domains_param.strip()] if domains_param.strip() else [])
+    hint = request.query_params.get("hint", "").strip()
+    active_tpl = request.query_params.get("template", "").strip()
+    if not active_tpl and hint:
+        lower_h = hint.lower()
+        for tpl_key in ("nextcloud", "vaultwarden", "portainer", "jellyfin", "homeassistant", "proxmox", "wordpress", "nodejs", "minecraft"):
+            if tpl_key in lower_h:
+                active_tpl = tpl_key
+                break
+
+    site = {
+        "kind": kind,
+        "domains": domains_list,
+        "target": {
+            "type": "node",
+            "scheme": target_scheme,
+            "node_id": target_node,
+            "port": target_port or "",
+        },
+        "redirect": {},
+        "locations": [],
+        "http2": 1,
+        "block_exploits": 1,
+        "websockets": 1,
+        "enabled": 1,
+        "max_body_mb": 100,
+        "dns": int(bool(panel.db.setting("cloudflare_token"))),
+        "hint": hint,
+    }
+    ctx = _form_context(panel, site, kind)
+    ctx["active_tpl"] = active_tpl
+    return render(request, "proxy/site_form.html", title=t("msg.title_new", kind=t(KIND_TITLE[kind]).lower()), **ctx)
+
+
+@router.get("/proxy/api/node-containers")
+async def node_containers(request: Request, node_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    """Zwraca listę kontenerów i ich portów na danym węźle (do szybkiego podpięcia proxy)."""
+    node = panel.db.get("nodes", node_id)
+    if not node:
+        return render(request, "proxy/_node_containers.html", containers=[], error=t("msg.no_node"), node=None)
+    try:
+        client = panel.node_client(node)
+    except Exception:
+        client = None
+    if not client:
+        return render(request, "proxy/_node_containers.html", containers=[], error=t("msg.no_client"), node=node)
+    try:
+        raw = await client.get("/api/containers")
+    except Exception as exc:  # noqa: BLE001
+        return render(request, "proxy/_node_containers.html", containers=[], error=str(exc), node=node)
+
+    containers_with_ports = []
+    for c in raw or []:
+        ports = c.get("ports") or []
+        exposed = []
+        for p in ports:
+            port_num = p.get("host") or p.get("container")
+            if port_num:
+                exposed.append({
+                    "port": port_num,
+                    "container_port": p.get("container"),
+                    "proto": p.get("proto", "tcp"),
+                    "is_host": bool(p.get("host")),
+                })
+        suggested_tpl = ""
+        name_lower = (c.get("name") or "").lower()
+        img_lower = (c.get("image") or "").lower()
+        for tpl_name in ("nextcloud", "vaultwarden", "portainer", "jellyfin", "homeassistant", "proxmox", "wordpress", "minecraft", "nodejs"):
+            if tpl_name in name_lower or tpl_name in img_lower:
+                suggested_tpl = tpl_name
+                break
+
+        containers_with_ports.append({
+            "id": c.get("id"),
+            "short_id": c.get("short_id") or (c.get("id") or "")[:12],
+            "name": c.get("name") or c.get("short_id"),
+            "image": c.get("image", ""),
+            "state": c.get("state") or "running",
+            "ports": exposed,
+            "app": c.get("app"),
+            "suggested_tpl": suggested_tpl,
+        })
+    return render(request, "proxy/_node_containers.html", containers=containers_with_ports, node=node)
 
 
 @router.get("/proxy/hosts/{site_id}")

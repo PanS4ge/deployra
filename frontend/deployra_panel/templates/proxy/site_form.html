@@ -16,7 +16,21 @@
         max_body_mb: {{ site.max_body_mb if site.max_body_mb is not none else 100 }},
         hsts: {{ 'true' if site.hsts else 'false' }},
         ssl_forced: {{ 'true' if site.ssl_forced else 'false' }},
-        activeTpl: '',
+        selectedNode: '{{ tg.node_id or (nodes[0].id if nodes else '') }}',
+        showContainers: false,
+        activeTpl: '{{ active_tpl or "" }}',
+        tplData: {
+          minecraft: {port: 8123, scheme: 'http', websockets: true, block_exploits: true, max_body_mb: 50},
+          nodejs: {port: 3000, scheme: 'http', websockets: true, caching: false, block_exploits: true, max_body_mb: 100},
+          nextcloud: {port: 80, scheme: 'http', websockets: true, max_body_mb: 10240, hsts: true, block_exploits: false},
+          homeassistant: {port: 8123, scheme: 'http', websockets: true, max_body_mb: 100},
+          jellyfin: {port: 8096, scheme: 'http', websockets: true, max_body_mb: 0, caching: false},
+          portainer: {port: 9000, scheme: 'http', websockets: true, max_body_mb: 100},
+          proxmox: {port: 8006, scheme: 'https', websockets: true, max_body_mb: 10240, advanced: 'proxy_buffering off;\nproxy_read_timeout 3600s;\nproxy_ssl_verify off;'},
+          wordpress: {port: 80, scheme: 'http', websockets: false, max_body_mb: 128, block_exploits: true},
+          vaultwarden: {port: 80, scheme: 'http', websockets: true, max_body_mb: 100, hsts: true, ssl_forced: true}
+        },
+        getTplData(name) { return this.tplData[name] || {}; },
         setTpl(name, tpl) {
           this.activeTpl = name;
           if (tpl.port !== undefined) this.port = tpl.port;
@@ -28,6 +42,11 @@
           if (tpl.max_body_mb !== undefined) this.max_body_mb = tpl.max_body_mb;
           if (tpl.hsts !== undefined) this.hsts = tpl.hsts;
           if (tpl.ssl_forced !== undefined) this.ssl_forced = tpl.ssl_forced;
+        },
+        init() {
+          if (this.activeTpl && this.tplData[this.activeTpl]) {
+            this.setTpl(this.activeTpl, this.tplData[this.activeTpl]);
+          }
         }
       }">
   <input type="hidden" name="id" value="{{ site.id or '' }}">
@@ -123,7 +142,17 @@
       </div>
       <div class="form-grid">
         <div class="field" x-show="ttype === 'node'"><label>{{ t("apps.node") }}</label>
-          <select class="select" name="node_id">{% for n in nodes %}<option value="{{ n.id }}" {{ "selected" if tg.node_id == n.id }}>{{ n.name }}{{ " (" ~ n.tunnel_ip ~ ")" if n.tunnel_ip }}</option>{% endfor %}</select>
+          <div class="row" style="gap: 8px">
+            <select class="select" name="node_id" x-model="selectedNode"
+                    @change="if (showContainers) { htmx.ajax('GET', '/proxy/api/node-containers?node_id=' + selectedNode, {target: '#node-containers-picker', swap: 'innerHTML'}); }">
+              {% for n in nodes %}<option value="{{ n.id }}" {{ "selected" if tg.node_id == n.id }}>{{ n.name }}{{ " (" ~ n.tunnel_ip ~ ")" if n.tunnel_ip }}</option>{% endfor %}
+            </select>
+            <button type="button" class="btn sm ghost"
+                    @click="showContainers = !showContainers; if (showContainers) { htmx.ajax('GET', '/proxy/api/node-containers?node_id=' + selectedNode, {target: '#node-containers-picker', swap: 'innerHTML'}); }"
+                    title="{{ t('site.pick_container_hint') }}">
+              <i class="bi bi-box-seam"></i> {{ t("site.pick_container") }}
+            </button>
+          </div>
         </div>
         <div class="field" x-show="ttype === 'address'"><label>Host / IP</label><input class="input mono" name="host" value="{{ tg.host or '' }}" placeholder="192.168.1.50"></div>
         <div class="field" x-show="ttype === 'address'"><label>{{ t("site.via_node") }}</label>
@@ -134,6 +163,7 @@
         <div class="field"><label>Port</label><input class="input" name="port" type="number" min="1" max="65535" x-model="port" required></div>
         <div class="field"><label>{{ t("site.target_path") }}</label><input class="input mono" name="path" x-model="path" placeholder="/"></div>
       </div>
+      <div x-show="ttype === 'node' && showContainers" id="node-containers-picker"></div>
       <details {{ "open" if site.locations }}>
         <summary class="small muted" style="cursor: pointer">{{ t("site.locations", count=(site.locations or []) | length) }}</summary>
         <textarea class="textarea" name="locations" style="min-height: 70px; margin-top: 8px" placeholder="/api http://192.168.1.20:3000">{% for l in site.locations or [] %}{{ l.path }} {{ l.target.scheme }}://{{ l.target.host }}:{{ l.target.port }}{{ l.target.path }}

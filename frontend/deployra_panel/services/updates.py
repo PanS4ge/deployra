@@ -59,35 +59,61 @@ def validate_source(value: str) -> str:
     return value
 
 
-async def fetch_latest(src: str, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
-    """Najnowsze wydanie: `{version, name, notes, url, published_at}`."""
+async def fetch_latest(src: str, transport: httpx.AsyncBaseTransport | None = None, beta: bool = False) -> dict[str, Any]:
+    """Najnowsze wydanie: `{version, name, notes, url, published_at, is_beta}`."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": f"Deployra/{__version__}"}
     async with httpx.AsyncClient(timeout=15, follow_redirects=True, headers=headers, transport=transport) as client:
         if not REPO.match(src):
             response = await client.get(src)
             response.raise_for_status()
             data = response.json()
+            if isinstance(data, list):
+                releases = [r for r in data if parse_version(r.get("version") or r.get("tag_name"))]
+                if not beta:
+                    releases = [r for r in releases if (p := parse_version(r.get("version") or r.get("tag_name"))) and p[3] == 1]
+                if not releases:
+                    raise ValueError(t("upd.no_releases_private", source=src))
+                best = max(releases, key=lambda r: parse_version(r.get("version") or r.get("tag_name")))
+                raw = best.get("version") or best.get("tag_name")
+                return _release(raw, best.get("name"), best.get("notes") or best.get("body"),
+                                best.get("url") or best.get("html_url"), best.get("published_at") or best.get("date"))
             raw = data.get("version") or data.get("tag_name")
             return _release(raw, data.get("name"), data.get("notes") or data.get("body"), data.get("url") or data.get("html_url"),
                             data.get("published_at") or data.get("date"))  # fmt: skip
-        response = await client.get(f"{GITHUB}{src}/releases/latest")
-        if response.status_code == 404:
-            # repozytorium bez wydań → najwyższy tag vX.Y.Z; prywatne repozytorium → tagi publicznego obrazu w GHCR
-            tags = await client.get(f"{GITHUB}{src}/tags", params={"per_page": 100})
-            names = [tag.get("name") for tag in tags.json() if parse_version(tag.get("name"))] if tags.status_code == 200 else []
+        if beta:
+            response = await client.get(f"{GITHUB}{src}/releases", params={"per_page": 20})
+            if response.status_code == 200:
+                releases = [r for r in response.json() if not r.get("draft") and parse_version(r.get("tag_name"))]
+                if releases:
+                    best = max(releases, key=lambda r: parse_version(r.get("tag_name")))
+                    return _release(best.get("tag_name"), best.get("name"), best.get("body"), best.get("html_url"), best.get("published_at"))
+            elif response.status_code != 404:
+                response.raise_for_status()
+        else:
+            response = await client.get(f"{GITHUB}{src}/releases/latest")
+            if response.status_code == 200:
+                data = response.json()
+                return _release(data.get("tag_name"), data.get("name"), data.get("body"), data.get("html_url"), data.get("published_at"))
+            elif response.status_code != 404:
+                response.raise_for_status()
+
+        # repozytorium bez wydań → najwyższy tag vX.Y.Z; prywatne repozytorium → tagi publicznego obrazu w GHCR
+        tags = await client.get(f"{GITHUB}{src}/tags", params={"per_page": 100})
+        if tags.status_code == 200:
+            if beta:
+                names = [tag.get("name") for tag in tags.json() if parse_version(tag.get("name"))]
+            else:
+                names = [tag.get("name") for tag in tags.json() if (p := parse_version(tag.get("name"))) and p[3] == 1]
             if names:
                 best = max(names, key=parse_version)
                 return _release(best, None, "", f"https://github.com/{src}/releases/tag/{best}", None)
-            best = await _registry_latest(client, f"ghcr.io/{src.split('/')[0].lower()}/deployra-panel")
-            if not best:
-                raise ValueError(t("upd.no_releases_private", source=src))
-            return _release(best, None, "", "", None)
-        response.raise_for_status()
-        data = response.json()
-        return _release(data.get("tag_name"), data.get("name"), data.get("body"), data.get("html_url"), data.get("published_at"))
+        best = await _registry_latest(client, f"ghcr.io/{src.split('/')[0].lower()}/deployra-panel", beta=beta)
+        if not best:
+            raise ValueError(t("upd.no_releases_private", source=src))
+        return _release(best, None, "", "", None)
 
 
-async def _registry_latest(client: httpx.AsyncClient, image: str) -> str | None:
+async def _registry_latest(client: httpx.AsyncClient, image: str, beta: bool = False) -> str | None:
     """Najwyższy tag X.Y.Z publicznego obrazu (anonimowy token rejestru, jak przy `docker pull`)."""
     host, _, path = image.partition("/")
     token = await client.get(f"https://{host}/token", params={"scope": f"repository:{path}:pull"})
@@ -97,21 +123,24 @@ async def _registry_latest(client: httpx.AsyncClient, image: str) -> str | None:
                                headers={"Authorization": f"Bearer {token.json().get('token', '')}"})  # fmt: skip
     if listing.status_code != 200:
         return None
-    names = [tag for tag in listing.json().get("tags") or [] if parse_version(tag)]
+    names = [tag for tag in listing.json().get("tags") or [] if (p := parse_version(tag)) and (beta or p[3] == 1)]
     return max(names, key=parse_version) if names else None
 
 
 def _release(raw: Any, name: Any, notes: Any, url: Any, published: Any) -> dict[str, Any]:
-    if parse_version(raw) is None:
+    pv = parse_version(raw)
+    if pv is None:
         raise ValueError(t("upd.bad_release_version", version=repr(str(raw)[:40])))
     version = normalize(raw)
     link = str(url or "")
+    is_beta = pv[3] == 0
     return {
         "version": version,
         "name": str(name or f"Deployra {version}")[:120],
         "notes": str(notes or "")[:20000],
         "url": link if link.startswith(("https://", "http://")) else "",
         "published_at": published,
+        "is_beta": is_beta,
     }
 
 
@@ -132,17 +161,18 @@ def _error_text(exc: Exception, src: str) -> str:
 
 async def check(panel: Any, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
     src = source(panel)
+    beta = bool(panel.db.setting("update_beta", False))
     previous = panel.db.setting("update_latest") or {}
     result: dict[str, Any] = {"checked_at": time.time(), "source": src, "error": None}
     if not src:
         result["error"] = t("upd.no_source")
     else:
         try:
-            result.update(await fetch_latest(src, transport))
+            result.update(await fetch_latest(src, transport, beta=beta))
         except (httpx.HTTPError, ValueError) as exc:
             result["error"] = _error_text(exc, src)
             if previous.get("source") == src:  # zostawiamy ostatnią znaną wersję — baner nie znika przez chwilowy błąd
-                result.update({k: previous[k] for k in ("version", "name", "notes", "url", "published_at") if k in previous})
+                result.update({k: previous[k] for k in ("version", "name", "notes", "url", "published_at", "is_beta") if k in previous})
     panel.db.set_setting("update_latest", result)
     version = result.get("version")
     if version and is_newer(version, __version__) and panel.db.setting("update_notified") != version:
@@ -682,7 +712,11 @@ async def loop(panel: Any) -> None:
                 if time.time() - last > CHECK_INTERVAL:
                     info = await check(panel)
                     version = info.get("version")
-                    if (version and not info.get("error") and is_newer(version, __version__) and panel.db.setting("update_auto", False)
+                    is_beta = info.get("is_beta", False)
+                    auto_allowed = panel.db.setting("update_auto", False)
+                    beta_opt_in = bool(panel.db.setting("update_beta", False))
+                    if (version and not info.get("error") and is_newer(version, __version__) and auto_allowed
+                            and (not is_beta or beta_opt_in)
                             and panel.db.setting("update_skip") != version and not pending(panel)):  # fmt: skip
                         logger.info(f"Automatyczna aktualizacja do {version}")
                         start(panel, version, auto=True)

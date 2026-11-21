@@ -37,6 +37,19 @@ def test_proxy_site_with_tls_hsts_and_access_list():
     assert "add_header X-Test 1;" in https_block
 
 
+def test_proxy_site_with_trust_forwarded_proto_avoids_redirect_loop():
+    site = Site(
+        id=8, domains=["cf.example.com"], upstream=UP, cert_id=2, ssl_forced=True,
+        trust_forwarded_proto=True,
+    )
+    conf = nginx_driver.render_site(site, None, cert_ready=True, ipv6=True)
+    header, http_block, https_block = conf.split("\n\nserver {")
+    assert '$deployra_xfp != "https"' in http_block
+    assert "return 301 https://$host$request_uri;" in http_block
+    assert "proxy_pass http://10.66.0.5:20001;" in http_block
+
+
+
 def test_cert_not_ready_serves_http_only():
     site = Site(id=1, domains=["a.example.com"], upstream=UP, cert_id=5, ssl_forced=True)
     conf = nginx_driver.render_site(site, None, cert_ready=False, ipv6=False)

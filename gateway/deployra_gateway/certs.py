@@ -90,7 +90,7 @@ def lego_command(lego: str, data_dir: Path, acme_dir: Path, req: CertRequest, ac
         cmd += ["--http", "--http.webroot", str(acme_dir)]
     cmd.append(action)
     if action == "renew":
-        cmd += ["--days", str(RENEW_DAYS)]  # lego samo odczeka losowo do 8 min (prośba Let's Encrypt)
+        cmd += ["--days", str(RENEW_DAYS), "--no-random-sleep"]
     return cmd, env
 
 
@@ -103,18 +103,35 @@ def run_lego(job: Job, cfg: Any, req: CertRequest, action: str) -> bool:
     """Uruchamia lego; zwraca True, jeśli pliki certyfikatu się zmieniły."""
     if not shutil.which(cfg.lego_bin):
         raise JobFailed(tr("gw.no_lego"))
-    cmd, env = lego_command(cfg.lego_bin, cfg.data_dir, cfg.acme_dir, req, action)
     crt, key = _crt_key(cfg.data_dir, req.domains[0])
     before = crt.stat().st_mtime if crt.exists() else None
-    job.log("$ " + " ".join(cmd))  # token Cloudflare idzie w zmiennej środowiskowej, nie w poleceniu
-    proc = subprocess.Popen(
-        cmd, env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
-    )
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        job.log(line.rstrip("\n"))
-    if proc.wait() != 0:
-        raise JobFailed(tr("gw.lego_failed"))
+
+    if action == "renew" and not crt.exists():
+        job.log(tr("gw.lego_renew_fallback"))
+        action = "run"
+
+    def _exec(act: str) -> tuple[int, list[str]]:
+        cmd, env = lego_command(cfg.lego_bin, cfg.data_dir, cfg.acme_dir, req, act)
+        job.log("$ " + " ".join(cmd))  # token Cloudflare idzie w zmiennej środowiskowej, nie w poleceniu
+        proc = subprocess.Popen(
+            cmd, env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+        )
+        assert proc.stdout is not None
+        lines: list[str] = []
+        for line in proc.stdout:
+            lines.append(line.rstrip("\n"))
+            job.log(line.rstrip("\n"))
+        return proc.wait(), lines
+
+    code, lines = _exec(action)
+    if code != 0 and action == "renew":
+        job.log(tr("gw.lego_renew_retry_run"))
+        action = "run"
+        code, lines = _exec("run")
+
+    if code != 0:
+        err_line = next((l for l in reversed(lines) if "error" in l.lower() or "err" in l.lower()), lines[-1] if lines else "")
+        raise JobFailed(f"{tr('gw.lego_failed')}: {err_line}" if err_line else tr("gw.lego_failed"))
     if not crt.exists() or not key.exists():
         raise JobFailed(tr("gw.lego_no_files"))
     changed = before is None or crt.stat().st_mtime != before

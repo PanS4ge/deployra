@@ -11,7 +11,7 @@
       <div class="update-versions">
         <div><div class="small muted">{{ t("updates.you_have") }}</div><div class="update-ver">{{ current }}</div></div>
         <i class="bi bi-arrow-right muted"></i>
-        <div><div class="small muted">{{ t("updates.latest") }}</div><div class="update-ver {{ 'new' if newer }}">{{ latest.version or "—" }}</div></div>
+        <div><div class="small muted">{{ t("updates.latest") }}</div><div class="update-ver {{ 'new' if newer }}">{{ latest.version or "—" }}{% if latest.is_beta %} <span class="badge warn" style="font-size: 0.65rem; vertical-align: middle; margin-left: 0.25rem;">BETA</span>{% endif %}</div></div>
       </div>
       {% if pending %}
         <div class="callout"><span class="spin"></span><div>{{ t("updates.in_progress", version=pending.target) }} {% if pending.job_id %}<a href="/jobs/{{ pending.job_id }}">{{ t("updates.live_view") }}</a>{% endif %}</div></div>
@@ -48,6 +48,13 @@
       <label class="check"><input type="checkbox" name="update_check" value="1" {{ "checked" if s.get("update_check", true) }}><span class="sw"></span><span>{{ t("updates.auto_check") }}</span></label>
       <label class="check"><input type="checkbox" name="update_auto" value="1" {{ "checked" if s.update_auto }}><span class="sw"></span><span>{{ t("updates.auto_install") }}</span></label>
       <div class="hint">{{ t("updates.auto_install_hint") }}</div>
+      <label class="check">
+        <input type="checkbox" name="update_beta" value="1" {{ "checked" if s.update_beta }}
+               onclick="if (this.checked && !confirm('{{ t('updates.beta_confirm') }}')) { this.checked = false; return false; }">
+        <span class="sw"></span>
+        <span>{{ t("updates.beta_channel") }}</span>
+      </label>
+      <div class="hint">{{ t("updates.beta_hint") }}</div>
     </div>
     <div class="card-body row" style="justify-content: flex-end; border-top: 1px solid var(--border)"><button class="btn primary"><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>
   </form>

@@ -52,7 +52,8 @@ def _days_left(expires_at: Any) -> float | None:
 
 
 async def certificates(panel: Any) -> None:
-    """Certyfikat wygasa za mniej niż próg (domyślnie 14 dni) — zwykle znaczy, że odnowienie nie działa."""
+    """Certyfikat wygasa za mniej niż próg (domyślnie 14 dni) — próbuje odnowić i alertuje, gdy nie działa."""
+    from deployra_common.jobs import Job
     from . import certs
 
     try:
@@ -62,11 +63,42 @@ async def certificates(panel: Any) -> None:
     threshold = float(alerts.settings(panel).get("cert_expiring", {}).get("threshold") or 14)
     for cert in panel.db.all("certificates"):
         days = _days_left(cert.get("expires_at"))
-        if days is None or cert.get("challenge") == "custom" and days > threshold:
-            continue
         name = ", ".join((cert.get("domains") or [])[:2]) or f"#{cert['id']}"
-        await _set(panel, "cert_expiring", "cert", cert["id"], name, days < threshold,
-                   t("alerts.text.cert_expiring", days=max(0, int(days)), threshold=int(threshold)), t("alerts.ok.cert_expiring"), round(days, 1))  # fmt: skip
+
+        if (
+            panel.gateway_client()
+            and cert.get("challenge") != "custom"
+            and cert.get("status") != "issuing"
+            and ((days is not None and days <= 30) or cert.get("status") in ("expiring", "expired", "missing"))
+        ):
+            cid = cert["id"]
+
+            async def _run_issue(j: Job, cid: int = cid) -> dict:
+                return await certs.issue(panel, j, cid)
+
+            try:
+                job = panel.jobs.start("cert", t("jobs.title_cert", name=name), _run_issue)
+                async for _ in job.follow():
+                    pass
+                if job.status == "ok":
+                    cert = panel.db.get("certificates", cert["id"]) or cert
+                    days = _days_left(cert.get("expires_at"))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"auto-odnowienie certyfikatu #{cert['id']} ({name}): {exc}")
+
+        if days is None or (cert.get("challenge") == "custom" and days > threshold):
+            continue
+        await _set(
+            panel,
+            "cert_expiring",
+            "cert",
+            cert["id"],
+            name,
+            days < threshold,
+            t("alerts.text.cert_expiring", days=max(0, int(days)), threshold=int(threshold)),
+            t("alerts.ok.cert_expiring"),
+            round(days, 1),
+        )
 
 
 async def cert_failed(panel: Any, cert: dict, error: str) -> None:

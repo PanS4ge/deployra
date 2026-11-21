@@ -22,7 +22,7 @@ from typing import Any
 
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
-from deployra_common.schemas import AppSpec, ContainerSpec, PortMap, check_slug
+from deployra_common.schemas import AppSpec, ContainerSpec, PortMap, VolumeMount, check_slug
 
 from . import compose, docker_svc, git_build, ports, runtime, static_sites
 
@@ -74,20 +74,58 @@ def _wait_running(client: Any, cid: str, seconds: float = 6.0) -> bool:
         time.sleep(0.5)
 
 
-def _container_spec(ctx: Any, spec: AppSpec, image: str, host_port: int | None, name: str | None = None) -> ContainerSpec:
+def _container_spec(
+    ctx: Any,
+    spec: AppSpec,
+    image: str,
+    host_port: int | None,
+    name: str | None = None,
+    existing_info: dict | None = None,
+) -> ContainerSpec:
     extra = runtime.container_extras(ctx.config, spec) if spec.source.kind == "runtime" else {}
+
+    # Auto-detekcja wolumenów z istniejącego kontenera, jeśli specyfikacja nie ma własnych
+    volumes = list(extra.get("volumes", spec.volumes) or [])
+    if not volumes and existing_info:
+        for m in existing_info.get("Mounts") or []:
+            src, dst, rw = m.get("Source"), m.get("Destination"), m.get("RW", True)
+            if src and dst and not dst.startswith("/run/deployra"):
+                mode = not rw
+                if m.get("Type") == "volume" and m.get("Name"):
+                    volumes.append(VolumeMount(source=m["Name"], target=dst, read_only=mode))
+                elif m.get("Type") == "bind" and not src.startswith("/var/lib/docker/volumes/"):
+                    volumes.append(VolumeMount(source=src, target=dst, read_only=mode))
+
+    # Podstawowa sieć kontenera
+    network = ctx.config.docker_network
+    if existing_info:
+        nets = list((existing_info.get("NetworkSettings") or {}).get("Networks", {}).keys())
+        non_def = [n for n in nets if n not in ("bridge", "host", "none")]
+        if non_def and non_def[0] in ("deployra", ctx.config.docker_network):
+            network = non_def[0]
+
+    command = extra.get("command") or (spec.source.command if spec.source.kind == "image" else None)
+    if not command and existing_info and spec.source.kind == "image":
+        existing_cmd = (existing_info.get("Config") or {}).get("Cmd")
+        if existing_cmd and isinstance(existing_cmd, list):
+            command = existing_cmd
+
+    working_dir = extra.get("working_dir")
+    if not working_dir and existing_info:
+        working_dir = (existing_info.get("Config") or {}).get("WorkingDir") or None
+
     return ContainerSpec(
         name=name or container_name(spec.slug),
         image=image,
-        command=extra.get("command") or (spec.source.command if spec.source.kind == "image" else None),
-        working_dir=extra.get("working_dir"),
+        command=command,
+        working_dir=working_dir,
         env=extra.get("env", spec.runtime_env()),
         ports=[PortMap(container=spec.container_port, host=host_port)] if host_port and spec.container_port else [],
-        volumes=extra.get("volumes", spec.volumes),
+        volumes=volumes,
         labels={docker_svc.APP_LABEL: spec.slug},
         memory_mb=spec.memory_mb,
         cpus=spec.cpus,
-        network=ctx.config.docker_network,
+        network=network,
     )
 
 
@@ -96,7 +134,25 @@ PARKED_SUFFIX = "-previous"
 
 def bound_port(client: Any, name: str, host_port: int | None) -> int | None:
     """Port w kontenerze, na który działający kontener aplikacji kieruje port hosta — z Dockera, nie z ustawień."""
-    existing = docker_svc.find_container(client, name) if host_port else None
+    if not host_port:
+        return None
+    # 1. Sprawdź kontener po nazwie
+    existing = docker_svc.find_container(client, name)
+    # 2. Sprawdź zaparkowany kontener
+    if not existing:
+        existing = docker_svc.find_container(client, name + PARKED_SUFFIX)
+    # 3. Sprawdź dowolny kontener publikujący ten port hosta
+    if not existing:
+        try:
+            for c in client.api.containers(all=True):
+                for p in c.get("Ports") or []:
+                    if p.get("PublicPort") == host_port or p.get("host") == host_port:
+                        existing = c
+                        break
+                if existing:
+                    break
+        except Exception:
+            pass
     if not existing:
         return None
     bindings = (client.api.inspect_container(existing["Id"]).get("HostConfig") or {}).get("PortBindings") or {}
@@ -111,12 +167,39 @@ def bound_port(client: Any, name: str, host_port: int | None) -> int | None:
     return None
 
 
+def detect_image_port(client: Any, image: str, current_port: int | None, host_port: int | None) -> int | None:
+    """Wykrywa port kontenera z ExposedPorts obrazu Docker, gdy port w kontenerze jest równy portowi hosta lub nieustawiony."""
+    if current_port and current_port != host_port:
+        return current_port
+    try:
+        img_info = client.api.inspect_image(image)
+        exposed = (img_info.get("Config") or {}).get("ExposedPorts") or {}
+        tcp_ports = []
+        for p in exposed.keys():
+            parts = p.split("/")
+            if len(parts) == 1 or parts[1] == "tcp":
+                try:
+                    tcp_ports.append(int(parts[0]))
+                except ValueError:
+                    pass
+        if not tcp_ports:
+            return current_port
+        if 80 in tcp_ports:
+            return 80
+        return tcp_ports[0]
+    except Exception:
+        pass
+    return current_port
+
+
 def real_port(client: Any, job: Job, spec: AppSpec, host_port: int | None) -> AppSpec:
     """Zmiana wersji (naprawa, aktualizacja obrazu) nie zmienia portów: gdy ustawienia mówią co innego niż działający
-    kontener (np. 20000 zamiast 80 po dopisaniu aplikacji), nowa wersja dostaje port z działającego kontenera."""
+    kontener (np. 20000 zamiast 80 po dopisaniu aplikacji), nowa wersja dostaje port z działającego kontenera lub obrazu."""
     if not (spec.verify or spec.refresh_image) or not spec.container_port:
         return spec
     real = bound_port(client, container_name(spec.slug), host_port)
+    if not real and spec.source.kind == "image":
+        real = detect_image_port(client, spec.source.image, spec.container_port, host_port)
     if real and real != spec.container_port:
         job.log(tr("node.app.port_from_container", port=real, configured=spec.container_port))
         return spec.model_copy(update={"container_port": real})
@@ -158,17 +241,45 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
     client = ctx.docker_for(spec.endpoint)
     name = container_name(spec.slug)
     existing = docker_svc.find_container(client, name)
+    existing_info = None
+    if existing:
+        try:
+            existing_info = client.api.inspect_container(existing["Id"])
+        except Exception:
+            pass
+    elif host_port:
+        try:
+            for c in client.api.containers(all=True):
+                for p in c.get("Ports") or []:
+                    if p.get("PublicPort") == host_port or p.get("host") == host_port:
+                        existing_info = client.api.inspect_container(c["Id"])
+                        break
+                if existing_info:
+                    break
+        except Exception:
+            pass
+
     parked = None
     if existing:
         job.log(tr("node.app.stopping_previous", image=client.api.inspect_container(existing["Id"])["Config"]["Image"]))
         parked = _park(client, name)
     cid = None
     try:
+        container_spec = _container_spec(ctx, spec, image, host_port, existing_info=existing_info)
         if host_port:
-            job.log(tr("node.app.starting", name=name, image=image, host_port=host_port, port=spec.container_port))
+            job.log(tr("node.app.starting", name=name, image=image, host_port=host_port, port=container_spec.ports[0].container if container_spec.ports else spec.container_port))
         else:
             job.log(tr("node.app.starting_worker", name=name, image=image))
-        cid = docker_svc.run_container(client, _container_spec(ctx, spec, image, host_port))
+        cid = docker_svc.run_container(client, container_spec)
+        # Podłącz dodatkowe sieci, w których był poprzedni kontener (np. compose stack)
+        if existing_info:
+            nets = list((existing_info.get("NetworkSettings") or {}).get("Networks", {}).keys())
+            for net_name in nets:
+                if net_name not in ("bridge", "host", "none", container_spec.network):
+                    try:
+                        client.api.connect_container_to_network(cid, net_name)
+                    except Exception:
+                        pass
         if _wait_running(client, cid, ctx.wait_seconds):
             if _verified(ctx, job, spec, client, cid, host_port):
                 job.log(tr("node.app.running"))

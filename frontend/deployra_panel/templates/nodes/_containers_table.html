@@ -17,7 +17,15 @@
       </td>
       <td class="mono small trunc" style="max-width: 260px" title="{{ c.image }}">{{ c.image }}</td>
       <td>{{ state_badge(c.state) }}</td>
-      <td class="mono small">{% for p in c.ports if p.host %}{{ p.host }}→{{ p.container }}{{ "/udp" if p.proto == "udp" }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">—</span>{% endfor %}</td>
+      <td class="mono small">
+        {% for p in c.ports if p.host %}
+          {{ p.host }}→{{ p.container }}{{ "/udp" if p.proto == "udp" }}
+          {% if proxy_map and p.host in proxy_map %}
+            <a class="badge ok" href="/proxy" title="{{ proxy_map[p.host] | join(', ') }}" style="margin-left: 2px"><i class="bi bi-globe2"></i> {{ proxy_map[p.host][0] }}</a>
+          {% endif %}
+          {% if not loop.last %}, {% endif %}
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </td>
       <td class="small">
         {% set mon = monitors.get(c.name) %}
         {% if mon %}<span class="badge {{ 'ok' if mon.uptime_24h is not none and mon.uptime_24h >= 99 else ('warn' if mon.uptime_24h is not none and mon.uptime_24h >= 90 else 'err') }}">{{ mon.uptime_24h | pct }} · 24h</span>
@@ -42,6 +50,12 @@
           {% endif %}
           {% if ep == "local" and not c.app and not c.stack and not c.system and has(user, P.ALLOW_DEPLOYMENT) %}
           <a class="btn icon sm ghost" title="{{ t('adopt.button') }}" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/adopt"><i class="bi bi-box-arrow-in-down-right"></i></a>
+          {% endif %}
+          {% if has(user, P.ALLOW_PROXY) and c.ports %}
+          {% set hp = (c.ports | selectattr('host') | map(attribute='host') | first) or (c.ports | map(attribute='container') | first) %}
+          {% if hp %}
+          <a class="btn icon sm ghost" title="{{ t('containers.connect_proxy') }}" href="/proxy/hosts/new?node_id={{ node.id }}&port={{ hp }}&hint={{ c.name }}"><i class="bi bi-globe2"></i></a>
+          {% endif %}
           {% endif %}
           {% if c.profile and c.profile.can_dump and c.state == 'running' and has(user, P.ALLOW_MODIFY_DOCKERS) %}
           <a class="btn icon sm ghost" title="Szybki zrzut bazy SQL (.sql.gz)" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/dump{{ epa }}" hx-boost="false"><i class="bi bi-file-earmark-arrow-down" style="color: var(--cyan)"></i></a>

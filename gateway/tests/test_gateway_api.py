@@ -144,8 +144,33 @@ def test_lego_commands(ctx):
     dns = CertRequest(id=2, domains=["*.example.com"], email="a@b.pl", challenge="dns-cloudflare", cloudflare_token="tok")
     cmd, env = certs.lego_command("lego", ctx.config.data_dir, ctx.config.acme_dir, dns, "renew")
     assert ["--dns", "cloudflare"] == cmd[cmd.index("--dns"):cmd.index("--dns") + 2]
-    assert env == {"CF_DNS_API_TOKEN": "tok"} and cmd[-3:] == ["renew", "--days", "30"]
+    assert env == {"CF_DNS_API_TOKEN": "tok"} and cmd[-4:] == ["renew", "--days", "30", "--no-random-sleep"]
     assert "tok" not in " ".join(cmd)
+
+
+def test_run_lego_renew_fallback(ctx, monkeypatch):
+    from deployra_common.jobs import Job, JobFailed
+
+    job = Job("test", "test")
+    req = CertRequest(id=1, domains=["a.example.com"], email="a@b.pl")
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/lego")
+
+    commands = []
+
+    class DummyProc:
+        def __init__(self, cmd):
+            commands.append(cmd)
+            self.stdout = ["2026/01/01 [INFO] [a.example.com] acme: Trying to solve HTTP-01", "2026/01/01 [ERROR] could not solve: 404"]
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr("subprocess.Popen", lambda cmd, **kw: DummyProc(cmd))
+
+    with pytest.raises(JobFailed) as exc:
+        certs.run_lego(job, ctx.config, req, "renew")
+    assert any("run" in cmd for cmd in commands)
+    assert "could not solve: 404" in str(exc.value)
 
 
 def test_pairing_lockout(ctx):

@@ -39,6 +39,8 @@
     "key_taken": "this key is already assigned to another peer",
     "lego_failed": "lego failed (check the domain's DNS and that port 80 is reachable)",
     "lego_no_files": "lego didn't create the certificate files",
+    "lego_renew_fallback": "Certificate not found in lego — issuing a new one (run)...",
+    "lego_renew_retry_run": "Renewal failed, attempting fresh issuance (run)...",
     "locked": "too many failed attempts — try again in a few minutes",
     "log": {
       "address": "Gateway address: {address}",

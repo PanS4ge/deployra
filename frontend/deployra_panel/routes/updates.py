@@ -42,16 +42,20 @@ def save(
     update_repo: str = Form(""),
     update_check: str = Form(""),
     update_auto: str = Form(""),
+    update_beta: str = Form(""),
     panel: Panel = Depends(get_panel),
     user: dict = SETTINGS,
 ):
     repo = updates.validate_source(update_repo)
     changed = repo != (panel.db.setting("update_repo") or "")
+    beta_val = bool(update_beta)
+    beta_changed = beta_val != bool(panel.db.setting("update_beta", False))
     panel.db.set_setting("update_repo", repo)
     panel.db.set_setting("update_check", bool(update_check))
     panel.db.set_setting("update_auto", bool(update_auto))
-    if changed:
-        panel.db.set_setting("update_latest", None)  # nowe źródło — stara informacja o wydaniu nieaktualna
+    panel.db.set_setting("update_beta", beta_val)
+    if changed or beta_changed:
+        panel.db.set_setting("update_latest", None)  # nowe źródło lub zmiana kanału — stara informacja o wydaniu nieaktualna
         return refresh(t("upd.saved_check"))
     return toast(t("upd.saved"))
 

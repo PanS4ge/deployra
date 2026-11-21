@@ -319,3 +319,132 @@ def test_components_offer_helper_only_for_fixable_reasons():
         if update.get("reason", "no_updater") in updates.HELPER_REASONS:
             item["update"] = {**update, "available": True, "mode": "helper"}
     assert [i["update"].get("mode") for i in items] == ["helper", None, "helper"]
+
+
+@pytest.mark.anyio
+async def test_fetch_latest_beta_channel():
+    # 1. GitHub releases: /releases zawiera wersję beta nowszą niż /releases/latest
+    gh_releases = [
+        {"tag_name": "v2.2.0-beta.1", "name": "Deployra 2.2 Beta", "body": "beta notes", "html_url": "https://github.com/a/b/releases/v2.2.0-beta.1", "draft": False},
+        {"tag_name": "v2.1.0", "name": "Deployra 2.1.0", "body": "stable notes", "html_url": "https://github.com/a/b/releases/v2.1.0", "draft": False},
+    ]
+    gh_latest = {"tag_name": "v2.1.0", "name": "Deployra 2.1.0", "body": "stable notes", "html_url": "https://github.com/a/b/releases/v2.1.0"}
+    routes = {
+        "/repos/a/b/releases": httpx.Response(200, json=gh_releases),
+        "/repos/a/b/releases/latest": httpx.Response(200, json=gh_latest),
+    }
+    transport = _github(routes)
+    # Bez kanału beta -> stabilna 2.1.0
+    stable = await updates.fetch_latest("a/b", transport, beta=False)
+    assert stable["version"] == "2.1.0"
+    assert not stable["is_beta"]
+
+    # Z kanałem beta -> wersja testowa 2.2.0-beta.1
+    beta_rel = await updates.fetch_latest("a/b", transport, beta=True)
+    assert beta_rel["version"] == "2.2.0-beta.1"
+    assert beta_rel["is_beta"]
+
+    # 2. GitHub tags fallback: tagi beta vs stabilne
+    tags = [{"name": "v2.1.0"}, {"name": "v2.2.0-beta.2"}, {"name": "v1.9.0"}]
+    tag_transport = _github({"/repos/a/b/tags": httpx.Response(200, json=tags)})
+    stable_tag = await updates.fetch_latest("a/b", tag_transport, beta=False)
+    assert stable_tag["version"] == "2.1.0"
+    assert not stable_tag["is_beta"]
+
+    beta_tag = await updates.fetch_latest("a/b", tag_transport, beta=True)
+    assert beta_tag["version"] == "2.2.0-beta.2"
+    assert beta_tag["is_beta"]
+
+    # 3. Lista JSON (custom source)
+    custom_list = [
+        {"version": "2.1.0", "name": "Stable", "url": "https://example.com/2.1.0"},
+        {"version": "2.3.0-beta.1", "name": "Beta", "url": "https://example.com/2.3.0-beta.1"},
+    ]
+    custom_transport = _github({"/versions.json": httpx.Response(200, json=custom_list)})
+    stable_custom = await updates.fetch_latest("https://example.com/versions.json", custom_transport, beta=False)
+    assert stable_custom["version"] == "2.1.0"
+    assert not stable_custom["is_beta"]
+
+    beta_custom = await updates.fetch_latest("https://example.com/versions.json", custom_transport, beta=True)
+    assert beta_custom["version"] == "2.3.0-beta.1"
+    assert beta_custom["is_beta"]
+
+    # 4. GHCR registry tags
+    ghcr = _github({
+        "/token": httpx.Response(200, json={"token": "anon"}),
+        "/v2/a/deployra-panel/tags/list": httpx.Response(200, json={"tags": ["2.0.0", "2.1.0", "2.4.0-beta.1"]}),
+    })
+    stable_ghcr = await updates.fetch_latest("A/b", ghcr, beta=False)
+    assert stable_ghcr["version"] == "2.1.0"
+    assert not stable_ghcr["is_beta"]
+
+    beta_ghcr = await updates.fetch_latest("A/b", ghcr, beta=True)
+    assert beta_ghcr["version"] == "2.4.0-beta.1"
+    assert beta_ghcr["is_beta"]
+
+
+def test_settings_update_beta(admin):
+    panel = admin.app.state.panel
+    panel.db.set_setting("update_latest", {"version": "2.1.0"})
+
+    # Zapisanie włączenia kanału beta
+    res = admin.post("/settings/updates", data={"update_repo": "owner/repo", "update_check": "1", "update_beta": "1"})
+    assert res.status_code == 200 or res.status_code == 204
+    assert panel.db.setting("update_beta") is True
+    # Zmiana kanału resetuje stare dane o wydaniu
+    assert panel.db.setting("update_latest") is None
+
+    # Sprawdzenie czy w widoku ustawień checkbox jest zaznaczony
+    page = admin.get("/settings/updates", headers={"HX-Request": ""}).text
+    assert 'name="update_beta"' in page
+    assert 'checked' in page
+
+    # Wyłączenie kanału beta
+    panel.db.set_setting("update_latest", {"version": "2.2.0-beta.1", "is_beta": True})
+    res = admin.post("/settings/updates", data={"update_repo": "owner/repo", "update_check": "1"})
+    assert res.status_code == 200 or res.status_code == 204
+    assert panel.db.setting("update_beta") is False
+    assert panel.db.setting("update_latest") is None
+
+
+@pytest.mark.anyio
+async def test_auto_update_beta_condition(admin, monkeypatch):
+    panel = admin.app.state.panel
+    panel.db.set_setting("update_auto", True)
+    panel.db.set_setting("update_skip", None)
+    panel.db.set_setting("update_pending", None)
+
+    started_versions = []
+    monkeypatch.setattr(updates, "start", lambda _panel, ver, auto=False: started_versions.append((ver, auto)))
+
+    # 1. Wersja beta przy wyłączonym update_beta -> brak automatycznego startu
+    panel.db.set_setting("update_beta", False)
+    beta_info = {"version": "99.0.0-beta.1", "is_beta": True, "error": None}
+    monkeypatch.setattr(updates, "check", lambda _panel: asyncio.sleep(0, result=beta_info))
+    monkeypatch.setattr(updates, "FIRST_CHECK", 0)
+
+    # Uruchomimy loop i anulujemy po 1 ticku
+    import asyncio
+    task = asyncio.create_task(updates.loop(panel))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+    assert started_versions == []
+
+    # 2. Wersja beta przy włączonym update_beta -> automatyczny start
+    panel.db.set_setting("update_beta", True)
+    task = asyncio.create_task(updates.loop(panel))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+    assert started_versions == [("99.0.0-beta.1", True)]
+
+

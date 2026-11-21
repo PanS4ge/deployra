@@ -548,14 +548,14 @@ async def app_container(panel: Panel, app: dict) -> tuple[dict | None, str, str 
 
 
 async def _to_container(request: Request, panel: Panel, app: dict, suffix: str = "", anchor: str = ""):
-    from .docker import _q
-
     node, ep, cid = await app_container(panel, app)
     if not node:
         return redirect(request, f"/apps/{app['id']}", t("apps.node_missing"), "err")
     if not cid:
         return redirect(request, f"/apps/{app['id']}", t("apps.no_container", name=app["name"]), "err")
-    return redirect(request, f"/nodes/{node['id']}/containers/{cid}{suffix}{_q(ep)}{anchor}")
+    sep = "&" if "?" in suffix else "?"
+    ep_q = f"{sep}ep={ep}" if ep != "local" else ""
+    return redirect(request, f"/nodes/{node['id']}/containers/{cid}{suffix}{ep_q}{anchor}")
 
 
 @router.get("/apps/{app_id}/logs")
@@ -568,6 +568,20 @@ async def app_logs(request: Request, app: dict = Depends(_app), panel: Panel = D
 async def app_files(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
                     user: dict = Depends(require(Permission.ALLOW_CONTAINER_FILES))):  # fmt: skip
     return await _to_container(request, panel, app, suffix="/files")
+
+
+@router.get("/apps/{app_id}/editor")
+async def app_visual_editor(
+    request: Request,
+    path: str | None = None,
+    app: dict = Depends(_app),
+    panel: Panel = Depends(get_panel),
+    user: dict = Depends(require(Permission.ALLOW_CONTAINER_FILES)),
+):
+    from urllib.parse import quote
+
+    suffix = "/editor" + (f"?path={quote(path)}" if path else "")
+    return await _to_container(request, panel, app, suffix=suffix)
 
 
 @router.get("/apps/{app_id}/volume-backups")

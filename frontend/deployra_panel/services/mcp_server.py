@@ -684,6 +684,44 @@ async def _create_proxy_host(panel: Panel, user: dict[str, Any], args: dict[str,
 
 
 @registry.register(
+    name="deployra_sql_query",
+    description="Execute an SQL query (read or write) on Deployra panel database.",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "sql": {"type": "string", "description": "SQL query to execute"},
+            "params": {"type": "array", "items": {}, "description": "Query parameters", "default": []},
+            "write": {"type": "boolean", "description": "Whether this is a write query", "default": False},
+        },
+        "required": ["sql"],
+    },
+    permission=Permission.ALLOW_SETTINGS,
+)
+async def _sql_query(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    sql = args["sql"]
+    params = args.get("params") or []
+    if args.get("write", False):
+        res = panel.db.execute(sql, params)
+        return {"affected_rows": res}
+    else:
+        rows = panel.db.fetchall(sql, params)
+        return {"rows": rows}
+
+
+@registry.register(
+    name="deployra_sync_proxy_state",
+    description="Push and synchronize all reverse proxy hosts and nginx config with Deployra Gateway.",
+    input_schema={"type": "object", "properties": {}, "required": []},
+    permission=Permission.ALLOW_PROXY,
+)
+async def _sync_proxy_state(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    from . import proxy_state
+    res = await proxy_state.push(panel)
+    return {"result": str(res)}
+
+
+
+@registry.register(
     name="deployra_list_backups",
     description="List configured backup storage (Local, S3, FTP, SFTP) and existing backup archives.",
     input_schema={"type": "object", "properties": {}, "required": []},

@@ -52,7 +52,7 @@ def _upsert_site(panel: Any, app: dict, node: dict, host_port: int, options: dic
     else:
         target = {"type": "node", "node_id": node["id"], "port": host_port, "scheme": "http", "path": ""}
     site = panel.db.get("sites", app["site_id"]) if app.get("site_id") else None
-    values = {"domains": app["domains"], "target": target, "websockets": 1, "dns": int(bool(options.get("dns")))}
+    values = {"domains": app["domains"], "target": target, "websockets": 1, "dns": int(bool(options.get("dns"))), "trust_forwarded_proto": 1}
     if site:
         panel.db.update("sites", site["id"], **values)
         return panel.db.get("sites", site["id"])
@@ -155,6 +155,28 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         await _failed(panel, job, app, exc, node=node, step="inplace" if inplace else "adopt" if adopt_container else "deploy")
 
 
+def _matches_foreign_container(c: dict, slug: str, port: int | None, domains: list[str]) -> bool:
+    c_name = (c.get("name") or "").lower()
+    c_norm = c_name.replace("_", "-")
+    slug_norm = slug.lower().replace("_", "-")
+    if c_name == slug.lower() or c_norm == slug_norm:
+        return True
+    if port and any(p.get("host") == port for p in c.get("ports") or []):
+        return True
+    slug_under = slug.lower().replace("-", "_")
+    if slug_under in c_name or slug_norm in c_norm:
+        return True
+    for d in domains:
+        d_clean = d.lower()
+        d_under = d_clean.replace(".", "_")
+        d_dash = d_clean.replace(".", "-")
+        if c_name in (d_under, d_dash, d_clean):
+            return True
+        if c_name.replace("_", ".") == d_clean:
+            return True
+    return False
+
+
 async def foreign_container(client: Any, app: dict) -> dict | None:
     """Kontener aplikacji dopisanej bez przejęcia (ręcznie, skryptem, stackiem w Portainerze): nie działa `app-<slug>`,
     a port hosta aplikacji publikuje albo jej dokładną nazwę ma jeden kontener bez etykiety aplikacji Deployry.
@@ -167,14 +189,20 @@ async def foreign_container(client: Any, app: dict) -> dict | None:
     except (RemoteError, httpx.HTTPError):
         return None  # bez listy kontenerów zwykłe wdrożenie — sprawdzenie nie może go zablokować
     items = [c for c in listed if isinstance(c, dict) and c.get("name")] if isinstance(listed, list) else []
-    slug, port = app["slug"], app.get("host_port")
+    slug, port, domains = app["slug"], app.get("host_port"), app.get("domains") or []
     owned = [c for c in items if c["name"] in (f"app-{slug}", f"app-{slug}-next") or c.get("app") == slug]
     if any(c.get("state") == "running" for c in owned):  # zatrzymana pozostałość po nieudanym wdrożeniu nie przesłania obcego
         return None
     found = [c for c in items if c not in owned and not c.get("app")
-             and (c["name"] == slug or (port and any(p.get("host") == port for p in c.get("ports") or [])))]  # fmt: skip
-    if len(found) != 1:
+             and _matches_foreign_container(c, slug, port, domains)]
+    if not found:
         return None
+    if len(found) > 1:
+        exact = [c for c in found if (port and any(p.get("host") == port for p in c.get("ports") or [])) or c["name"] == slug]
+        if len(exact) == 1:
+            found = exact
+        else:
+            return None
     c = found[0]
     return {"name": c["name"], "id": c.get("id") or c["name"], "stack": c.get("stack"), "system": bool(c.get("system"))}
 
@@ -193,13 +221,15 @@ async def from_container(client: Any, spec: AppSpec, cid: str, name: str) -> App
     # prawdziwe mapowanie wygrywa z ustawieniami: najpierw port hosta aplikacji, potem port kontenera, potem pierwszy
     port = (next((p for p in ports if spec.host_port and p.get("host") == spec.host_port), None)
             or next((p for p in ports if p["container"] == spec.container_port), None) or (ports[0] if ports else {}))
+    real_host_port = port.get("host") if (ports and spec.host_port and not any(p.get("host") == spec.host_port for p in ports)) else (spec.host_port or port.get("host"))
+    real_container_port = port.get("container") or spec.container_port
     source = spec.source.model_copy(update={"image": plan.get("image") or spec.source.image,
                                             "command": plan.get("command") if plan.get("command") is not None else spec.source.command})  # fmt: skip
     return spec.model_copy(update={
         "source": source, "env": {**(plan.get("env") or {}), **spec.env},
         "volumes": spec.volumes or [VolumeMount(**v) for v in plan.get("volumes") or []],
         "memory_mb": spec.memory_mb or plan.get("memory_mb"), "cpus": spec.cpus or plan.get("cpus"),
-        "host_port": spec.host_port or port.get("host"), "container_port": port.get("container") or spec.container_port,
+        "host_port": real_host_port, "container_port": real_container_port,
     })  # fmt: skip
 
 

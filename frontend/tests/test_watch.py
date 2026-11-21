@@ -38,6 +38,73 @@ def test_certificate_expiring_fires_once_and_resolves(admin, events):
     assert _firing(panel, "cert_expiring") == [] and events[-1][0] == "cert_expiring"  # wiadomość „odnowiony”
 
 
+def test_cert_request_validation(admin):
+    from deployra_panel.services import certs
+
+    panel = admin.app.state.panel
+    cert = {"id": 1, "domains": ["app.example.com"], "challenge": "http"}
+    panel.db.set_setting("acme_email", "")
+    with pytest.raises(ValueError) as exc:
+        certs.request_for(panel, cert)
+    assert "ustawieniach" in str(exc.value)
+
+    panel.db.set_setting("acme_email", "admin@example.com")
+    cf_cert = {"id": 2, "domains": ["*.example.com"], "challenge": "dns-cloudflare"}
+    with pytest.raises(ValueError) as exc:
+        certs.request_for(panel, cf_cert)
+    assert "Cloudflare" in str(exc.value)
+
+    panel.db.set_setting("cloudflare_token", panel.sealer.seal("my-token"))
+    req = certs.request_for(panel, cf_cert)
+    assert req.cloudflare_token == "my-token"
+    assert req.email == "admin@example.com"
+
+
+def test_watch_auto_renews_expiring_certificate(admin, monkeypatch):
+    panel = admin.app.state.panel
+    soon = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+    cert = panel.db.insert("certificates", name="x", domains=["app.example.com"], challenge="http", status="valid", expires_at=soon)
+
+    renewed = []
+
+    async def fake_issue(p, job, cert_id):
+        renewed.append(cert_id)
+        future = (datetime.now(timezone.utc) + timedelta(days=90)).isoformat()
+        panel.db.update("certificates", cert_id, status="valid", expires_at=future)
+        return {"not_after": future}
+
+    monkeypatch.setattr("deployra_panel.services.certs.issue", fake_issue)
+    monkeypatch.setattr(panel, "gateway_client", lambda: object())
+
+    asyncio.run(watch.certificates(panel))
+
+    assert renewed == [cert]
+    row = panel.db.get("certificates", cert)
+    assert row["status"] == "valid"
+    assert _firing(panel, "cert_expiring") == []
+
+
+def test_watch_auto_renew_failure_alerts(admin, events, monkeypatch):
+    from deployra_common.jobs import JobFailed
+
+    panel = admin.app.state.panel
+    soon = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+    cert = panel.db.insert("certificates", name="x", domains=["app.example.com"], challenge="http", status="valid", expires_at=soon)
+
+    async def fail_issue(p, job, cert_id):
+        c = panel.db.get("certificates", cert_id)
+        await watch.cert_failed(panel, c, "lego failed: connection timeout")
+        raise JobFailed("lego failed: connection timeout")
+
+    monkeypatch.setattr("deployra_panel.services.certs.issue", fail_issue)
+    monkeypatch.setattr(panel, "gateway_client", lambda: object())
+
+    asyncio.run(watch.certificates(panel))
+
+    assert len(_firing(panel, "cert_expiring")) == 1
+    assert any(e[0] == "cert_renew_failed" for e in events)
+
+
 def test_gateway_offline_after_grace(admin, events, monkeypatch):
     panel = admin.app.state.panel
     gw = panel.db.insert("gateway", name="oracle", role="edge", status="paired", secret=panel.sealer.seal(b"e" * 32), api_url="http://10.66.0.7:2751")

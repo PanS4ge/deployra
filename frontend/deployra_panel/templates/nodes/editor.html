@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ asset("css/editor.css") }}">
+<script src="{{ asset("js/visual_editor.js") }}" defer></script>
+{% endblock %}
+
+{% block crumbs %}
+<div class="crumbs">
+  <a href="/nodes">{{ t("nav.nodes") }}</a> / <a href="/nodes/{{ node.id }}">{{ node.name }}</a> /
+  <a href="/nodes/{{ node.id }}/containers{{ epa }}">{{ t("containers.crumb") }}</a> /
+  <a href="/nodes/{{ node.id }}/containers/{{ cid }}{{ epa }}">{{ c_name }}</a> /
+  <a href="/nodes/{{ node.id }}/containers/{{ cid }}/files{{ epa }}">{{ t("containers.files") }}</a> /
+</div>
+{% endblock %}
+
+{% block heading %}<i class="bi bi-window-split"></i> {{ t("editor.title") }}{% endblock %}
+
+{% block actions %}
+<a class="btn ghost sm" href="/nodes/{{ node.id }}/containers/{{ cid }}/files{{ epa }}"><i class="bi bi-folder2-open"></i> {{ t("containers.files") }}</a>
+<button type="button" class="btn ghost sm" @click="$dispatch('open-file-picker')"><i class="bi bi-folder"></i> {{ t("editor.choose_file") }}</button>
+{% if can_write %}
+<button type="button" class="btn primary sm" id="editor-save-btn" @click="$dispatch('trigger-save')"><i class="bi bi-check2"></i> {{ t("editor.save") }}</button>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<div x-data="visualEditor({{ {'filePath': file_path, 'fileContent': file_content,
+                             'saveUrl': '/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/files/write' ~ epa,
+                             'readUrl': '/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/files/read' ~ epa,
+                             'canWrite': can_write, 'isBinary': is_binary, 'isTruncated': is_truncated,
+                             'previewUrl': preview_url or ''} | jsonattr }})"
+     @open-file-picker.window="showFilePicker = true"
+     @trigger-save.window="saveFile()">
+
+  {% if not file_path %}
+  <!-- Widok gdy nie wykryto automatycznie pliku strony -->
+  <div class="card" style="max-width: 760px; margin: 40px auto">
+    <div class="card-head">
+      <h3><i class="bi bi-file-earmark-question"></i> {{ t("editor.no_web_file_detected") }}</h3>
+    </div>
+    <div class="card-body stack">
+      <p class="muted">{{ t("editor.select_file_hint") }}</p>
+      <input class="input" placeholder="{{ t('editor.search_files') }}" x-model="fileFilter" autofocus>
+      
+      <div style="max-height: 360px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm)">
+        <table class="table" style="margin: 0">
+          <tbody>
+            {% for item in dir_items %}
+            <tr x-show="!fileFilter || '{{ item.name | lower }}'.includes(fileFilter.toLowerCase())"
+                style="cursor: pointer" @click="selectFile('{{ item.path }}')">
+              <td style="width: 32px">
+                <i class="bi {{ 'bi-folder-fill' if item.is_dir else 'bi-file-earmark-code' }}" style="color: var(--violet-2)"></i>
+              </td>
+              <td class="mono font-medium">{{ item.name }}</td>
+              <td class="small muted text-right mono">{{ item.size }} B</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="muted text-center" style="padding: 24px">{{ t("common.no_data") }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% else %}
+
+  <!-- Główny Widok Edytora Wizualnego -->
+  <div class="card visual-editor-container" :class="'device-' + device">
+    
+    <!-- Pasek nagłówkowy karty z opcjami widoku -->
+    <div class="card-head visual-editor-toolbar">
+      
+      <!-- Lewa sekcja: Ścieżka pliku + wskaźnik zapisu -->
+      <div class="row" style="gap: 10px; align-items: center">
+        <button type="button" class="btn ghost sm" @click="showFilePicker = true" title="{{ t('editor.choose_file') }}" style="padding: 4px 8px">
+          <i class="bi bi-folder2-open" style="color: var(--cyan)"></i>
+          <span class="mono" style="font-weight: 600" x-text="filePath"></span>
+          <i class="bi bi-chevron-down small muted"></i>
+        </button>
+
+        {% if detected %}
+        <span class="badge info" title="{{ t('editor.auto_detected_hint') }}">
+          <i class="bi bi-magic"></i> {{ t('editor.auto_detected') }}
+        </span>
+        {% endif %}
+
+        <span class="badge ok" x-show="!isDirty"><i class="bi bi-check-circle"></i> {{ t("editor.saved") }}</span>
+        <span class="badge warn" x-show="isDirty" x-cloak><i class="bi bi-circle-fill"></i> {{ t("editor.unsaved") }}</span>
+      </div>
+
+      <!-- Środkowa sekcja: Przełączniki widoku i urządzeń -->
+      <div class="row" style="gap: 8px; align-items: center">
+        <!-- Tryb widoku (dla HTML/Markdown) -->
+        <div class="row" style="gap: 2px; background: rgba(0,0,0,0.25); padding: 2px; border-radius: var(--radius-sm); border: 1px solid var(--border)"
+             x-show="isHtml || isMarkdown">
+          <button type="button" class="btn sm" :class="mode === 'split' ? 'primary' : 'ghost'" @click="mode = 'split'" style="padding: 3px 10px">{{ t("editor.mode_split") }}</button>
+          <button type="button" class="btn sm" :class="mode === 'code' ? 'primary' : 'ghost'" @click="mode = 'code'" style="padding: 3px 10px">{{ t("editor.mode_code") }}</button>
+          <button type="button" class="btn sm" :class="mode === 'preview' ? 'primary' : 'ghost'" @click="mode = 'preview'" style="padding: 3px 10px">{{ t("editor.mode_preview") }}</button>
+        </div>
+
+        <!-- Przełącznik urządzeń (dla HTML) -->
+        <div class="row" style="gap: 2px; background: rgba(0,0,0,0.25); padding: 2px; border-radius: var(--radius-sm); border: 1px solid var(--border)"
+             x-show="isHtml && mode !== 'code'">
+          <button type="button" class="btn icon sm" :class="device === 'desktop' ? 'primary' : 'ghost'" @click="device = 'desktop'" title="{{ t('editor.device_desktop') }}"><i class="bi bi-display"></i></button>
+          <button type="button" class="btn icon sm" :class="device === 'tablet' ? 'primary' : 'ghost'" @click="device = 'tablet'" title="{{ t('editor.device_tablet') }}"><i class="bi bi-tablet"></i></button>
+          <button type="button" class="btn icon sm" :class="device === 'mobile' ? 'primary' : 'ghost'" @click="device = 'mobile'" title="{{ t('editor.device_mobile') }}"><i class="bi bi-phone"></i></button>
+        </div>
+      </div>
+
+      <!-- Prawa sekcja: Click-to-Edit switch + Zapisz -->
+      <div class="row" style="gap: 8px; align-items: center">
+        <button type="button" class="btn sm" :class="clickToEdit ? 'primary' : 'ghost'" x-show="isHtml && mode !== 'code'" @click="toggleClickToEdit()" title="{{ t('editor.click_to_edit_hint') }}" style="padding: 4px 10px">
+          <i class="bi bi-cursor-text"></i> {{ t("editor.click_to_edit") }}
+        </button>
+
+        {% if can_write %}
+        <button type="button" class="btn primary sm" :disabled="saving || !isDirty || isBinary" @click="saveFile()">
+          <i class="bi bi-check2"></i> <span x-text="saving ? '{{ t('editor.saving') }}' : '{{ t('editor.save') }}'"></span>
+          <span class="small" style="opacity: 0.7">(Ctrl+S)</span>
+        </button>
+        {% endif %}
+      </div>
+
+    </div>
+
+    <!-- Główny Obszar Roboczy -->
+    <div class="visual-editor-workspace">
+      
+      <!-- Lewy panel: Edytor Kodu -->
+      <div class="visual-editor-code-pane" x-show="mode !== 'preview'">
+        <div class="row" style="flex: 1; height: 100%; min-height: 0; overflow: hidden">
+          <!-- Numery linii -->
+          <div class="visual-editor-line-numbers" x-ref="lineNumbers" x-text="lineNumbersText"></div>
+          
+          <!-- Pole tekstowe kodu -->
+          <textarea class="visual-editor-textarea" x-model="content"
+                    @input="onCodeInput()"
+                    @scroll="onScrollTextarea($event)"
+                    @keydown="onKeydown($event)"
+                    spellcheck="false"
+                    {% if not can_write %}readonly{% endif %}></textarea>
+        </div>
+      </div>
+
+      <!-- Prawy panel: Podgląd Live -->
+      <div class="visual-editor-preview-pane" x-show="mode !== 'code'">
+        
+        <div class="visual-editor-preview-header">
+          <div class="row" style="gap: 6px; align-items: center">
+            <span class="badge" style="background: rgba(34,211,238,0.15); color: var(--cyan); border-color: rgba(34,211,238,0.3)">
+              <i class="bi bi-globe"></i> {{ c_name }}
+            </span>
+            <span class="mono small muted" x-text="previewUrl || 'Live Sandbox'"></span>
+          </div>
+          
+          <div x-show="isHtml">
+            <span class="small" :style="clickToEdit ? 'color: var(--ok)' : 'color: var(--muted)'">
+              <i class="bi" :class="clickToEdit ? 'bi-check-circle' : 'bi-circle'"></i>
+              <span x-text="clickToEdit ? '{{ t('editor.click_to_edit') }}' : '{{ t('editor.mode_preview') }}'"></span>
+            </span>
+          </div>
+        </div>
+
+        <div class="visual-editor-preview-frame-wrap">
+          <template x-if="isHtml">
+            <iframe x-ref="previewFrame" class="visual-editor-preview-frame" sandbox="allow-same-origin allow-scripts allow-forms"></iframe>
+          </template>
+
+          <template x-if="isMarkdown">
+            <div class="card-body" style="background: var(--surface-solid); width: 100%; height: 100%; overflow: auto; border-radius: var(--radius-sm)" x-html="content"></div>
+          </template>
+
+          <template x-if="isImage">
+            <div style="display: flex; align-items: center; justify-content: center; width: 100%; height: 100%">
+              <img :src="'/nodes/{{ node.id }}/containers/{{ cid }}/files/download?path=' + encodeURIComponent(filePath) + '{{ epa }}'"
+                   style="max-width: 90%; max-height: 90%; border-radius: var(--radius-sm); box-shadow: var(--shadow)">
+            </div>
+          </template>
+        </div>
+
+      </div>
+
+    </div>
+
+    <!-- Pasek stanu na dole -->
+    <div class="visual-editor-statusbar">
+      <div class="row" style="gap: 12px; align-items: center">
+        <span>{{ t("editor.container") }}: <strong class="mono" style="color: var(--text)">{{ c_name }}</strong></span>
+        <span>•</span>
+        <span>{{ t("editor.path") }}: <code class="mono" x-text="filePath"></code></span>
+      </div>
+      <div class="row" style="gap: 10px; align-items: center">
+        <span><kbd>Ctrl+S</kbd> {{ t("editor.save") }}</span>
+        <span>•</span>
+        <span><kbd>Tab</kbd> {{ t("editor.indent") }}</span>
+        <span>•</span>
+        <span><kbd>Esc</kbd> {{ t("editor.exit") }}</span>
+      </div>
+    </div>
+
+  </div>
+  {% endif %}
+
+  <!-- Modal Wyboru Pliku -->
+  <div class="modal-backdrop" x-show="showFilePicker" x-cloak @keydown.escape.window="showFilePicker = false">
+    <div class="card modal" style="max-width: 650px; width: 90vw; max-height: 80vh; display: flex; flex-direction: column" @click.outside="showFilePicker = false">
+      <div class="card-head">
+        <h3><i class="bi bi-folder2-open"></i> {{ t("editor.choose_file") }}</h3>
+        <span class="spacer"></span>
+        <button type="button" class="btn icon sm ghost" @click="showFilePicker = false"><i class="bi bi-x-lg"></i></button>
+      </div>
+      <div class="card-body stack" style="flex: 1; min-height: 0; overflow-y: auto">
+        <input class="input" placeholder="{{ t('editor.search_files') }}" x-model="fileFilter" autofocus>
+        
+        <div style="border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden">
+          <table class="table" style="margin: 0">
+            <tbody>
+              {% for item in dir_items %}
+              <tr x-show="!fileFilter || '{{ item.name | lower }}'.includes(fileFilter.toLowerCase())"
+                  style="cursor: pointer" @click="selectFile('{{ item.path }}')">
+                <td style="width: 32px">
+                  <i class="bi {{ 'bi-folder-fill' if item.is_dir else 'bi-file-earmark-code' }}" style="color: var(--violet-2)"></i>
+                </td>
+                <td class="mono font-medium">{{ item.name }}</td>
+                <td class="small muted text-right mono">{{ item.size }} B</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="3" class="muted text-center" style="padding: 24px">{{ t("common.no_data") }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card-body row" style="justify-content: flex-end; border-top: 1px solid var(--border)">
+        <button type="button" class="btn ghost sm" @click="showFilePicker = false">{{ t("common.cancel") }}</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

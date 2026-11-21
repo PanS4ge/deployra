@@ -332,7 +332,21 @@ def render_site(
     body = _site_body(site, acl, root, auth)
     http_lines = _listen(80, ipv6) + [f"server_name {names};", _ban_check(root), f"include {root}/snippets/acme.conf;"]
     if cert_ready and site.ssl_forced:
-        http_lines.append("location / {\n    return 301 https://$host$request_uri;\n}")
+        if site.trust_forwarded_proto:
+            http_lines.append(
+                'if ($deployra_xfp != "https") {\n'
+                '    set $deployra_redirect_https 1;\n'
+                '}\n'
+                'if ($request_uri ~* "^/\\.well-known/acme-challenge/") {\n'
+                '    set $deployra_redirect_https 0;\n'
+                '}\n'
+                'if ($deployra_redirect_https = 1) {\n'
+                '    return 301 https://$host$request_uri;\n'
+                '}'
+            )
+            http_lines.append(body)
+        else:
+            http_lines.append("location / {\n    return 301 https://$host$request_uri;\n}")
     else:
         http_lines.append(body)
     out.append("server {\n" + _ind("\n".join(http_lines)) + "\n}")
@@ -345,6 +359,7 @@ def render_site(
         tls += [
             f"server_name {names};",
             _ban_check(root),
+            f"include {root}/snippets/acme.conf;",
             f"ssl_certificate /etc/deployra/certs/{site.cert_id}/fullchain.pem;",
             f"ssl_certificate_key /etc/deployra/certs/{site.cert_id}/privkey.pem;",
             f"include {root}/snippets/ssl.conf;",

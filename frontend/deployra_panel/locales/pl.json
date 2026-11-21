@@ -359,7 +359,8 @@
     "other_containers": "Kontenery spoza aplikacji",
     "other_containers_toggle": "Kontenery",
     "no_other_containers": "Każdy kontener jest aplikacją",
-    "adopt_short": "Przejmij"
+    "adopt_short": "Przejmij",
+    "visual_editor": "Tryb edycji"
   },
   "auth": {
     "login": "Zaloguj",
@@ -538,6 +539,8 @@
     "command": "Polecenie (opcjonalnie)",
     "command_placeholder": "np. --port 8080",
     "command_short": "Polecenie",
+    "connect_proxy": "Podłącz domenę (Proxy)",
+    "connected_domains": "Podłączone domeny (Proxy)",
     "crumb": "kontenery",
     "delete_confirm": "Usunąć kontener {name}?",
     "delete_hint": "Usunięcie kontenera jest nieodwracalne. Kontenery aplikacji usuwaj z poziomu aplikacji.",
@@ -547,6 +550,7 @@
     "empty_dir": "Katalog jest pusty",
     "env": "Zmienne (KLUCZ=wartość)",
     "env_vars": "Zmienne środowiskowe ({count}) — mogą zawierać sekrety",
+    "no_proxy_domains": "Brak podłączonych domen",
     "files": "Pliki",
     "files_title": "Menedżer plików kontenera",
     "new_folder": "Nowy folder",
@@ -622,7 +626,8 @@
     "drop_here": "Upuść pliki albo foldery",
     "uploading": "Wgrywanie",
     "rename": "Zmień nazwę",
-    "renamed": "Zmieniono nazwę na {name}"
+    "renamed": "Zmieniono nazwę na {name}",
+    "visual_editor": "Tryb edycji"
   },
   "dashboard": {
     "apps_error": "z błędem: {count}",
@@ -816,7 +821,9 @@
     "term_retry": "połączenie zerwane — ponawiam za",
     "term_enter_again": "Enter = nowa sesja",
     "term_error_hint": "Kontener zatrzymany albo bez powłoki (obraz distroless) — pliki zobaczysz w zakładce Pliki.",
-    "term_reauth": "potwierdź tożsamość (hasło / 2FA) i spróbuj jeszcze raz"
+    "term_reauth": "potwierdź tożsamość (hasło / 2FA) i spróbuj jeszcze raz",
+    "editor_unsaved_confirm": "Masz niezapisane zmiany. Czy na pewno chcesz przełączyć plik?",
+    "editor_read_error": "Błąd odczytu pliku"
   },
   "logs": {
     "bad_level": "Poziom: {levels}",
@@ -1548,6 +1555,10 @@
     "no_cert": "brak (tylko HTTP)",
     "node_port": "Port na węźle",
     "options": "Opcje",
+    "pick_container": "Wybierz z kontenera",
+    "pick_container_hint": "Kliknij port kontenera, aby automatycznie uzupełnić port i szablon",
+    "running_containers": "Uruchomione kontenery",
+    "no_containers_with_ports": "Brak kontenerów z wystawionymi portami na tym węźle",
     "preserve_path": "Zachowaj ścieżkę",
     "public": "publiczny",
     "public_ip": "Publiczne IP bramki",
@@ -1906,7 +1917,10 @@
       "local_image": "obraz zbudowany lokalnie — aktualizacja ze źródeł",
       "no_updater": "brak aktualizatora"
     },
-    "mode_helper_hint": "Węzeł nie ma własnego aktualizatora — panel postawi na nim kontener aktualizatora z nowym obrazem, który podmieni węzeł i wróci do starego przy błędzie"
+    "mode_helper_hint": "Węzeł nie ma własnego aktualizatora — panel postawi na nim kontener aktualizatora z nowym obrazem, który podmieni węzeł i wróci do starego przy błędzie",
+    "beta_channel": "Kanał testowy (wersje beta)",
+    "beta_hint": "Wyszukuj i instaluj wersje testowe beta przed oficjalnymi wydaniami stabilnymi.",
+    "beta_confirm": "Wersje beta mogą zawierać błędy i nieoczekiwane zmiany. Czy na pewno chcesz dołączyć do kanału testowego?"
   },
   "uptime": {
     "changed": "zmiana {ago}",
@@ -2757,5 +2771,32 @@
     "bad_file": "To nie jest kopia wolumenów Deployry",
     "truncated": "Plik kopii jest niepełny (obcięty)",
     "bad_key": "Nie da się odszyfrować — inny klucz panelu (secret.key) albo plik zmieniony"
+  },
+  "editor": {
+    "title": "Edytor wizualny",
+    "choose_file": "Wskaż plik do edycji",
+    "no_web_file_detected": "Nie udało się automatycznie wykryć pliku strony. Wskaż plik z listy poniżej:",
+    "search_files": "Szukaj pliku w kontenerze...",
+    "save": "Zapisz",
+    "saving": "Zapisywanie...",
+    "saved": "Zapisano",
+    "unsaved": "Niezapisane zmiany",
+    "click_to_edit": "Edycja tekstu kliknięciem",
+    "click_to_edit_hint": "Kliknij dowolny tekst na stronie, aby go zmienić",
+    "mode_split": "Podzielony",
+    "mode_code": "Tylko kod",
+    "mode_preview": "Tylko podgląd",
+    "device_desktop": "Komputer",
+    "device_tablet": "Tablet",
+    "device_mobile": "Telefon",
+    "not_found": "Plik nie istnieje",
+    "select_file_hint": "Wybierz plik z drzewa plików, aby rozpocząć edycję",
+    "auto_detected_hint": "Wykryto główny plik strony na podstawie konfiguracji kontenera",
+    "indent": "Wcięcie",
+    "exit": "Wyjdź",
+    "standard_preview": "Podgląd standardowy",
+    "auto_detected": "Auto",
+    "container": "Kontener",
+    "path": "Ścieżka"
   }
 }

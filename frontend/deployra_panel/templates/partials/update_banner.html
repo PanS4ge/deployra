@@ -7,7 +7,7 @@
 {% else %}
 <div class="update-banner" id="update-banner">
   <i class="bi bi-stars"></i>
-  <div class="text">{{ t("updates.banner", version=offer.version, current=offer.current) }}</div>
+  <div class="text">{% if offer.is_beta %}<span class="badge warn" style="font-size: 0.65rem; margin-right: 0.35rem; vertical-align: middle;">BETA</span>{% endif %}{{ t("updates.banner", version=offer.version, current=offer.current) }}</div>
   <div class="actions">
     <a class="btn sm ghost" href="/settings/updates#notes">{{ t("updates.whats_new_short") }}</a>
     <button class="btn sm primary" hx-post="/settings/updates/start" hx-vals='{"target": "{{ offer.version }}"}' hx-swap="none"

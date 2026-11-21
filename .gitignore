@@ -22,9 +22,10 @@ secret.key
 # Stary kod (NiceGUI) — jest w historii gita, lokalna kopia nie trafia do repo
 legacy/
 
-# IDE
+# IDE / AI agents
 .vscode/
 .idea/
+.claude/
 
 # Środowisko deweloperskie (scripts/dev_stack.py)
 .dev/

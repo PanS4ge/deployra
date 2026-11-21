@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import ValidationError
 
@@ -23,7 +24,7 @@ from deployra_common.schemas import ContainerSpec, NetworkSpec, PortMap, StackSp
 from ..context import Panel, get_panel
 from ..deps import current_user, node_or_404, require, require_any
 from ..i18n import t
-from ..permissions import Permission
+from ..permissions import Permission, has
 from ..services import relay
 from ..web import host_access_denied, redirect, render, templates, toast, toast_headers
 from .jobs import line_html
@@ -84,8 +85,17 @@ async def containers(request: Request, node: dict = Depends(node_or_404), ep: st
     from ..services import uptime
 
     monitors = uptime.container_stats(panel, node["id"], ep)
+    proxy_map: dict[int, list[str]] = {}
+    for site in panel.db.all("sites"):
+        tg = site.get("target") or {}
+        tg_node = tg.get("node_id") if tg.get("type") == "node" else tg.get("via_node")
+        if tg_node == node["id"] and tg.get("port") and site.get("domains"):
+            try:
+                proxy_map.setdefault(int(tg["port"]), []).extend(site["domains"])
+            except (ValueError, TypeError):
+                pass
     template = "nodes/_containers_table.html" if request.headers.get("HX-Target") == "containers" else "nodes/containers.html"
-    return render(request, template, title=f"{node['name']} · {t('containers.crumb')}", node=node, tab="containers", items=items, monitors=monitors)
+    return render(request, template, title=f"{node['name']} · {t('containers.crumb')}", node=node, tab="containers", items=items, monitors=monitors, proxy_map=proxy_map)
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/action/{action}")
@@ -226,8 +236,43 @@ async def container(request: Request, cid: str, node: dict = Depends(node_or_404
             initial_logs = "\n".join(logs_res.get("lines", []))
         except Exception:
             pass
+
+    connected_sites = []
+    host_ports = []
+    ports_map = (info.get("NetworkSettings") or {}).get("Ports") or {}
+    for port_str, bindings in ports_map.items():
+        if bindings:
+            for b in bindings:
+                if b.get("HostPort") and str(b["HostPort"]).isdigit():
+                    host_ports.append(int(b["HostPort"]))
+        else:
+            try:
+                host_ports.append(int(port_str.split("/")[0]))
+            except (ValueError, IndexError):
+                pass
+
+    if host_ports:
+        for s in panel.db.all("sites"):
+            tg = s.get("target") or {}
+            tg_node = tg.get("node_id") if tg.get("type") == "node" else tg.get("via_node")
+            try:
+                if tg_node == node["id"] and int(tg.get("port") or 0) in host_ports:
+                    connected_sites.append(s)
+            except (ValueError, TypeError):
+                pass
+
+    web_port = None
+    common_web = [80, 8080, 3000, 8000, 5000, 9000, 8096, 8123, 8006, 443]
+    for cp in common_web:
+        if cp in host_ports:
+            web_port = cp
+            break
+    if web_port is None and host_ports:
+        web_port = host_ports[0]
+
     return render(request, "nodes/container.html", title=name, node=node, tab="containers", c=info, name=name,
-                  profile=profile, initial_logs=initial_logs, raw=json.dumps(info, indent=2, ensure_ascii=False), ep=ep)  # fmt: skip
+                  profile=profile, initial_logs=initial_logs, raw=json.dumps(info, indent=2, ensure_ascii=False), ep=ep,
+                  connected_sites=connected_sites, web_port=web_port)  # fmt: skip
 
 
 async def quick_action(request: Request, panel: Panel, node: dict, cid: str, ep: str, action_id: str) -> Response:
@@ -710,6 +755,118 @@ async def container_files(request: Request, cid: str, path: str | None = None, n
     return render(request, "nodes/container_files.html", title=f"{t('containers.files')}: {c_name}", tab="containers", **ctx)
 
 
+@router.get("/nodes/{node_id}/containers/{cid}/editor")
+async def container_visual_editor(
+    request: Request,
+    node_id: int,
+    cid: str,
+    path: str | None = None,
+    node: dict = Depends(node_or_404),
+    ep: str = Depends(ep_param),
+    panel: Panel = Depends(get_panel),
+    user: dict = Depends(require(Permission.ALLOW_CONTAINER_FILES)),
+):
+    from ..services.web_detector import detect_web_file
+
+    client = _client(panel, node)
+    try:
+        info = await client.get(_p(f"/api/containers/{cid}", ep))
+    except RemoteError as exc:
+        if exc.status == 404:
+            try:
+                all_c = await client.get(_p("/api/containers", ep))
+                slug = cid[4:] if cid.startswith("app-") else cid
+                match = next((c for c in (all_c or []) if c.get("id", "").startswith(cid) or c.get("name") == cid or c.get("app") == slug or c.get("name") == f"app-{slug}"), None)
+                if match:
+                    q_path = f"?path={quote(path)}" if path else ""
+                    sep = "&" if q_path else "?"
+                    ep_q = f"{sep}ep={ep}" if ep != "local" else ""
+                    return redirect(request, f"/nodes/{node['id']}/containers/{match['id']}/editor{q_path}{ep_q}")
+            except Exception:
+                pass
+            return render(request, "error.html", status_code=404, title=t("containers.not_found"),
+                          message=t("containers.not_found_text", name=cid, node=node["name"]), icon="box-seam")
+        raise
+
+    c_name = info.get("Name", "").lstrip("/") or cid[:12]
+
+    detected = False
+    if not path:
+        detected_path = await detect_web_file(client, cid, ep)
+        if detected_path:
+            path = detected_path
+            detected = True
+
+    file_content = ""
+    file_size = 0
+    is_binary = False
+    is_truncated = False
+    error = None
+
+    if path:
+        try:
+            file_data = await client.get(_p(f"/api/containers/{cid}/files/read", ep), params={"path": path})
+            file_content = file_data.get("content") or ""
+            file_size = file_data.get("size") or len(file_content)
+            is_binary = bool(file_data.get("is_binary"))
+            is_truncated = bool(file_data.get("truncated"))
+        except Exception as exc:
+            error = getattr(exc, "detail", str(exc))
+
+    cur_dir = "/" + "/".join(part for part in (path or "/").rsplit("/", 1)[0].split("/") if part)
+    try:
+        dir_listing = await client.get(_p(f"/api/containers/{cid}/files", ep), params={"path": cur_dir or "/"})
+        dir_items = (dir_listing or {}).get("items") or []
+    except Exception:
+        dir_items = []
+
+    slug = c_name[4:] if c_name.startswith("app-") else c_name
+    app = panel.db.fetchone("SELECT * FROM apps WHERE slug = ?", [slug])
+
+    preview_url = None
+    if app and app.get("domains"):
+        first_domain = app["domains"][0]
+        preview_url = f"http://{first_domain}"
+    ports_map = (info.get("NetworkSettings") or {}).get("Ports") or {}
+
+    ctx = {
+        "node": node,
+        "cid": cid,
+        "c_name": c_name,
+        "ep": ep,
+        "epa": _q(ep),
+        "file_path": path or "",
+        "file_content": file_content,
+        "file_size": file_size,
+        "is_binary": is_binary,
+        "is_truncated": is_truncated,
+        "error": error,
+        "detected": detected,
+        "dir_items": dir_items,
+        "app": app,
+        "ports": ports_map,
+        "preview_url": preview_url,
+        "can_write": has(user, Permission.ALLOW_CONTAINER_FILES_WRITE),
+    }
+    return render(request, "nodes/editor.html", title=f"{t('editor.title')}: {path or c_name}", tab="containers", **ctx)
+
+
+@router.get("/nodes/{node_id}/containers/{cid}/editor/detect")
+async def container_editor_detect(
+    node_id: int,
+    cid: str,
+    node: dict = Depends(node_or_404),
+    ep: str = Depends(ep_param),
+    panel: Panel = Depends(get_panel),
+    user: dict = Depends(require(Permission.ALLOW_CONTAINER_FILES)),
+):
+    from ..services.web_detector import detect_web_file
+
+    client = _client(panel, node)
+    path = await detect_web_file(client, cid, ep)
+    return {"path": path}
+
+
 @router.get("/nodes/{node_id}/containers/{cid}/files/read")
 async def container_file_read(
     request: Request,
@@ -756,18 +913,36 @@ async def container_file_write(
     panel: Panel = Depends(get_panel),
     user: dict = Depends(require(Permission.ALLOW_CONTAINER_FILES_WRITE)),
 ):
-    form = await request.form()
-    path = str(form.get("path") or "").strip()
-    content = str(form.get("content") or "")
+    ct = request.headers.get("content-type", "")
+    is_json = "application/json" in ct
+    if is_json:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        path = str(body.get("path") or "").strip()
+        content = str(body.get("content") or "")
+    else:
+        form = await request.form()
+        path = str(form.get("path") or "").strip()
+        content = str(form.get("content") or "")
+
     if not path:
+        if is_json:
+            raise HTTPException(400, t("common.required_field"))
         return toast(t("common.required_field"), "err", status=400)
 
     client = _client(panel, node)
     try:
         await client.post(_p(f"/api/containers/{cid}/files/write", ep), json={"path": path, "content": content})
+        if is_json:
+            return JSONResponse({"ok": True, "message": t("containers.file_saved")})
         return toast(t("containers.file_saved"))
     except Exception as exc:
-        return toast(getattr(exc, "detail", str(exc)), "err", status=400)
+        msg = getattr(exc, "detail", str(exc))
+        if is_json:
+            raise HTTPException(400, msg)
+        return toast(msg, "err", status=400)
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/files/upload")
