@@ -309,7 +309,8 @@ def _verified(ctx: Any, job: Job, spec: AppSpec, client: Any, cid: str, host_por
     """`spec.verify` (zmiana wersji przy naprawie/aktualizacji): aplikacja musi odpowiedzieć kodem < 500, nie tylko działać."""
     if not spec.verify or not host_port or not spec.container_port:
         return True
-    url = _health_url(ctx.endpoints.get(spec.endpoint), host_port, spec.health_path or "/")
+    domain = spec.domains[0] if spec.domains else None
+    url = _health_url(ctx.endpoints.get(spec.endpoint), host_port, spec.health_path or "/", domain=domain)
     return _wait_healthy(ctx, job, url, lambda: client.api.inspect_container(cid)["State"])
 
 
@@ -322,8 +323,15 @@ def _drop_image(client: Any, job: Job, image: str) -> None:
         pass
 
 
-def _health_url(endpoint: Any, host_port: int, path: str) -> str:
-    """Adres testu zdrowia od strony węzła (kontener LXC: IP CT, Docker hosta: localhost)."""
+def _health_url(endpoint: Any, host_port: int, path: str, domain: str | None = None) -> str:
+    """Adres testu zdrowia od strony węzła.
+
+    Jeśli podano domenę (wyciągniętą z AppSpec.domains), sprawdza przez nią na porcie 80 —
+    przydatne gdy bramka jest już przestawiona i aplikacja odpowiada tylko po domenie.
+    W przeciwnym razie: kontener LXC → IP CT, Docker hosta → localhost.
+    """
+    if domain:
+        return f"http://{domain}{path}"
     host = (endpoint.ip or "127.0.0.1") if endpoint.kind == "lxc" else "127.0.0.1"
     return f"http://{host}:{host_port}{path}"
 

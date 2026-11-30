@@ -69,3 +69,13 @@ async def chart(request: Request, domains: str = "", all: int = 0, days: int = 3
             )  # fmt: skip
     query = "all=1" if all else f"domains={','.join(names or [])}"
     return render(request, "partials/analytics_chart.html", data=data, svg=svg, days=days, query=query, short=charts.short_number)
+
+
+@router.get("/analytics/domains")
+async def by_domain(request: Request, days: int = 30, panel: Panel = Depends(get_panel)):
+    """Rozbicie odwiedzin na poszczególne domeny — partial HTMX dla strony ruchu."""
+    days = days if days in (1, 7, 30, 90) else 30
+    rows = await analytics.per_domain(panel, days)
+    peak = max((r["summary"]["uniques"] for r in rows), default=1) if rows else 1
+    peak = peak or 1
+    return render(request, "partials/analytics_domains.html", rows=rows, days=days, peak=peak, short=charts.short_number)

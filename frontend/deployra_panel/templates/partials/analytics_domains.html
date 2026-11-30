@@ -1,0 +1,47 @@
+{% if rows is none %}
+<div class="card-body muted small"><i class="bi bi-wifi-off"></i> {{ t("analytics.no_gateway_data") }}</div>
+{% elif not rows %}
+<div class="card-body muted small"><i class="bi bi-bar-chart"></i> {{ t("analytics.no_data") }}</div>
+{% else %}
+<div class="table-wrap">
+  <table class="table small">
+    <thead>
+      <tr>
+        <th style="min-width: 180px">{{ t("analytics.domain") }}</th>
+        <th class="num">{{ t("analytics.uniques") }}</th>
+        <th class="num">{{ t("analytics.returning") }}</th>
+        <th class="num">{{ t("analytics.requests") }}</th>
+        <th class="num">{{ t("analytics.transfer") }}</th>
+        <th style="min-width: 120px; width: 180px">{{ t("analytics.share") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      {% set pct = ((row.summary.uniques / peak) * 100) | round(1) %}
+      <tr>
+        <td class="mono trunc" style="max-width: 220px" title="{{ row.domain }}">
+          <a href="/traffic/top?domain={{ row.domain }}" hx-boost="false" class="link">{{ row.domain }}</a>
+        </td>
+        <td class="num c-cyan"><b>{{ short(row.summary.uniques) }}</b></td>
+        <td class="num">
+          {{ short(row.summary.returning) }}
+          {% if row.summary.returning_pct is not none %}
+          <small class="muted"> {{ row.summary.returning_pct }}%</small>
+          {% endif %}
+        </td>
+        <td class="num muted">{{ short(row.summary.requests) }}</td>
+        <td class="num muted">{{ row.summary.bytes | bytes }}</td>
+        <td>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <div style="flex: 1; height: 6px; background: var(--border); border-radius: 4px; overflow: hidden">
+              <div style="width: {{ pct }}%; height: 100%; background: var(--cyan); border-radius: 4px; transition: width .3s"></div>
+            </div>
+            <span class="muted" style="font-size: 0.75rem; min-width: 36px; text-align: right">{{ pct }}%</span>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}

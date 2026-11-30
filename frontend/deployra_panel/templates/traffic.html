@@ -10,6 +10,25 @@
     <div class="card-body small muted">{{ t("dashboard.loading_visits") }}</div>
   </div>
 
+  <!-- Rozbicie odwiedzin po domenach -->
+  <div class="card">
+    <div class="card-head compact" id="domains-head">
+      <h3><i class="bi bi-pie-chart"></i> {{ t("analytics.by_domain") }}</h3>
+      <span class="spacer"></span>
+      <div class="seg sm" id="domains-seg">
+        {% for d, label in [(7, t("analytics.days", count=7)), (30, t("analytics.days", count=30)), (90, t("analytics.days", count=90))] %}
+        <label class="{{ 'on' if d == 30 }}"
+               hx-get="/analytics/domains?days={{ d }}"
+               hx-target="#domains-body"
+               hx-swap="innerHTML">{{ label }}</label>
+        {% endfor %}
+      </div>
+    </div>
+    <div id="domains-body" hx-get="/analytics/domains?days=30" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">
+      <div class="card-body small muted">{{ t("common.loading") }}</div>
+    </div>
+  </div>
+
   <!-- Panel Banów i Automatycznych Banów (podniesiony wyżej) -->
   <div class="grid grid-2">
     <div class="card">
