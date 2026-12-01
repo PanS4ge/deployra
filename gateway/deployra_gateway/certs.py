@@ -29,20 +29,39 @@ def is_ready(certs_dir: Path, cert_id: int) -> bool:
     return (d / "fullchain.pem").is_file() and (d / "privkey.pem").is_file()
 
 
+def _is_staging_issuer(issuer: str) -> bool:
+    return "(STAGING)" in issuer.upper()
+
+
+def _is_staging_crt(path: Path) -> bool:
+    try:
+        chain = x509.load_pem_x509_certificates(path.read_bytes())
+        return bool(chain) and _is_staging_issuer(chain[0].issuer.rfc4514_string())
+    except Exception:  # noqa: BLE001 — uszkodzony plik traktujemy jak brak
+        return False
+
+
 def read_info(certs_dir: Path, cert_id: int) -> dict[str, Any] | None:
     path = cert_dir(certs_dir, cert_id) / "fullchain.pem"
     if not path.is_file():
         return None
-    cert = x509.load_pem_x509_certificates(path.read_bytes())[0]
+    chain = x509.load_pem_x509_certificates(path.read_bytes())
+    if not chain:
+        return None
+    cert = chain[0]
     try:
         names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
     except x509.ExtensionNotFound:
         names = []
+    issuer = cert.issuer.rfc4514_string()
     not_after = cert.not_valid_after_utc
     return {
         "id": cert_id,
         "domains": names,
-        "issuer": cert.issuer.rfc4514_string(),
+        "issuer": issuer,
+        "staging": _is_staging_issuer(issuer),
+        "self_signed": cert.issuer == cert.subject,
+        "chain_length": len(chain),
         "not_after": not_after.isoformat(),
         "days_left": (not_after - datetime.now(timezone.utc)).days,
     }
@@ -106,7 +125,7 @@ def run_lego(job: Job, cfg: Any, req: CertRequest, action: str) -> bool:
     crt, key = _crt_key(cfg.data_dir, req.domains[0])
     before = crt.stat().st_mtime if crt.exists() else None
 
-    if action == "renew" and not crt.exists():
+    if action == "renew" and (not crt.exists() or (not req.staging and _is_staging_crt(crt))):
         job.log(tr("gw.lego_renew_fallback"))
         action = "run"
 

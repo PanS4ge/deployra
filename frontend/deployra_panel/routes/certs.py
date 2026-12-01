@@ -75,8 +75,17 @@ async def upload(request: Request, name: str = Form(""), fullchain: str = Form(.
         panel.db.delete("certificates", cert_id)
         return toast(t("msg.cert_rejected", error=getattr(exc, "detail", exc)), "err", status=400)
     info = result.get("cert") or {}
-    panel.db.update("certificates", cert_id, domains=info.get("domains") or [], status="valid", expires_at=info.get("not_after"),
-                    name=name.strip() or (info.get("domains") or [t("certs.custom")])[0])  # fmt: skip
+    panel.db.update(
+        "certificates",
+        cert_id,
+        domains=info.get("domains") or [],
+        status="valid",
+        expires_at=info.get("not_after"),
+        issuer=info.get("issuer"),
+        staging=int(certs_svc.is_staging_info(info)),
+        self_signed=int(bool(info.get("self_signed"))),
+        name=name.strip() or (info.get("domains") or [t("certs.custom")])[0],
+    )
     return redirect(request, "/certs", t("msg.cert_uploaded"))
 
 

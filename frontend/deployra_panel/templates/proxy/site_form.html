@@ -185,12 +185,15 @@
 
   <div class="card" x-show="ingress === 'public'">
     <div class="card-head"><h3><i class="bi bi-shield-lock"></i> SSL</h3></div>
+    {% if acme_staging %}
+    <div class="callout warn" style="margin: 12px 16px 0"><i class="bi bi-cone-striped"></i><div class="small">{{ t("certs.staging") }}</div></div>
+    {% endif %}
     <div class="card-body form-grid">
       <div class="field"><label>{{ t("certs.certificate") }}</label>
         <select class="select" name="cert">
           <option value="">{{ t("site.no_cert") }}</option>
           <option value="new">✦ {{ t("site.new_cert") }}</option>
-          {% for c in certs %}<option value="{{ c.id }}" {{ "selected" if site.cert_id == c.id }}>#{{ c.id }} · {{ c.domains | join(", ") }}</option>{% endfor %}
+          {% for c in certs %}<option value="{{ c.id }}" {{ "selected" if site.cert_id == c.id }}>#{{ c.id }} · {{ c.domains | join(", ") }}{% if c.staging %} [Staging]{% elif c.self_signed %} [Self-signed]{% elif c.status in ("error", "expired", "missing") %} [{{ t("status." ~ c.status) }}]{% endif %}</option>{% endfor %}
         </select>
       </div>
       <div class="field" style="justify-content: flex-end; gap: 10px">

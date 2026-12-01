@@ -20,21 +20,63 @@ def create(panel: Any, domains: list[str], challenge: str | None = None, name: s
     )
 
 
-def find_covering(panel: Any, domains: list[str]) -> dict | None:
-    """Istniejący certyfikat obejmujący wszystkie domeny (także przez wildcard)."""
+def covers(cert_domains: list[str], domain: str) -> bool:
+    """Czy lista domen certyfikatu obejmuje podaną domenę (dokładnie lub przez pojedynczy wildcard)."""
+    domain = domain.strip().lower()
+    for name in cert_domains or []:
+        name = name.strip().lower()
+        if name == domain:
+            return True
+        if name.startswith("*.") and domain.endswith(name[1:]) and domain.count(".") == name.count("."):
+            return True
+    return False
 
-    def covers(cert_domains: list[str], domain: str) -> bool:
-        for name in cert_domains:
-            if name == domain:
-                return True
-            if name.startswith("*.") and domain.endswith(name[1:]) and domain.count(".") == name.count("."):
-                return True
+
+def covers_all(cert_domains: list[str], domains: list[str]) -> bool:
+    return bool(domains) and all(covers(cert_domains, d) for d in domains)
+
+
+def is_staging_info(info: dict[str, Any] | None) -> bool:
+    if not info:
         return False
+    return bool(info.get("staging")) or "(STAGING)" in str(info.get("issuer") or "").upper()
 
+
+def find_covering(panel: Any, domains: list[str]) -> dict | None:
+    """Istniejący zaufany certyfikat obejmujący wszystkie domeny (także przez wildcard)."""
+    staging_mode = bool(panel.db.setting("acme_staging", False))
     for cert in panel.db.fetchall("SELECT * FROM certificates WHERE status IN ('valid', 'expiring') ORDER BY id"):
-        if all(covers(cert["domains"], d) for d in domains):
+        if cert.get("self_signed"):
+            continue
+        if cert.get("staging") and not staging_mode:
+            continue
+        if covers_all(cert["domains"], domains):
             return cert
     return None
+
+
+def attach_matching_sites(panel: Any, cert_id: int, cert_domains: list[str]) -> list[int]:
+    """Podpina nowy ważny certyfikat do hostów proxy tej domeny, które nie mają jeszcze sprawnego certyfikatu."""
+    certs_by_id = {c["id"]: c for c in panel.db.all("certificates")}
+    linked: list[int] = []
+    for site in panel.db.all("sites"):
+        if site.get("ingress") == "cloudflare":
+            continue
+        site_domains = site.get("domains") or []
+        if not covers_all(cert_domains, site_domains):
+            continue
+        cur_id = site.get("cert_id")
+        cur_cert = certs_by_id.get(cur_id) if cur_id else None
+        needs_cert = cur_id is None or cur_cert is None or cur_cert.get("status") in ("error", "missing", "new")
+        if not needs_cert:
+            continue
+        panel.db.update("sites", site["id"], cert_id=cert_id)
+        if site.get("app_id"):
+            app = panel.db.get("apps", site["app_id"])
+            if app and (not app.get("cert_id") or app.get("cert_id") == cur_id):
+                panel.db.update("apps", app["id"], cert_id=cert_id)
+        linked.append(site["id"])
+    return linked
 
 
 def request_for(panel: Any, cert: dict) -> CertRequest:
@@ -77,12 +119,27 @@ async def issue(panel: Any, job: Job, cert_id: int) -> dict:
         await watch.cert_failed(panel, cert, str(exc))
         raise
     info = snapshot.get("result") or {}
-    panel.db.update("certificates", cert_id, status="valid", expires_at=info.get("not_after"), error=None)
+    staging = is_staging_info(info) or request.staging
+    panel.db.update(
+        "certificates",
+        cert_id,
+        status="valid",
+        expires_at=info.get("not_after"),
+        issuer=info.get("issuer"),
+        staging=int(bool(staging)),
+        self_signed=int(bool(info.get("self_signed"))),
+        error=None,
+    )
+    if not staging and not info.get("self_signed"):
+        attach_matching_sites(panel, cert_id, info.get("domains") or cert["domains"])
+    from . import proxy_state
+
+    await proxy_state.push(panel)
     return info
 
 
 async def sync_from_gateway(panel: Any) -> None:
-    """Aktualizuje daty ważności na podstawie plików na bramce."""
+    """Aktualizuje daty ważności i wystawcę na podstawie plików na bramce."""
     client = panel.gateway_client()
     if not client:
         return
@@ -99,5 +156,8 @@ async def sync_from_gateway(panel: Any) -> None:
             cert["id"],
             status=status,
             expires_at=info["not_after"],
+            issuer=info.get("issuer"),
+            staging=int(is_staging_info(info)),
+            self_signed=int(bool(info.get("self_signed"))),
             error=None if status == "valid" else cert.get("error"),
         )

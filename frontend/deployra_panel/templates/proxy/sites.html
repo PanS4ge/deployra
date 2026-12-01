@@ -29,7 +29,9 @@
     {% for s in sites %}{% set tg = s.target or {} %}
       <tr x-show="!q || {{ s.domains | join(' ') | tojson | forceescape }}.includes(q.toLowerCase())" style="{{ 'opacity: .5' if not s.enabled }}">
         <td>
-          {% for d in s.domains[:3] %}<a class="name mono" href="{{ 'https' if s.cert_id or s.ingress == 'cloudflare' else 'http' }}://{{ d }}" target="_blank" rel="noopener">{{ d }}</a><br>{% endfor %}
+          {% set cert_obj = certs.get(s.cert_id) if s.cert_id else None %}
+          {% set https_live = s.ingress == 'cloudflare' or (cert_obj and cert_obj.status in ('valid', 'expiring')) %}
+          {% for d in s.domains[:3] %}<a class="name mono" href="{{ 'https' if https_live else 'http' }}://{{ d }}" target="_blank" rel="noopener">{{ d }}</a><br>{% endfor %}
           {% if s.domains | length > 3 %}<span class="small muted">+{{ s.domains | length - 3 }}</span>{% endif %}
           <div class="row" style="gap: 4px">
             {% if s.app_id and apps.get(s.app_id) %}<span class="badge violet"><i class="bi bi-rocket-takeoff"></i> {{ apps[s.app_id].slug }}</span>{% endif %}

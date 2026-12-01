@@ -446,8 +446,18 @@ def v35(dialect: str) -> list[str]:
     ]
 
 
+def v36(dialect: str) -> list[str]:
+    """Certyfikaty: rozróżnienie certyfikatów testowych (Let's Encrypt Staging), samopodpisanych i wystawcy."""
+    t = _types(dialect)
+    return [
+        f"ALTER TABLE certificates ADD COLUMN issuer {t['text']}",
+        f"ALTER TABLE certificates ADD COLUMN staging {t['int']} NOT NULL DEFAULT 0",
+        f"ALTER TABLE certificates ADD COLUMN self_signed {t['int']} NOT NULL DEFAULT 0",
+    ]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
-    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35),
+    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36),
 ]

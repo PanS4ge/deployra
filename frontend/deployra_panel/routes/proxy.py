@@ -157,6 +157,7 @@ def _form_context(panel: Panel, site: dict | None, kind: str) -> dict:
         "acls": panel.db.all("access_lists"),
         "gateways": panel.gateways(),
         "has_cf": bool(panel.db.setting("cloudflare_token")),
+        "acme_staging": bool(panel.db.setting("acme_staging", False)),
     }  # fmt: skip
 
 
@@ -414,11 +415,22 @@ async def save_site(request: Request, panel: Panel = Depends(get_panel), user: d
 
     cert_choice = str(form.get("cert") or "")
     new_cert = None
-    if cert_choice == "new":
-        new_cert = certs_svc.create(panel, domains)
-        values["cert_id"] = new_cert
+    if values["ingress"] == "cloudflare":
+        values["cert_id"] = None
+    elif cert_choice == "new":
+        existing = certs_svc.find_covering(panel, domains)
+        if existing and not existing.get("staging"):
+            values["cert_id"] = existing["id"]
+        else:
+            new_cert = certs_svc.create(panel, domains)
+            values["cert_id"] = new_cert
     elif cert_choice.isdigit():
-        values["cert_id"] = int(cert_choice)
+        chosen = panel.db.get("certificates", int(cert_choice))
+        if not chosen:
+            return toast(t("msg.no_cert"), "err", status=400)
+        if chosen.get("domains") and not certs_svc.covers_all(chosen["domains"], domains):
+            return toast(t("certs.domain_mismatch", cert=", ".join(chosen["domains"]), domain=", ".join(domains)), "err", status=400)
+        values["cert_id"] = chosen["id"]
     else:
         values["cert_id"] = None
 

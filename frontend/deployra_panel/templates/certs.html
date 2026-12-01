@@ -39,7 +39,7 @@
       <tr>
         <td class="name mono small">{{ c.domains | join(", ") or c.name }}{% if c.error %}<div class="small" style="color: #fda4af; font-family: var(--font)">{{ c.error[:200] }}</div>{% endif %}</td>
         <td class="small">{{ {"http": "Let's Encrypt · HTTP", "dns-cloudflare": "Let's Encrypt · DNS", "custom": t("certs.custom")}.get(c.challenge, c.challenge) }}</td>
-        <td>{{ status_badge(c.status) }}</td>
+        <td>{{ status_badge(c.status) }}{% if c.staging %} <span class="badge warn" title="{{ t('certs.staging_badge_hint') }}">{{ t("certs.staging_badge") }}</span>{% elif c.self_signed %} <span class="badge warn">{{ t("certs.self_signed_badge") }}</span>{% endif %}</td>
         <td class="small">{{ c.expires_at | dt }}</td>
         <td class="small">{{ used.get(c.id, []) | join(", ") or "—" }}</td>
         <td class="actions">

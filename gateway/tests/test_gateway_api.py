@@ -250,3 +250,63 @@ def test_pure_gateway_without_wireguard(tmp_path, monkeypatch):
     with pytest.raises(LookupError):
         pure_ctx.register_token("token1", "s" * 20, "node", [], 60)
 
+
+def _signed_pem(domain: str, issuer_cn: str, self_signed: bool = False):
+    key = ec.generate_private_key(ec.SECP256R1())
+    subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, domain)])
+    issuer = subj if self_signed else x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer_cn)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(subj).issuer_name(issuer).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=60))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(domain)]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    pem_key = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return cert.public_bytes(serialization.Encoding.PEM), pem_key
+
+
+def test_read_info_detects_staging_and_self_signed(ctx):
+    staging_crt, key = _signed_pem("kupony.chlebek.site", "(STAGING) Artificial Apricot R3")
+    certs._install(ctx.config.certs_dir, 10, staging_crt, key)
+    info = certs.read_info(ctx.config.certs_dir, 10)
+    assert info["staging"] is True
+    assert info["self_signed"] is False
+    assert info["chain_length"] == 1
+
+    self_crt, key2 = _signed_pem("kupony.chlebek.site", "kupony.chlebek.site", self_signed=True)
+    certs._install(ctx.config.certs_dir, 11, self_crt, key2)
+    info2 = certs.read_info(ctx.config.certs_dir, 11)
+    assert info2["staging"] is False
+    assert info2["self_signed"] is True
+
+
+def test_run_lego_replaces_staging_cert_on_renew_when_prod_requested(ctx, monkeypatch):
+    from deployra_common.jobs import Job
+
+    staging_crt, key = _signed_pem("kupony.chlebek.site", "(STAGING) Pretend Pear X1")
+    prod_crt, _ = _signed_pem("kupony.chlebek.site", "R10")
+    crt_path, key_path = certs._crt_key(ctx.config.data_dir, "kupony.chlebek.site")
+    crt_path.parent.mkdir(parents=True, exist_ok=True)
+    crt_path.write_bytes(staging_crt)
+    key_path.write_bytes(key)
+
+    seen_cmds = []
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/lego")
+
+    class OkProc:
+        def __init__(self, cmd):
+            seen_cmds.append(cmd)
+            crt_path.write_bytes(prod_crt)
+            self.stdout = ["ok"]
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr("subprocess.Popen", lambda cmd, **kw: OkProc(cmd))
+    req = CertRequest(id=12, domains=["kupony.chlebek.site"], email="a@b.pl", staging=False)
+    certs.run_lego(Job("t", "t"), ctx.config, req, "renew")
+    assert any("run" in cmd for cmd in seen_cmds)
+    assert certs.read_info(ctx.config.certs_dir, 12)["staging"] is False
+
