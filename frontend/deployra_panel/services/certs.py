@@ -55,8 +55,8 @@ def find_covering(panel: Any, domains: list[str]) -> dict | None:
     return None
 
 
-def attach_matching_sites(panel: Any, cert_id: int, cert_domains: list[str]) -> list[int]:
-    """Podpina nowy ważny certyfikat do hostów proxy tej domeny, które nie mają jeszcze sprawnego certyfikatu."""
+def attach_matching_sites(panel: Any, cert_id: int, cert_domains: list[str], *, include_unlinked: bool = True) -> list[int]:
+    """Podpina ważny certyfikat do hostów proxy tej domeny z niedziałającym (lub opcjonalnie pustym) certyfikatem."""
     certs_by_id = {c["id"]: c for c in panel.db.all("certificates")}
     linked: list[int] = []
     for site in panel.db.all("sites"):
@@ -67,7 +67,8 @@ def attach_matching_sites(panel: Any, cert_id: int, cert_domains: list[str]) -> 
             continue
         cur_id = site.get("cert_id")
         cur_cert = certs_by_id.get(cur_id) if cur_id else None
-        needs_cert = cur_id is None or cur_cert is None or cur_cert.get("status") in ("error", "missing", "new")
+        broken_cert = cur_id is not None and (cur_cert is None or cur_cert.get("status") in ("error", "missing", "new"))
+        needs_cert = broken_cert or (include_unlinked and cur_id is None)
         if not needs_cert:
             continue
         panel.db.update("sites", site["id"], cert_id=cert_id)
@@ -139,11 +140,13 @@ async def issue(panel: Any, job: Job, cert_id: int) -> dict:
 
 
 async def sync_from_gateway(panel: Any) -> None:
-    """Aktualizuje daty ważności i wystawcę na podstawie plików na bramce."""
+    """Aktualizuje daty ważności i wystawcę na podstawie plików na bramce; automatycznie naprawia i podpina osierocone certyfikaty."""
     client = panel.gateway_client()
     if not client:
         return
     live = {c["id"]: c for c in await client.get("/api/certs")}
+    initial_autolink = not panel.db.setting("certs_autolink_v1", False)
+    linked_any = False
     for cert in panel.db.all("certificates"):
         info = live.get(cert["id"])
         if not info:
@@ -151,13 +154,26 @@ async def sync_from_gateway(panel: Any) -> None:
                 panel.db.update("certificates", cert["id"], status="missing")
             continue
         status = "expired" if info["days_left"] < 0 else ("expiring" if info["days_left"] < 14 else "valid")
+        staging = is_staging_info(info)
+        self_signed = bool(info.get("self_signed"))
+        prev_status = cert.get("status")
         panel.db.update(
             "certificates",
             cert["id"],
             status=status,
             expires_at=info["not_after"],
             issuer=info.get("issuer"),
-            staging=int(is_staging_info(info)),
-            self_signed=int(bool(info.get("self_signed"))),
+            staging=int(staging),
+            self_signed=int(self_signed),
             error=None if status == "valid" else cert.get("error"),
         )
+        if status in ("valid", "expiring") and not staging and not self_signed:
+            became_valid = prev_status not in ("valid", "expiring")
+            if attach_matching_sites(panel, cert["id"], info.get("domains") or cert["domains"], include_unlinked=initial_autolink or became_valid):
+                linked_any = True
+    if initial_autolink:
+        panel.db.set_setting("certs_autolink_v1", True)
+    if linked_any:
+        from . import proxy_state
+
+        await proxy_state.push(panel)

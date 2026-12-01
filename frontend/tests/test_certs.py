@@ -111,3 +111,61 @@ def test_proxy_save_rejects_mismatched_cert_and_renders_badges(admin, monkeypatc
     hosts_page = admin.get("/proxy/hosts")
     assert 'href="http://bad.example.com"' in hosts_page.text
     assert 'href="https://bad.example.com"' not in hosts_page.text
+
+
+def test_sync_from_gateway_autolinks_orphaned_cert_once_and_watch_reissues_staging(admin, monkeypatch):
+    from deployra_panel.services import watch
+
+    panel = admin.app.state.panel
+    future = (datetime.now(timezone.utc) + timedelta(days=80)).isoformat()
+    valid_cert = panel.db.insert(
+        "certificates", name="kupony.chlebek.site", domains=["kupony.chlebek.site"], challenge="http", status="valid",
+    )
+    site_id = panel.db.insert(
+        "sites", kind="proxy", domains=["kupony.chlebek.site"],
+        target={"type": "address", "host": "10.8.0.30", "port": 8085, "scheme": "http", "path": ""},
+        cert_id=None, ssl_forced=0, http2=1, enabled=1,
+    )
+
+    class FakeGw:
+        async def get(self, path):
+            assert path == "/api/certs"
+            return [{
+                "id": valid_cert, "domains": ["kupony.chlebek.site"], "issuer": "CN=R10,O=Let's Encrypt",
+                "staging": False, "self_signed": False, "not_after": future, "days_left": 80,
+            }]
+
+    pushed = []
+
+    async def fake_push(p):
+        pushed.append(True)
+        return {"ok": True, "status": "applied"}
+
+    monkeypatch.setattr(panel, "gateway_client", lambda: FakeGw())
+    monkeypatch.setattr(proxy_state, "push", fake_push)
+
+    # Pierwsza synchronizacja automatycznie podpina osierocony ważny certyfikat do hosta bez certyfikatu
+    asyncio.run(certs_svc.sync_from_gateway(panel))
+    assert panel.db.get("sites", site_id)["cert_id"] == valid_cert
+    assert pushed == [True]
+
+    # Ręczne odpięcie certyfikatu przez użytkownika pozostaje zachowane przy kolejnej synchronizacji
+    panel.db.update("sites", site_id, cert_id=None)
+    asyncio.run(certs_svc.sync_from_gateway(panel))
+    assert panel.db.get("sites", site_id)["cert_id"] is None
+
+    # watch.certificates automatycznie odnawia certyfikat stagingowy, gdy acme_staging jest wyłączone
+    stg_cert = panel.db.insert(
+        "certificates", name="stg", domains=["stg.example.com"], challenge="http",
+        status="valid", expires_at=future, staging=1,
+    )
+    reissued = []
+
+    async def fake_issue(p, job, cid):
+        reissued.append(cid)
+        panel.db.update("certificates", cid, staging=0)
+        return {"not_after": future}
+
+    monkeypatch.setattr(certs_svc, "issue", fake_issue)
+    asyncio.run(watch.certificates(panel))
+    assert reissued == [stg_cert]

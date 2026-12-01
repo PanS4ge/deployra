@@ -61,15 +61,17 @@ async def certificates(panel: Any) -> None:
     except Exception as exc:  # noqa: BLE001 — bez bramki porównujemy z tym, co w bazie
         logger.debug(f"certyfikaty: {exc}")
     threshold = float(alerts.settings(panel).get("cert_expiring", {}).get("threshold") or 14)
+    staging_mode = bool(panel.db.setting("acme_staging", False))
     for cert in panel.db.all("certificates"):
         days = _days_left(cert.get("expires_at"))
         name = ", ".join((cert.get("domains") or [])[:2]) or f"#{cert['id']}"
+        stale_staging = bool(cert.get("staging")) and not staging_mode and cert.get("status") in ("valid", "expiring")
 
         if (
             panel.gateway_client()
             and cert.get("challenge") != "custom"
             and cert.get("status") != "issuing"
-            and ((days is not None and days <= 30) or cert.get("status") in ("expiring", "expired", "missing"))
+            and ((days is not None and days <= 30) or cert.get("status") in ("expiring", "expired", "missing") or stale_staging)
         ):
             cid = cert["id"]
 
