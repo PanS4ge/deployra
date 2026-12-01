@@ -1,10 +1,14 @@
 import json
+from datetime import datetime, timedelta, timezone
 
 from deployra_gateway.analytics import Analytics, SyslogReceiver
 
 SECRET = b"s" * 32
-DAY1 = 1_760_000_000.0  # 2025-10-09 ~08:53 UTC
+_BASE_DAY = (datetime.now(timezone.utc) - timedelta(days=2)).replace(hour=12, minute=0, second=0, microsecond=0)
+DAY1 = _BASE_DAY.timestamp()
+DAY1_STR = _BASE_DAY.date().isoformat()
 DAY2 = DAY1 + 86400
+DAY2_STR = (_BASE_DAY + timedelta(days=1)).date().isoformat()
 
 
 def hit(a: Analytics, ip: str, ts: float, ua: str = "Mozilla/5.0 Firefox", host: str = "blog.example.com", size: int = 100):
@@ -13,7 +17,7 @@ def hit(a: Analytics, ip: str, ts: float, ua: str = "Mozilla/5.0 Firefox", host:
 
 def test_uniques_returning_and_bots(tmp_path):
     a = Analytics(tmp_path, SECRET)
-    a.day, a.hour = "2025-10-09", int(DAY1 // 3600)
+    a.day, a.hour = DAY1_STR, int(DAY1 // 3600)
     for i in range(5):
         hit(a, f"10.0.0.{i}", DAY1)
         hit(a, f"10.0.0.{i}", DAY1 + 60)  # drugi raz tego samego dnia — nadal jeden unikalny
@@ -29,11 +33,11 @@ def test_uniques_returning_and_bots(tmp_path):
     hit(a, "10.0.0.50", DAY2)
     hit(a, "10.0.0.1", DAY2 + 10, ua="Mozilla/5.0 Chrome")  # ten sam IP, inna przeglądarka = inny odwiedzający
     hit(a, "10.0.0.2", DAY1 + 30)  # spóźniony pakiet z wczoraj nie cofa dnia
-    assert a.day == "2025-10-10" and len(a.today["blog.example.com"]) == 4
+    assert a.day == DAY2_STR and len(a.today["blog.example.com"]) == 4
     a.flush()
     days = {r["day"]: r for r in a.daily(400, ["blog.example.com"])["blog.example.com"]}
-    assert days["2025-10-09"] == {"day": "2025-10-09", "requests": 12, "uniques": 5, "returning": 0, "bytes": 1200}
-    assert days["2025-10-10"]["uniques"] == 4 and days["2025-10-10"]["returning"] == 2
+    assert days[DAY1_STR] == {"day": DAY1_STR, "requests": 12, "uniques": 5, "returning": 0, "bytes": 1200}
+    assert days[DAY2_STR]["uniques"] == 4 and days[DAY2_STR]["returning"] == 2
     assert "shop.example.com" in a.daily(400)
 
 

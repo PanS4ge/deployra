@@ -23,7 +23,7 @@ SELF_CHECKED_PREFIXES = ("/servers/{grant_id}", "/nodes/{node_id}/containers/{ci
 # podgląd dla każdego zalogowanego pełnego konta (konta „tylko przypisane” zatrzymuje middleware); bez sekretów
 VIEW_ANY_ACCOUNT = {
     ("GET", "/"), ("GET", "/dashboard/nodes"), ("GET", "/dashboard/tunnel"), ("GET", "/notifications"),
-    ("GET", "/analytics/spark"), ("GET", "/analytics/sparks"), ("GET", "/analytics/chart"),
+    ("GET", "/analytics/spark"), ("GET", "/analytics/sparks"), ("GET", "/analytics/chart"), ("GET", "/analytics/domains"),
     ("GET", "/security"), ("POST", "/security/snooze"),
     ("GET", "/jobs"), ("GET", "/jobs/table"), ("GET", "/jobs/{job_id}"), ("GET", "/jobs/{job_id}/stream"),
     ("GET", "/tunnel"), ("GET", "/tunnel/status"), ("GET", "/tunnel/external"), ("GET", "/uptime"),
@@ -32,7 +32,7 @@ VIEW_ANY_ACCOUNT = {
     ("GET", "/nodes/{node_id}/ports"), ("GET", "/nodes/{node_id}/proxmox"), ("GET", "/nodes/{node_id}/containers"),
     ("GET", "/nodes/{node_id}/images"), ("GET", "/nodes/{node_id}/volumes"), ("GET", "/nodes/{node_id}/networks"),
     ("GET", "/nodes/{node_id}/stacks"),
-    ("GET", "/apps"), ("GET", "/apps/docker-search"), ("GET", "/apps/containers"), ("GET", "/apps/{app_id}"),
+    ("GET", "/apps"), ("GET", "/apps/marketplace"), ("GET", "/marketplace"), ("GET", "/apps/docker-search"), ("GET", "/apps/containers"), ("GET", "/apps/{app_id}"),
     ("GET", "/apps/{app_id}/icon"), ("GET", "/apps/{app_id}/badge"), ("GET", "/apps/{app_id}/resources"), ("POST", "/apps/env-editor"),
     ("GET", "/proxy"), ("GET", "/proxy/streams"), ("GET", "/proxy/access"), ("GET", "/proxy/health"), ("GET", "/proxy/{kind_slug}"),
     ("GET", "/certs"), ("GET", "/dns"), ("GET", "/dns/records"), ("GET", "/servers"), ("GET", "/map"), ("GET", "/map/data"),
