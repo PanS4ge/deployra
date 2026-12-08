@@ -309,6 +309,27 @@ def address(request: Request, proxy_address: str = Form(""), node: dict = Depend
     return redirect(request, f"/nodes/{node['id']}/settings", t("msg.address_saved"))
 
 
+@router.post("/nodes/{node_id}/ingress")
+async def ingress_on(request: Request, port: int = Form(...), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                     user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
+    from ..services import node_ingress
+
+    try:
+        res = await node_ingress.enable(panel, node, port)
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+    return redirect(request, f"/nodes/{node['id']}/settings", t("nodes.ingress.done", port=res["port"], routes=res["routes"] or 0))
+
+
+@router.post("/nodes/{node_id}/ingress/off")
+async def ingress_off(request: Request, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                      user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
+    from ..services import node_ingress
+
+    await node_ingress.disable(panel, node)
+    return redirect(request, f"/nodes/{node['id']}/settings", t("nodes.ingress.off_done"))
+
+
 @router.post("/nodes/{node_id}/gateway")
 async def node_gateway(
     request: Request,

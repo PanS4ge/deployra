@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from deployra_common.schemas import AccessClient, AccessList, AccessUser, ProxyLocation, ProxyState, Site, Stream, Upstream
 
 from ..i18n import t
-from . import forward_auth
+from . import forward_auth, node_ingress
 
 
 def resolve_target(panel: Any, target: dict | None, nodes: dict[int, dict]) -> Upstream | None:
@@ -39,6 +39,11 @@ def site_model(panel: Any, row: dict, nodes: dict[int, dict]) -> Site | None:
             loc_up = resolve_target(panel, loc.get("target"), nodes)
             if loc_up:
                 locations.append(ProxyLocation(path=loc["path"], upstream=loc_up, advanced=loc.get("advanced") or ""))
+        via = node_ingress.for_site(panel, row, nodes) if row["kind"] == "proxy" else None
+        if via:  # aplikacja na węźle z wejściem: przez jeden port węzła, z tajnym nagłówkiem (w lokacji — tam działa proxy_set_header)
+            upstream = via[0]
+            if not any(loc.path == "/" for loc in locations):
+                locations.insert(0, ProxyLocation(path="/", upstream=upstream, advanced=via[1]))
         tunnel = row.get("ingress") == "cloudflare"  # HTTPS kończy się na krawędzi Cloudflare
         return Site(
             id=row["id"],
@@ -158,6 +163,7 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
 
 async def push(panel: Any) -> dict:
     """Wysyła pełny stan do bramki (lub bramek). Zwraca {ok, status, message}."""
+    await node_ingress.sync_all(panel)  # najpierw trasy na węzłach z wejściem, potem bramka kieruje na nie ruch
     gateways = [g for g in panel.gateways() if g.get("secret")]
     if not gateways:
         client = panel.gateway_client()

@@ -230,6 +230,39 @@ def set_lan(body: LanBody, ctx: Context = Depends(get_ctx)) -> dict:
     return {"ok": True, "lan_subnets": subnets, "applied": applied}
 
 
+class IngressRoute(BaseModel):
+    domains: list[str] = Field(min_length=1, max_length=100)
+    upstream: str = Field(max_length=140)
+
+
+class IngressBody(BaseModel):
+    port: int = Field(ge=1, le=65535)
+    secret: str = Field(min_length=16, max_length=128)
+    routes: list[IngressRoute] = Field(default_factory=list, max_length=2000)
+
+
+@router.put("/ingress")
+def set_ingress(body: IngressBody, ctx: Context = Depends(get_ctx)) -> dict:
+    """Wejście HTTP węzła na jednym porcie (nginx w kontenerze deployra-ingress) — patrz services/ingress.py."""
+    from ..services import ingress
+
+    try:
+        return ingress.apply(ctx, body.port, body.secret, [r.model_dump() for r in body.routes])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except Exception as exc:  # noqa: BLE001 — np. port zajęty przy tworzeniu kontenera
+        raise HTTPException(409, f"{type(exc).__name__}: {str(exc)[:400]}") from None
+
+
+@router.delete("/ingress")
+def delete_ingress(ctx: Context = Depends(get_ctx)) -> dict:
+    from ..services import ingress
+
+    return ingress.remove(ctx)
+
+
 class ProbeBody(BaseModel):
     host: str
     port: int = Field(ge=1, le=65535)

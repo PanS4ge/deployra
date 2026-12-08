@@ -21,6 +21,25 @@
       <div class="hint small muted">{{ t("nodes.node_address_hint") }}</div>
     </form>
   </div>
+  {% if has(user, P.ALLOW_MODIFY_DOCKERS) %}
+  <div class="card" id="ingress">
+    <div class="card-head"><h3><i class="bi bi-signpost-split"></i> {{ t("nodes.ingress.title") }}</h3><span class="spacer"></span>
+      {% if node.ingress_port %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("nodes.ingress.on", port=node.ingress_port) }}</span>{% endif %}</div>
+    <div class="card-body stack">
+      <div class="small">{{ t("nodes.ingress.text") }}</div>
+      <form class="row" hx-post="/nodes/{{ node.id }}/ingress" hx-swap="none" hx-disabled-elt="find button">
+        <input class="input mono" style="flex: 1" name="port" type="number" min="1" max="65535" required value="{{ node.ingress_port or '' }}" placeholder="{{ t('nodes.ingress.port_placeholder') }}">
+        <button class="btn primary">{{ t("common.save") if node.ingress_port else t("nodes.ingress.enable") }}</button>
+      </form>
+      <div class="hint small muted">{{ t("nodes.ingress.hint") }}</div>
+      {% if node.ingress_port %}
+      <form class="row" style="justify-content: flex-end" hx-post="/nodes/{{ node.id }}/ingress/off" hx-swap="none" hx-confirm="{{ t('nodes.ingress.off_confirm') }}">
+        <button class="btn sm">{{ t("nodes.ingress.disable") }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
   <div class="card">
     <div class="card-head"><h3><i class="bi bi-memory"></i> {{ t("nodes.limits_title") }}</h3></div>
     <form class="card-body stack" hx-post="/nodes/{{ node.id }}/limits" hx-swap="none">

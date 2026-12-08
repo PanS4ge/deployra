@@ -594,7 +594,14 @@ async def _diagnose_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]
                             f"deployra_update_app container_port={public[0]}" if public else "Check logs — the app may still be starting")  # fmt: skip
         except Exception as exc:  # noqa: BLE001 — diagnoza ma zwrócić co się da
             add("warn", f"Could not inspect the container: {exc}")
-    if host_port and host_port < 1024:
+    from . import node_ingress
+
+    if node_ingress.enabled(node):
+        facts["node_ingress_port"] = node["ingress_port"]
+        if not node_ingress.app_route(panel, app):
+            add("warn", f"Node {node.get('name')} uses one-port ingress, but this app is not routed through it (needs domains and a "
+                        "container port; compose/LXC apps are not supported)")  # fmt: skip
+    elif host_port and host_port < 1024:
         add("warn", f"App is published on node port {host_port}. On shared-IP VPS providers (mikr.us, some NAT VPS) ports 80/443 "
                     "belong to the provider, so the gateway reaches the provider's page instead of your app.",
             "deployra_update_app host_port=<forwarded port, e.g. 20001>")  # fmt: skip
@@ -754,3 +761,30 @@ async def _delete_proxy_host(panel: Panel, user: dict[str, Any], args: dict[str,
     panel.db.delete("sites", site["id"])
     result = await proxy_state.push(panel)
     return {"deleted": site["id"], "domains": site["domains"], "gateway": proxy_state.push_message(result)[0]}
+
+
+# --- węzły ---------------------------------------------------------------------------------------
+
+
+@registry.register(
+    name="deployra_node_ingress",
+    description="One-port ingress for a node with few/no forwarded ports (mikr.us, NAT, LXC, home internet): an nginx on the "
+                "node listens on ONE port the provider forwards and routes by domain to every app container on that node, so "
+                "apps need no forwarded ports of their own. The gateway sends all app domains of the node to node:port with a "
+                "secret header (direct hits on the port get 403). port=null turns it off.",
+    input_schema={"type": "object", "properties": {"node_id": {"type": "integer"},
+                                                   "port": {"type": ["integer", "null"], "description": "Forwarded port, e.g. 20200"}},
+                  "required": ["node_id", "port"]},  # fmt: skip
+    permission=Permission.ALLOW_MODIFY_DOCKERS,
+)
+async def _node_ingress(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    from . import node_ingress
+
+    node = panel.node(int(args["node_id"]))
+    if not node:
+        raise ValueError("Node not found")
+    if args.get("port") is None:
+        return {"node": node["name"], "ingress": None, **await node_ingress.disable(panel, node)}
+    res = await node_ingress.enable(panel, node, int(args["port"]))
+    return {"node": node["name"], "ingress_port": res["port"], "apps_routed": res["routes"], "gateway": res["gateway"],
+            "routes": node_ingress.routes_for(panel, node["id"])}  # fmt: skip
