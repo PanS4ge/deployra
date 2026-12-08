@@ -27,6 +27,7 @@ services:
       DEPLOYRA_LANG: ${DEPLOYRA_LANG:-pl}           # język logów (pl / en)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /proc/meminfo:/host/proc/meminfo:ro   # prawdziwy RAM hosta / LXC (lxcfs), nie fizycznej maszyny
       - /etc/pve:/etc/pve:ro    # nazwy CT
       - /var/lib/deployra:/var/lib/deployra
       - /srv/deployra:/srv/deployra

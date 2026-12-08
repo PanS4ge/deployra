@@ -3,7 +3,10 @@
 {% set tg = site.target or {} %}
 {% set r = site.redirect or {} %}
 {% block content %}
+{% set node_names = {} %}{% for n in nodes %}{% set _ = node_names.update({n.id|string: n.name}) %}{% endfor %}
 <form class="stack" hx-post="/proxy/hosts/save" hx-swap="none"
+      @input="const n = $event.target.name, v = $event.target.value; if (n === 'domains') domainsText = v; if (n === 'host') host = v"
+      @change="if ($event.target.name === 'cert') cert = $event.target.value"
       x-data="{
         ttype: '{{ tg.type or 'node' }}',
         ingress: '{{ site.ingress or 'public' }}',
@@ -17,6 +20,10 @@
         hsts: {{ 'true' if site.hsts else 'false' }},
         ssl_forced: {{ 'true' if site.ssl_forced else 'false' }},
         selectedNode: '{{ tg.node_id or (nodes[0].id if nodes else '') }}',
+        domainsText: {{ (site.domains or []) | join('\n') | tojson | forceescape }}, host: {{ (tg.host or '') | tojson | forceescape }},
+        cert: '{{ site.cert_id or '' }}', nodeNames: {{ node_names | tojson | forceescape }},
+        domainList() { return this.domainsText.split(/[\s,]+/).map(d => d.trim()).filter(Boolean); },
+        targetLabel() { return this.ttype === 'node' ? (this.nodeNames[this.selectedNode] || '?') : (this.host || '?'); },
         showContainers: false,
         activeTpl: '{{ active_tpl or "" }}',
         tplData: {
@@ -164,6 +171,30 @@
         <div class="field"><label>{{ t("site.target_path") }}</label><input class="input mono" name="path" x-model="path" placeholder="/"></div>
       </div>
       <div x-show="ttype === 'node' && showContainers" id="node-containers-picker"></div>
+      <div class="flow-card">
+        <div class="flow-head"><i class="bi bi-diagram-3"></i> {{ t("apps.flow_title") }}</div>
+        <div class="flow">
+          <div class="flow-box" :class="!domainList().length && 'bad'">
+            <i class="bi bi-globe2"></i><b>{{ t("apps.flow_visitor") }}</b>
+            <span class="mono" x-text="domainList().length ? domainList().join(', ') : '?'"></span>
+          </div>
+          <div class="flow-step">
+            <div class="flow-arrow"><span x-text="ingress === 'cloudflare' ? 'CF Tunnel' : (cert ? 'HTTPS :443' : 'HTTP :80')"></span></div>
+            <div class="flow-box">
+              <i class="bi bi-shield-lock"></i><b>{{ t("apps.flow_gateway") }}</b>
+              <span x-text="'nginx' + (cert ? ' · TLS' : '') + (websockets ? ' · WebSocket' : '')"></span>
+            </div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-arrow"><span x-text="scheme + ' :' + (port || '?')"></span></div>
+            <div class="flow-box" :class="!port && 'bad'">
+              <i class="bi" :class="ttype === 'node' ? 'bi-hdd-network' : 'bi-router'"></i><b x-text="targetLabel()"></b>
+              <span class="mono" x-text="scheme + '://' + (ttype === 'node' ? '{{ t('site.flow_node_addr') }}' : (host || '?')) + ':' + (port || '?') + (path || '')"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      {% include "apps/_flow_style.html" %}
       <details {{ "open" if site.locations }}>
         <summary class="small muted" style="cursor: pointer">{{ t("site.locations", count=(site.locations or []) | length) }}</summary>
         <textarea class="textarea" name="locations" style="min-height: 70px; margin-top: 8px" placeholder="/api http://192.168.1.20:3000">{% for l in site.locations or [] %}{{ l.path }} {{ l.target.scheme }}://{{ l.target.host }}:{{ l.target.port }}{{ l.target.path }}

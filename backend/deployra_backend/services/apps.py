@@ -22,6 +22,7 @@ from typing import Any
 
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
+from deployra_common.netstat import parse_listening
 from deployra_common.schemas import AppSpec, ContainerSpec, PortMap, VolumeMount, check_slug
 
 from . import compose, docker_svc, git_build, ports, runtime, static_sites
@@ -130,6 +131,50 @@ def _container_spec(
 
 
 PARKED_SUFFIX = "-previous"
+LISTEN_WAIT = 15.0  # ile sekund czekać, aż aplikacja w kontenerze zacznie słuchać
+PREFERRED_PORTS = (80, 8080, 3000, 8000, 5000, 443)
+
+
+def listening_ports(client: Any, cid: str) -> dict[int, bool] | None:
+    """Na czym naprawdę słucha aplikacja w kontenerze; None, gdy nie da się sprawdzić (obraz bez `cat`, distroless)."""
+    try:
+        eid = client.api.exec_create(cid, ["cat", "/proc/net/tcp", "/proc/net/tcp6"])["Id"]
+        raw = client.api.exec_start(eid)
+    except Exception:  # noqa: BLE001
+        return None
+    text = raw.decode(errors="replace") if isinstance(raw, bytes) else str(raw or "")
+    if "local_address" not in text:
+        return None
+    return parse_listening(text)
+
+
+def check_listen_port(ctx: Any, job: Job, client: Any, cid: str, port: int | None) -> int | None:
+    """Po starcie: czy aplikacja słucha na porcie, na który kierujemy ruch. Zwraca port, na który trzeba przepiąć
+    (gdy słucha gdzie indziej), albo None, gdy wszystko gra lub nie da się tego stwierdzić."""
+    if not port:
+        return None
+    deadline = time.time() + getattr(ctx, "listen_wait", LISTEN_WAIT)
+    found: dict[int, bool] | None = None
+    while True:
+        found = listening_ports(client, cid)
+        if found is None:
+            return None
+        if found.get(port):
+            job.log(tr("node.app.listen_ok", port=port))
+            return None
+        if time.time() >= deadline:
+            break
+        time.sleep(1.0)
+    if port in found:  # słucha, ale tylko na 127.0.0.1 — z zewnątrz kontenera nic się nie połączy
+        job.log(tr("node.app.listen_loopback", port=port))
+        return None
+    public = sorted(p for p, any_addr in found.items() if any_addr)
+    if not public:
+        job.log(tr("node.app.listen_none", port=port))
+        return None
+    better = next((p for p in PREFERRED_PORTS if p in public), public[0])
+    job.log(tr("node.app.listen_moved", port=port, real=better, ports=", ".join(map(str, public))))
+    return better
 
 
 def bound_port(client: Any, name: str, host_port: int | None) -> int | None:
@@ -235,7 +280,7 @@ def _unpark(client: Any, job: Job, parked: dict, name: str) -> None:
         job.log(tr("node.adopt.restore_failed", error=exc))
 
 
-def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: int | None) -> str:
+def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: int | None, report: dict | None = None) -> str:
     """Zastępuje kontener aplikacji nowym. Poprzedni czeka zatrzymany obok; jeśli nowy nie wstanie (albo nie przejdzie
     testu HTTP), wraca dokładnie poprzedni kontener — z jego portami, zmiennymi i wolumenami, nie odtworzony z ustawień."""
     client = ctx.docker_for(spec.endpoint)
@@ -281,6 +326,21 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
                     except Exception:
                         pass
         if _wait_running(client, cid, ctx.wait_seconds):
+            real = check_listen_port(ctx, job, client, cid, container_spec.ports[0].container if container_spec.ports else None)
+            if real and container_spec.ports:  # zły port w ustawieniach — kontener od nowa, z portem, na którym aplikacja słucha
+                client.api.remove_container(cid, force=True)
+                cid = None
+                spec = spec.model_copy(update={"container_port": real})
+                container_spec = _container_spec(ctx, spec, image, host_port, existing_info=existing_info)
+                job.log(tr("node.app.starting", name=name, image=image, host_port=host_port, port=real))
+                cid = docker_svc.run_container(client, container_spec)
+                if report is not None:
+                    report["container_port"] = real
+                if not _wait_running(client, cid, ctx.wait_seconds):
+                    job.log(tr("node.app.crashed"))
+                    logs = client.api.logs(cid, tail=40).decode(errors="replace")
+                    job.log(logs.rstrip() or tr("node.app.no_logs"))
+                    raise JobFailed(tr("node.app.failed"))
             if _verified(ctx, job, spec, client, cid, host_port):
                 job.log(tr("node.app.running"))
                 if parked:
@@ -534,17 +594,19 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
     if wanted and host_port != wanted:  # zapamiętany port ktoś zajął — aplikacja dostaje inny, panel przepnie bramkę
         job.log(tr("node.port_moved", old=wanted, port=host_port))
 
+    report: dict = {}
     if kind == "runtime":
         image = runtime.prepare(ctx, job, spec, client)
-        cid = replace_container(ctx, job, spec, image, host_port)
-        return _record(ctx, spec.slug, **base, host_port=host_port, image=image, runtime=spec.source.runtime, container=cid)
+        cid = replace_container(ctx, job, spec, image, host_port, report)
+        return {**_record(ctx, spec.slug, **base, host_port=host_port, image=image, runtime=spec.source.runtime, container=cid),
+                **report}
 
     if kind == "image":
         image = docker_svc.pull_image(client, job, spec.source.image)
         spec = real_port(client, job, spec, host_port)
-        cid = replace_container(ctx, job, spec, image, host_port)
+        cid = replace_container(ctx, job, spec, image, host_port, report)
         return {**_record(ctx, spec.slug, **base, host_port=host_port, image=image, previous_image=previous.get("image"), container=cid),
-                "container_port": spec.container_port}
+                "container_port": report.get("container_port", spec.container_port)}
 
     if kind == "compose":
         service = spec.source.expose_service or next(iter(compose.parse_compose(spec.source.compose)["services"]))
@@ -557,11 +619,11 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
 
     if kind == "git":
         tag, sha = _git_image(ctx, job, spec)
-        cid = replace_container(ctx, job, spec, tag, host_port)
+        cid = replace_container(ctx, job, spec, tag, host_port, report)
         _prune_builds(client, spec.slug, keep={tag, previous.get("image")}, job=job)
-        return _record(
+        return {**_record(
             ctx, spec.slug, **base, host_port=host_port, image=tag, previous_image=previous.get("image"), sha=sha, container=cid
-        )
+        ), **report}
 
     raise JobFailed(tr("node.app.unknown_kind", kind=kind))
 

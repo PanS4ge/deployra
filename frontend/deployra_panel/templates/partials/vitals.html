@@ -4,9 +4,10 @@
   {% else %}<div class="callout err"><i class="bi bi-wifi-off"></i><div>{{ error }}</div></div>{% endif %}
 {% elif compact %}
 <div class="stack" style="gap: 8px">
-  <div class="row small"><span class="dot ok"></span><span class="dim">online · {{ v.uptime | duration }}</span></div>
+  <div class="row small" style="justify-content: space-between"><span class="row" style="gap: 6px"><span class="dot ok"></span><span class="dim">online · {{ v.uptime | duration }}</span></span>
+    <span class="badge {{ 'ok' if counts and counts.running else '' }}" title="{{ t('nodes.containers_title', running=counts.running, total=counts.total) if counts else t('nodes.containers_unknown') }}"><i class="bi bi-box"></i> <span>{% if counts %}{{ counts.running }}<span class="muted">/{{ counts.total }}</span>{% else %}—{% endif %}</span></span></div>
   <div class="row small" style="gap: 6px"><span class="muted" style="width: 38px">CPU</span><div style="flex: 1">{{ meter(v.cpu) }}</div><span class="mono" style="width: 46px; text-align: right">{{ "%.0f" | format(v.cpu) }}%</span></div>
-  <div class="row small" style="gap: 6px"><span class="muted" style="width: 38px">RAM</span><div style="flex: 1">{{ meter(v.ram) }}</div><span class="mono" style="width: 46px; text-align: right">{{ "%.0f" | format(v.ram) }}%</span></div>
+  <div class="row small" style="gap: 6px"><span class="muted" style="width: 38px">RAM</span><div style="flex: 1">{{ meter(v.ram) }}</div><span class="mono" style="width: 46px; text-align: right">{{ "%.0f" | format(v.ram) ~ "%" if v.ram is not none else "—" }}</span></div>
   {% if v.disk is not none %}<div class="row small" style="gap: 6px"><span class="muted" style="width: 38px">{{ t("stats.disk") }}</span><div style="flex: 1">{{ meter(v.disk) }}</div><span class="mono" style="width: 46px; text-align: right">{{ "%.0f" | format(v.disk) }}%</span></div>{% endif %}
 </div>
 {% else %}
@@ -19,9 +20,9 @@
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-memory"></i> RAM</div>
-    <div class="value">{{ "%.1f" | format(v.ram) }}<small>%</small></div>
+    <div class="value">{% if v.ram is not none %}{{ "%.1f" | format(v.ram) }}<small>%</small>{% else %}—{% endif %}</div>
     {{ meter(v.ram) }}
-    <div class="small muted">{{ t("stats.used_of", used=v.ram_used | bytes, total=v.ram_total | bytes) }}{% if v.swap %} · swap {{ "%.0f" | format(v.swap) }}%{% endif %}</div>
+    <div class="small muted">{% if v.ram_used is not none %}{{ t("stats.used_of", used=v.ram_used | bytes, total=v.ram_total | bytes) }}{% else %}{{ v.ram_total | bytes }}{% endif %}{% if v.swap %} · swap {{ "%.0f" | format(v.swap) }}%{% endif %}</div>
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-device-hdd"></i> {{ t("stats.disk") }}</div>

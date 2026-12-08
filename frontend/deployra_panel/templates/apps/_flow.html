@@ -1,0 +1,43 @@
+{# Diagram drogi ruchu: przeglądarka → bramka → węzeł:port → kontener:port. Rysuje się na żywo z pól formularza.
+   Wymaga w x-data: kind, slug, worker, httpsOn oraz metod domainList(), nodeLabel(), pool(), shownPort(), effPort(), what(). #}
+<div class="flow-card" x-cloak>
+  <div class="flow-head"><i class="bi bi-diagram-3"></i> {{ t("apps.flow_title") }}</div>
+  <template x-if="worker">
+    <div class="flow">
+      <div class="flow-box"><i class="bi bi-box"></i><b x-text="'app-' + (slug || '…')"></b><span x-text="what()"></span></div>
+      <div class="flow-note"><i class="bi bi-moon-stars"></i> {{ t("apps.flow_worker") }}</div>
+    </div>
+  </template>
+  <template x-if="!worker">
+    <div class="flow">
+      <div class="flow-box" :class="!domainList().length && 'dim'">
+        <i class="bi bi-globe2"></i><b>{{ t("apps.flow_visitor") }}</b>
+        <span class="mono" x-text="domainList().length ? domainList().join(', ') : '{{ t('apps.flow_no_domain') }}'"></span>
+      </div>
+      <div class="flow-step" x-show="domainList().length">
+        <div class="flow-arrow"><span x-text="httpsOn ? 'HTTPS :443' : 'HTTP :80'"></span></div>
+        <div class="flow-box">
+          <i class="bi bi-shield-lock"></i><b>{{ t("apps.flow_gateway") }}</b>
+          <span x-text="httpsOn ? 'nginx · Let\'s Encrypt' : 'nginx'"></span>
+        </div>
+      </div>
+      <div class="flow-step">
+      <div class="flow-arrow"><span x-text="kind === 'static' ? '' : ('HTTP :' + (shownPort() || 'auto'))"></span></div>
+      <div class="flow-box">
+        <i class="bi bi-hdd-network"></i><b x-text="nodeLabel()"></b>
+        <span class="mono" x-text="kind === 'static' ? '{{ t('apps.flow_static') }}' : (shownPort() ? (':' + shownPort() + ' {{ t('apps.flow_fixed') }}') : (':' + pool()[0] + '–' + pool()[1] + ' {{ t('apps.flow_auto') }}'))"></span>
+      </div>
+      </div>
+      <template x-if="kind !== 'static'">
+        <div class="flow-step">
+        <div class="flow-arrow"><span x-text="':' + (effPort() || '?')"></span></div>
+        <div class="flow-box" :class="!effPort() && 'bad'">
+          <i class="bi bi-box"></i><b x-text="'app-' + (slug || '…')"></b>
+          <span><span x-text="what()"></span> · <span class="mono" x-text="effPort() ? ('{{ t('apps.flow_listens') }} :' + effPort()) : '{{ t('apps.flow_no_port') }}'"></span></span>
+        </div>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>
+{% include "apps/_flow_style.html" %}

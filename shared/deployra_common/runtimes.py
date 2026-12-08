@@ -35,6 +35,14 @@ PY_ENV = {"PATH": f"/app/.deployra/venv/bin:{PATH}", "PYTHONUNBUFFERED": "1", "P
 NODE_ENV = {"NODE_ENV": "production", "npm_config_cache": "/app/.deployra/npm", "npm_config_update_notifier": "false"}
 
 
+# Apache w obrazie php:*-apache słucha zawsze na 80 — przestawiamy go na $PORT, żeby port z ustawień był prawdą
+APACHE_PORT = (
+    'P="${PORT:-80}"; sed -ri "s/^Listen [0-9]+$/Listen $P/" /etc/apache2/ports.conf; '
+    'sed -ri "s/<VirtualHost [*]:[0-9]+>/<VirtualHost *:$P>/" /etc/apache2/sites-available/000-default.conf; '
+    'grep -q "^ServerName" /etc/apache2/apache2.conf || echo "ServerName localhost" >> /etc/apache2/apache2.conf; '
+)
+
+
 @dataclass(frozen=True)
 class Runtime:
     id: str
@@ -53,6 +61,7 @@ class Runtime:
     live: bool = False  # zmiany plików działają bez restartu
     requires: str = ""  # wzorzec pliku, bez którego nie ma czego uruchomić (np. "*.jar")
     starter: dict[str, str] = field(default_factory=dict)  # pliki świeżej aplikacji
+    port_env: tuple[str, ...] = ("PORT",)  # zmienne, z których serwer bierze port (Spring: SERVER_PORT, ASP.NET: …HTTP_PORTS)
 
     @property
     def worker(self) -> bool:
@@ -84,7 +93,7 @@ RUNTIMES: dict[str, Runtime] = {
                 "FROM php:8.3-apache\n"
                 "RUN docker-php-ext-install -j\"$(nproc)\" mysqli pdo_mysql >/dev/null && a2enmod rewrite headers >/dev/null\n"
             ),
-            start="chown -R www-data:www-data /var/www/html 2>/dev/null; exec apache2-foreground",
+            start=APACHE_PORT + "chown -R www-data:www-data /var/www/html 2>/dev/null; exec apache2-foreground",
             port=80, mount="/var/www/html", memory_mb=256, live=True,
             starter={"index.php": "<?php $v = PHP_VERSION; ?>\n<!doctype html>\n<meta charset=\"utf-8\">\n<title>PHP <?= $v ?></title>\n"
                                   f"{HELLO_HTML}\n<p>PHP <?= $v ?></p>\n"},
@@ -232,12 +241,13 @@ RUNTIMES: dict[str, Runtime] = {
         Runtime(
             id="java", group="Java", name="Java (.jar)", icon="cup-hot", image="eclipse-temurin:21-jre-alpine",
             start="set -- *.jar; exec java ${JAVA_OPTS:--XX:MaxRAMPercentage=75} -jar \"$1\"", port=8080,
-            env={"SERVER_PORT": "8080"}, memory_mb=384, requires="*.jar",
+            env={"SERVER_PORT": "8080"}, memory_mb=384, requires="*.jar", port_env=("PORT", "SERVER_PORT"),
         ),
         Runtime(
             id="dotnet", group=".NET", name=".NET (ASP.NET)", icon="windows", image="mcr.microsoft.com/dotnet/aspnet:8.0",
             start="set -- *.runtimeconfig.json; exec dotnet \"${1%.runtimeconfig.json}.dll\"", port=8080,
             env={"ASPNETCORE_HTTP_PORTS": "8080", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}, memory_mb=256, requires="*.runtimeconfig.json",
+            port_env=("PORT", "ASPNETCORE_HTTP_PORTS"),
         ),
         Runtime(
             id="shell", group="Shell", name="Shell", icon="terminal", image="alpine:3.20",
@@ -274,5 +284,5 @@ def get(runtime_id: str | None) -> Runtime | None:
 def env_for(runtime: Runtime, port: int | None, extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {**runtime.env}
     if port:
-        env["PORT"] = str(port)
+        env.update(dict.fromkeys(runtime.port_env, str(port)))
     return {**env, **(extra or {})}

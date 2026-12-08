@@ -8,11 +8,16 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 
-# scrypt N=2^17, r=8 (~128 MiB na hash) — zalecenie OWASP; DEPLOYRA_SCRYPT_N obniża koszt (testy, bardzo słabe maszyny)
-_N = max(2**14, int(os.environ.get("DEPLOYRA_SCRYPT_N") or 2**17))
-_R, _P = 8, 1
+# scrypt N=2^15, r=8, p=3 — wariant z zaleceń OWASP równoważny N=2^17/p=1, ale ~32 MiB zamiast 128 MiB na hash
+# (lane'y p liczą się po kolei). 128 MiB przy limicie kontenera panelu 160 MB kończyło się OOM-em i 502 przy dodaniu
+# użytkownika. DEPLOYRA_SCRYPT_N obniża koszt (testy, bardzo słabe maszyny).
+_N = max(2**14, int(os.environ.get("DEPLOYRA_SCRYPT_N") or 2**15))
+_R, _P = 8, 3
 _MAX_N = 2**20
+# najwyżej dwa hashe naraz: równoległe logowania nie mogą zsumować się ponad pamięć kontenera
+_SLOTS = threading.BoundedSemaphore(2)
 
 
 def _maxmem(n: int, r: int) -> int:
@@ -21,7 +26,8 @@ def _maxmem(n: int, r: int) -> int:
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P, dklen=32, maxmem=_maxmem(_N, _R))
+    with _SLOTS:
+        digest = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P, dklen=32, maxmem=_maxmem(_N, _R))
     return f"scrypt${_N}${_R}${_P}${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
 
 
@@ -32,20 +38,22 @@ def verify_password(password: str, stored: str | None) -> bool:
         scheme, n, r, p, salt, digest = stored.split("$")
         if scheme != "scrypt" or int(n) > _MAX_N or int(r) > 32 or int(p) > 16:
             return False
-        calc = hashlib.scrypt(
-            password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p), dklen=len(base64.b64decode(digest)),
-            maxmem=_maxmem(int(n), int(r)),
-        )
+        with _SLOTS:
+            calc = hashlib.scrypt(
+                password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p), dklen=len(base64.b64decode(digest)),
+                maxmem=_maxmem(int(n), int(r)),
+            )
         return hmac.compare_digest(calc, base64.b64decode(digest))
     except (ValueError, TypeError):
         return False
 
 
 def needs_rehash(stored: str | None) -> bool:
-    """Hash scrypt słabszy niż obecne ustawienia (starsza wersja Deployry) — przeliczyć przy najbliższym logowaniu."""
+    """Hash z innymi parametrami niż obecne — słabszy (stara wersja) albo pamięciożerny (v2.0–2.2: 128 MiB) —
+    przeliczyć przy najbliższym logowaniu."""
     try:
-        scheme, n, *_ = (stored or "").split("$")
-        return scheme == "scrypt" and int(n) < _N
+        scheme, n, r, p, *_ = (stored or "").split("$")
+        return scheme == "scrypt" and (int(n), int(r), int(p)) != (_N, _R, _P)
     except ValueError:
         return False
 

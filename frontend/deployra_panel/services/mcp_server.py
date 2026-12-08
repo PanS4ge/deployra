@@ -21,6 +21,16 @@ PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "deployra-mcp", "version": __version__}
 
 
+INSTRUCTIONS = (
+    "Deployra hosts apps on the user's own servers (nodes) behind a gateway with HTTPS. Agentic hosting loop: "
+    "deployra_list_nodes → deployra_plan_app (dry run + traffic diagram + warnings) → deployra_create_app → "
+    "deployra_wait_job → deployra_diagnose_app; fix with deployra_update_app and repeat. For code you write yourself use "
+    "kind=runtime (deployra_list_runtimes) and push files with deployra_write_app_files. Ports: container_port = where the "
+    "app listens INSIDE the container (nginx/apache 80); host_port = public port on the node (omit = automatic; set it when "
+    "the provider forwards only specific ports, e.g. mikr.us 20001). Ask the user before deleting anything (confirm=true)."
+)
+
+
 class ToolDef:
     def __init__(
         self,
@@ -377,10 +387,11 @@ async def _get_app_logs(panel: Panel, user: dict[str, Any], args: dict[str, Any]
     if not node or node["status"] != "paired":
         raise ValueError("Node is offline")
 
+    from .mcp_hosting import _app_container
+
     tail = min(int(args.get("tail") or 100), 500)
-    client = panel.node_client(node)
-    cid = f"app-{app['slug']}"
-    logs_res = await client.get(_p(f"/api/containers/{cid}/logs", "local"), params={"tail": tail})
+    client, ep, cid, _ = await _app_container(panel, app)
+    logs_res = await client.get(_p(f"/api/containers/{cid}/logs", ep), params={"tail": tail})
     return {"app": app["slug"], "tail": tail, "lines": logs_res.get("lines", [])}
 
 
@@ -642,70 +653,28 @@ async def _list_proxy_hosts(panel: Panel, user: dict[str, Any], args: dict[str, 
 
 @registry.register(
     name="deployra_create_proxy_host",
-    description="Create a new reverse proxy host pointing a domain to an internal target IP/port.",
+    description="Create a reverse proxy host: domain(s) → a Deployra node port (node_id + port) or any address (target). "
+                "Validates domains and conflicts, issues a Let's Encrypt certificate and rolls back if nginx rejects it.",
     input_schema={
         "type": "object",
         "properties": {
-            "domains": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "List of domain names (e.g. ['app.example.com'])",
-            },
-            "target": {"type": "string", "description": "Target address (e.g. 'http://10.99.0.2:8080')"},
-            "ssl_forced": {"type": "boolean", "description": "Force HTTPS redirect", "default": True},
+            "domains": {"type": "array", "items": {"type": "string"}, "description": "e.g. ['app.example.com']"},
+            "node_id": {"type": "integer", "description": "Route to this node's port"},
+            "port": {"type": "integer"},
+            "scheme": {"type": "string", "enum": ["http", "https"], "default": "http"},
+            "target": {"type": "string", "description": "Or any address, e.g. 'http://10.99.0.2:8080'"},
+            "https": {"type": "boolean", "default": True},
+            "ssl_forced": {"type": "boolean", "default": True},
+            "websockets": {"type": "boolean", "default": True},
         },
-        "required": ["domains", "target"],
+        "required": ["domains"],
     },
     permission=Permission.ALLOW_PROXY,
 )
 async def _create_proxy_host(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
-    from . import proxy_state
+    from .mcp_hosting import save_proxy
 
-    domains = [d.strip().lower() for d in args["domains"] if d.strip()]
-    if not domains:
-        raise ValueError("At least one domain is required")
-    target = args["target"].strip()
-
-    site_id = panel.db.insert(
-        "sites",
-        kind="proxy",
-        domains=json.dumps(domains),
-        target=target,
-        ssl_forced=int(bool(args.get("ssl_forced", True))),
-        http2=1,
-        websockets=1,
-        enabled=1,
-        source="mcp",
-        created_at=time.strftime("%Y-%m-%d %H:%M:%S"),
-    )
-    # Sync with gateway nginx
-    await proxy_state.push(panel)
-    return {"site_id": site_id, "domains": domains, "target": target, "status": "created"}
-
-
-@registry.register(
-    name="deployra_sql_query",
-    description="Execute an SQL query (read or write) on Deployra panel database.",
-    input_schema={
-        "type": "object",
-        "properties": {
-            "sql": {"type": "string", "description": "SQL query to execute"},
-            "params": {"type": "array", "items": {}, "description": "Query parameters", "default": []},
-            "write": {"type": "boolean", "description": "Whether this is a write query", "default": False},
-        },
-        "required": ["sql"],
-    },
-    permission=Permission.ALLOW_SETTINGS,
-)
-async def _sql_query(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
-    sql = args["sql"]
-    params = args.get("params") or []
-    if args.get("write", False):
-        res = panel.db.execute(sql, params)
-        return {"affected_rows": res}
-    else:
-        rows = panel.db.fetchall(sql, params)
-        return {"rows": rows}
+    return await save_proxy(panel, None, args)
 
 
 @registry.register(
@@ -760,16 +729,47 @@ async def _list_backups(panel: Panel, user: dict[str, Any], args: dict[str, Any]
     },
     permission=Permission.ALLOW_SEEKING_CONTAINER,
 )
-async def _search_logs(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> list[dict[str, Any]]:
-    from . import logsearch
+async def _search_logs(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """To samo co strona Logi: zapytanie w stylu Kibany wysłane równolegle do wszystkich węzłów."""
+    import asyncio
 
-    q = args["query"].strip()
+    import httpx
+
+    from deployra_common.client import RemoteError
+
+    from . import logquery
+
+    query = logquery.parse(str(args["query"]).strip())
     source = args.get("source") or "all"
-    hours = int(args.get("hours") or 24)
-    limit = min(int(args.get("limit") or 50), 200)
+    hours = max(1, min(int(args.get("hours") or 24), 24 * 7))
+    limit = max(1, min(int(args.get("limit") or 50), 200))
+    until = time.time()
+    containers = list(query.containers) or (["nginx", "deployra-nginx"] if source == "nginx" else [])
+    body = {"must": query.must, "exclude": query.exclude, "since": until - hours * 3600, "until": until,
+            "containers": containers, "apps": query.apps, "limit": limit}  # fmt: skip
+    nodes = [n for n in panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired' ORDER BY name")
+             if not query.nodes or n["name"] in query.nodes]  # fmt: skip
 
-    results = await logsearch.search(panel, q, hours=hours, limit=limit, source_filter=source)
-    return results
+    async def one(node: dict[str, Any]) -> tuple[dict[str, Any], Any, str | None]:
+        try:
+            return node, await asyncio.wait_for(panel.node_client(node).post("/api/logs/search", json=body), 30), None
+        except RemoteError as exc:
+            return node, None, exc.detail
+        except (httpx.HTTPError, asyncio.TimeoutError):
+            return node, None, "node not responding"
+
+    hits, errors = [], []
+    for node, data, error in await asyncio.gather(*(one(n) for n in nodes)):
+        if error or not data:
+            errors.append(f"{node['name']}: {error}")
+            continue
+        for hit in data.get("hits") or []:
+            name = (hit.get("container") or "").lower()
+            if (source == "nginx" and "nginx" not in name) or (source == "containers" and "nginx" in name):
+                continue
+            hits.append({"node": node["name"], "container": hit.get("container"), "ts": hit.get("ts"), "line": hit.get("line")})
+    hits.sort(key=lambda h: h["ts"] or 0, reverse=True)
+    return {"hits": hits[:limit], "errors": errors, "nodes": len(nodes)}
 
 
 @registry.register(
@@ -814,6 +814,7 @@ async def dispatch_mcp_message(panel: Panel, user: dict[str, Any], message: dict
                     "tools": {},
                 },
                 "serverInfo": SERVER_INFO,
+                "instructions": INSTRUCTIONS,
             },
         }
 
@@ -835,3 +836,6 @@ async def dispatch_mcp_message(panel: Panel, user: dict[str, Any], message: dict
         "id": msg_id,
         "error": {"code": -32601, "message": f"Method '{method}' not implemented."},
     }
+
+
+from . import mcp_hosting as _mcp_hosting  # noqa: E402,F401 — rejestruje narzędzia agentic hostingu

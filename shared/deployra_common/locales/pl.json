@@ -156,7 +156,11 @@
       "handover_aborted": "Wdrożenie przerwane — usuwam nową wersję, stara działa dalej",
       "no_handover": "brak wdrożenia czekającego na przełączenie",
       "verify_failed": "Nowa wersja nie odpowiada poprawnie (test HTTP) — wracam do poprzedniej",
-      "image_removed": "Usunięto stary obraz {image}"
+      "image_removed": "Usunięto stary obraz {image}",
+      "listen_ok": "✔ Aplikacja słucha na porcie {port} w kontenerze",
+      "listen_loopback": "⚠ Aplikacja słucha na porcie {port}, ale tylko na 127.0.0.1 — z zewnątrz kontenera się nie połączysz. Ustaw nasłuch na 0.0.0.0.",
+      "listen_none": "⚠ Po starcie aplikacja nie słucha jeszcze na porcie {port} — jeśli strona nie odpowiada, sprawdź port w kontenerze i logi.",
+      "listen_moved": "⚠ Port w kontenerze {port} jest zły — aplikacja słucha na: {ports}. Przepinam na {real} i zapisuję w ustawieniach."
     },
     "bad_code": "zły kod parowania",
     "bad_key": "zły klucz",

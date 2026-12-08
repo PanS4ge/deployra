@@ -29,6 +29,7 @@ services:
       DEPLOYRA_API_BIND: ${DEPLOYRA_API_BIND:-}     # węzeł na tym samym VPS co panel: 127.0.0.1 (bez tunelu, API tylko lokalnie)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /proc/meminfo:/host/proc/meminfo:ro   # prawdziwy RAM hosta / LXC (lxcfs), nie fizycznej maszyny
       - /var/lib/deployra:/var/lib/deployra
       # ta sama ścieżka w kontenerze i na hoście — compose i strony statyczne montują z niej katalogi
       - /srv/deployra:/srv/deployra

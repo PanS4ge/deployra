@@ -230,7 +230,8 @@ async def vitals(request: Request, node: dict = Depends(node_or_404), panel: Pan
         except (RemoteError, httpx.HTTPError, asyncio.TimeoutError) as exc:
             error = getattr(exc, "detail", None) or t("msg.node_not_responding")
     compact = request.query_params.get("compact") == "1"
-    return render(request, "partials/vitals.html", node=node, v=data, error=error, compact=compact)
+    counts = resources.container_counts(node["id"]) if data else None
+    return render(request, "partials/vitals.html", node=node, v=data, error=error, compact=compact, counts=counts)
 
 
 def history_labels(starts: list[float], step: float) -> list[str]:

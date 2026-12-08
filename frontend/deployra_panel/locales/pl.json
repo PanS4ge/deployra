@@ -367,7 +367,24 @@
     "other_containers_toggle": "Kontenery",
     "no_other_containers": "Każdy kontener jest aplikacją",
     "adopt_short": "Przejmij",
-    "visual_editor": "Tryb edycji"
+    "visual_editor": "Tryb edycji",
+    "flow_title": "Jak ruch dotrze do aplikacji",
+    "flow_visitor": "Odwiedzający",
+    "flow_gateway": "Bramka Deployra",
+    "flow_no_domain": "bez domeny — tylko IP:port",
+    "flow_worker": "proces w tle — bez portu i domeny, nic z zewnątrz do niego nie wchodzi",
+    "flow_static": "strony statyczne (nginx węzła)",
+    "flow_fixed": "(stały)",
+    "flow_auto": "(auto)",
+    "flow_listens": "słucha na",
+    "flow_no_port": "brak portu!",
+    "public_port": "Port publiczny na serwerze",
+    "public_port_hint": "Puste — wolny port z puli węzła. Wpisz konkretny, gdy dostawca przekierowuje tylko wybrane porty (np. mikr.us: 20001) albo gdy port ma być stały. Na tanich VPS-ach z współdzielonym IP porty 80/443 należą do dostawcy.",
+    "listen_port_hint": "Port WEWNĄTRZ kontenera (nginx/Apache: 80). To nie jest port publiczny — ten ustawisz w kroku „Domena”.",
+    "listen_port_hint_runtime": "Deployra przekaże go aplikacji jako $PORT (PHP/Apache też go użyje). Port publiczny ustawisz w kroku „Domena”.",
+    "port_looks_public_before": "Port",
+    "port_looks_public_after": "leży w puli portów publicznych węzła. Pole wyżej to port, na którym aplikacja słucha w kontenerze (np. 80 dla nginx/Apache) — jeśli to port publiczny, przenieś go.",
+    "port_move": "To port publiczny — przenieś"
   },
   "auth": {
     "login": "Zaloguj",
@@ -1113,6 +1130,8 @@
     "api_address_short": "Adres API",
     "connect_gateway_first": "Najpierw <a href=\"/tunnel\">połącz panel z bramką</a>.",
     "connection": "Połączenie",
+    "containers_title": "Kontenery: {running} działa z {total}",
+    "containers_unknown": "Liczba kontenerów pojawi się po pierwszym odczycie zasobów (do minuty)",
     "cores": "rdzeni: {count}",
     "delete_confirm": "Usunąć węzeł {name}?",
     "delete_hint": "Usuwa węzeł z panelu i jego peera z tunelu. Kontenery na węźle zostają.",
@@ -1622,7 +1641,8 @@
     "via_node": "Przez węzeł",
     "via_node_hint": "Panel sam dopisze podsieć adresu do węzła: hub, NAT na węźle i trasy bramki brzegowej.",
     "lan_added": "Podsieć {subnet} dopisana do węzła {node}.",
-    "lan_failed": "Nie udało się dopisać {subnet} do węzła {node}: {error}"
+    "lan_failed": "Nie udało się dopisać {subnet} do węzła {node}: {error}",
+    "flow_node_addr": "węzeł"
   },
   "stacks": {
     "app": "aplikacja",

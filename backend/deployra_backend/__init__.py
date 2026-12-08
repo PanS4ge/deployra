@@ -1,4 +1,4 @@
 """Deployra Backend — agent na węźle z Dockerem."""
 
-__version__ = "2.2.3"
+__version__ = "3.0.0"
 NAME = "DeployraBackend"

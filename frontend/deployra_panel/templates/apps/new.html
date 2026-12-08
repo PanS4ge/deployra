@@ -4,15 +4,31 @@
 {% if not nodes %}
 <div class="card"><div class="empty"><i class="bi bi-hdd-network"></i><h3>{{ t("apps.no_nodes_title") }}</h3><p>{{ t("apps.no_nodes_text") }}</p><a class="btn primary" href="/nodes/add">{{ t("nodes.add") }}</a></div></div>
 {% else %}
-{% set node_eps = {} %}
-{% for n in nodes %}{% set _ = node_eps.update({n.id|string: (n.info or {}).get("endpoints") or [{"id": "local", "name": "Host"}]}) %}{% endfor %}
+{% set node_eps = {} %}{% set node_names = {} %}{% set node_pools = {} %}
+{% for n in nodes %}{% set _ = node_eps.update({n.id|string: (n.info or {}).get("endpoints") or [{"id": "local", "name": "Host"}]}) %}{% set _ = node_names.update({n.id|string: n.name}) %}{% set _ = node_pools.update({n.id|string: (n.info or {}).get("port_pool") or [20000, 29999]}) %}{% endfor %}
 {% set pipeline = {"image": t("apps.pipeline_image"), "compose": "docker compose up", "static": t("apps.pipeline_static"), "git": t("apps.pipeline_git"), "runtime": t("apps.pipeline_runtime")} %}
 <form hx-post="/apps/new" hx-swap="none" hx-encoding="multipart/form-data" class="stack"
+      @input="if ($event.target.name === 'container_port') cport = $event.target.value; if ($event.target.name === 'image') image = $event.target.value"
       x-data="{
         step: 1, kind: '{{ prefill.kind if prefill else 'image' }}', name: {{ (prefill.name if prefill else '') | tojson | forceescape }}, slug: '', slugEdited: false, domains: '', domainsEdited: false,
         base: {{ base_domain | tojson | forceescape }}, node: '{{ nodes[0].id }}', endpoint: '',
         eps: {{ node_eps | tojson | forceescape }}, pipeline: {{ pipeline | tojson | forceescape }},
         runtime: 'php', rport: '', mem: '{{ prefill.memory_mb if prefill and prefill.memory_mb else '' }}', rts: {{ RUNTIME_META() | tojson | forceescape }},
+        cport: '{{ prefill.container_port if prefill and prefill.container_port else '' }}', hport: '', httpsOn: true, image: '',
+        names: {{ node_names | tojson | forceescape }}, pools: {{ node_pools | tojson | forceescape }},
+        domainList() { return this.domains.split(/[\s,]+/).map(d => d.trim()).filter(Boolean); },
+        nodeLabel() { return this.names[this.node] || '?'; },
+        pool() { return this.pools[this.node] || [20000, 29999]; },
+        shownPort() { return this.hport; },
+        effPort() { return this.kind === 'runtime' ? this.rport : (this.kind === 'static' ? '' : this.cport); },
+        what() { return this.kind === 'runtime' ? ((this.rts[this.runtime] || {}).name || this.runtime) : (this.kind === 'image' ? (this.image || 'image') : this.kind); },
+        get portWarn() { const p = parseInt(this.effPort()), [lo, hi] = this.pool(); return ['image', 'git', 'compose'].includes(this.kind) && p >= lo && p <= hi && !this.hport; },
+        movePort() {
+          this.hport = this.effPort();
+          const input = this.$root.querySelector('input[name=container_port]:not([disabled])');
+          const guess = this.kind === 'image' && /nginx|httpd|apache|php|caddy|wordpress/.test(this.image) ? '80' : '';
+          if (input) { input.value = guess; } this.cport = guess;
+        },
         pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; this.mem = this.rts[id].memory || ''; },
         get worker() { return this.kind === 'runtime' && !this.rport; },
         slugify(t) { return t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); },
@@ -66,7 +82,7 @@
           <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" x-model="name" @input="sync()" placeholder="{{ t('uptime.name_placeholder') }}" required maxlength="60"></div>
           <div class="field">
             <label>{{ t("apps.slug") }}</label>
-            <input class="input mono" name="slug" x-model="slug" @input="slugEdited = true; sync()" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" maxlength="40" required>
+            <input class="input mono" name="slug" x-model="slug" @input="slugEdited = true; sync()" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="40" required>
             <div class="hint small muted">Używane w nazwie kontenera (<code>app-<span x-text="slug || 'nazwa'"></span></code>) i subdomenie.</div>
           </div>
         </div>
@@ -120,6 +136,14 @@
     <div class="card-body stack">
       {% set spec = prefill %}{% set upload_field = true %}
       {% include "apps/_source_fields.html" %}
+      <div class="callout warn" x-show="portWarn" x-cloak>
+        <i class="bi bi-signpost-split"></i>
+        <div class="small stack" style="gap: 6px">
+          <div>{{ t("apps.port_looks_public_before") }} <b class="mono" x-text="effPort()"></b> {{ t("apps.port_looks_public_after") }}</div>
+          <div><button type="button" class="btn sm" @click="movePort()"><i class="bi bi-arrow-right-circle"></i> {{ t("apps.port_move") }}</button></div>
+        </div>
+      </div>
+      <div x-show="!static">{% include "apps/_flow.html" %}</div>
       <details x-show="!static" {{ 'open' if prefill and (prefill.env or prefill.volumes) }}>
         <summary class="small muted" style="cursor: pointer"><i class="bi bi-sliders"></i> {{ t("apps.env_volumes_limits") }}</summary>
         <div class="form-grid" style="margin-top: 12px">
@@ -147,13 +171,20 @@
         <textarea class="textarea" name="domains" style="min-height: 70px" x-model="domains" @input="domainsEdited = true" placeholder="blog.example.com" :disabled="worker"></textarea>
         <div class="hint">{{ t("apps.domains_hint") }}</div>
       </div>
+      <div class="field" x-show="kind !== 'static'">
+        <label>{{ t("apps.public_port") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
+        <input class="input" name="host_port" type="number" min="1" max="65535" x-model="hport" :disabled="worker || kind === 'static'"
+               :placeholder="'{{ t('apps.host_port_auto') }} (' + pool()[0] + '–' + pool()[1] + ')'" style="max-width: 260px">
+        <div class="hint">{{ t("apps.public_port_hint") }}</div>
+      </div>
       <div class="row" style="gap: 22px">
-        <label class="check"><input type="checkbox" name="https" value="1" checked><span class="sw"></span><span>{{ t("apps.https_le") }}</span></label>
+        <label class="check"><input type="checkbox" name="https" value="1" checked x-model="httpsOn"><span class="sw"></span><span>{{ t("apps.https_le") }}</span></label>
         <label class="check"><input type="checkbox" name="force_ssl" value="1" checked><span class="sw"></span><span>{{ t("apps.force_https") }}</span></label>
         <label class="check"><input type="checkbox" name="dns" value="1" {% if has_cf %}checked{% else %}disabled{% endif %}><span class="sw"></span><span>{{ t("apps.dns_record") }}{% if not has_cf %} <span class="muted small">{{ t("apps.add_token_hint") }}</span>{% endif %}</span></label>
       </div>
       <div class="callout"><i class="bi bi-rocket-takeoff"></i><div class="small">{{ t("apps.pipeline_hint_before") }} <span x-text="pipeline[kind]"></span> → {{ t("apps.pipeline_hint_after") }}</div></div>
       </div>
+      {% include "apps/_flow.html" %}
     </div>
   </div>
 

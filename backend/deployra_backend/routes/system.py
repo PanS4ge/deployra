@@ -23,7 +23,6 @@ from deployra_common.jobs import Job
 from .. import NAME, __version__, enroll
 from ..context import Context, get_ctx
 from ..services import wg_spoke
-from ..services.vitals import VitalsSampler
 from . import job_events, job_response, signed
 
 public = APIRouter()
@@ -139,7 +138,7 @@ def info(refresh: bool = False, ctx: Context = Depends(get_ctx)) -> dict:
         "sftp": {"port": ctx.state.get("sftp_port") or ctx.config.sftp_port, "fingerprint": ctx.sftp.fingerprint() if ctx.sftp else None}
         if ctx.config.sftp_enabled
         else None,
-        **VitalsSampler.static_info(),
+        **ctx.vitals.static_info(),
     }
 
 

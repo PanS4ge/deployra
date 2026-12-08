@@ -267,6 +267,18 @@ def clone(info: dict, image_config: dict | None, image: str) -> dict:
     return config
 
 
+HOST_MEMINFO = "/proc/meminfo:/host/proc/meminfo:ro"
+
+
+def with_meminfo(body: dict) -> dict:
+    """Węzeł dostaje meminfo hosta (w LXC — z lxcfs): bez tego w kontenerze widać RAM całej fizycznej maszyny."""
+    host = body.setdefault("HostConfig", {})
+    binds = list(host.get("Binds") or [])
+    if not any(":/host/proc/meminfo" in b for b in binds) and Path("/proc/meminfo").exists():
+        host["Binds"] = [*binds, HOST_MEMINFO]
+    return body
+
+
 def _primary_network(info: dict) -> str | None:
     mode = (info.get("HostConfig") or {}).get("NetworkMode") or "default"
     networks = (info.get("NetworkSettings") or {}).get("Networks") or {}
@@ -330,6 +342,8 @@ def apply(api: Any, data_dir: Path, cid: str, version: str, wait: float = VERIFY
         return True
 
     body = clone(info, (api.inspect_image(info["Image"]) or {}).get("Config"), final)
+    if component == "backend":
+        with_meminfo(body)
     backup = f"{name}-old"
     for old in api.containers(all=True, filters={"name": f"^/{backup}$"}):
         api.remove_container(old["Id"], force=True)  # zostałość po wcześniejszej aktualizacji

@@ -156,7 +156,11 @@
       "handover_aborted": "Deploy aborted — removing the new version, the old one keeps running",
       "no_handover": "no deploy waiting for a switch",
       "verify_failed": "The new version doesn't respond correctly (HTTP test) — going back to the previous one",
-      "image_removed": "Removed the old image {image}"
+      "image_removed": "Removed the old image {image}",
+      "listen_ok": "✔ The app is listening on port {port} inside the container",
+      "listen_loopback": "⚠ The app listens on port {port}, but only on 127.0.0.1 — nothing outside the container can connect. Listen on 0.0.0.0.",
+      "listen_none": "⚠ After start the app is not listening on port {port} yet — if the site doesn't respond, check the container port and logs.",
+      "listen_moved": "⚠ Container port {port} is wrong — the app listens on: {ports}. Switching to {real} and saving it in the settings."
     },
     "bad_code": "wrong pairing code",
     "bad_key": "invalid key",

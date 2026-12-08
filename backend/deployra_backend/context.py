@@ -17,7 +17,7 @@ from .config import Config
 from .services.native_update import update_agent
 from .services.endpoints import EndpointRegistry
 from .services.usage import UsageSampler
-from .services.vitals import VitalsSampler
+from .services.vitals import MEMINFO_CANDIDATES, HostMemory, VitalsSampler
 from .state import State
 
 
@@ -45,7 +45,8 @@ class Context:
         self.state = State(config.data_dir / "state.json")
         self.jobs = JobRegistry(origin=f"node {__version__}")
         self.guard = SignatureGuard(self._lookup, NonceCache())
-        self.vitals = VitalsSampler(lite_mode=config.lite)
+        self.vitals = VitalsSampler(lite_mode=config.lite, memory=HostMemory(
+            meminfo_paths=MEMINFO_CANDIDATES, docker_total=self._docker_mem_total, containers_used=self._containers_mem))
         self.usage = UsageSampler()
         self._docker_factory = docker_factory
         self._docker: Any = None
@@ -66,6 +67,14 @@ class Context:
 
         self.pair_gate = PairingGate()
         self.updates = update_agent(config, lambda: self.docker)
+
+    def _docker_mem_total(self) -> int | None:
+        return int((self.docker.info() or {}).get("MemTotal") or 0) or None
+
+    def _containers_mem(self) -> int | None:
+        from .services.usage import containers_memory
+
+        return containers_memory(self.docker)
 
     def _lookup(self, key_id: str) -> bytes | None:
         return self.state.secret if key_id == "panel" else None

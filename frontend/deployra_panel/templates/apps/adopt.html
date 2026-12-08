@@ -25,7 +25,7 @@
       <div class="card-head"><h3><i class="bi bi-rocket-takeoff"></i> {{ t("adopt.as_app") }}</h3></div>
       <div class="card-body form-grid">
         <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" x-model="name" maxlength="60" required></div>
-        <div class="field"><label>{{ t("apps.slug") }}</label><input class="input mono" name="slug" x-model="slug" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" maxlength="40" required></div>
+        <div class="field"><label>{{ t("apps.slug") }}</label><input class="input mono" name="slug" x-model="slug" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="40" required></div>
         <div class="field full"><label>{{ t("apps.listen_port") }}</label>
           {% if plan.ports %}
           <select class="select" name="port">{% for p in plan.ports %}<option value="{{ p.container }}">{{ p.container }}{% if p.host %} ({{ t("adopt.host_port", port=p.host) }}){% endif %}</option>{% endfor %}</select>

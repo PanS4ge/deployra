@@ -57,7 +57,7 @@
       </template>
     </div>
   </div>
-  <div class="field"><label>{{ t("apps.listen_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="80" :disabled="kind !== 'image'" :required="kind === 'image'"></div>
+  <div class="field"><label>{{ t("apps.listen_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="80" :disabled="kind !== 'image'" :required="kind === 'image'"><div class="hint">{{ t("apps.listen_port_hint") }}</div></div>
   <div class="field full"><label>{{ t("apps.start_command") }} <span class="muted small">({{ t("apps.optional") }})</span></label><input class="input mono" name="command" value="{{ src.command | shjoin if src and src.command else '' }}" placeholder="CMD" :disabled="kind !== 'image'"></div>
 </div>
 <div class="stack" x-show="kind === 'compose'">
@@ -97,7 +97,8 @@
   <div class="form-grid">
     <div class="field"><label>{{ t("apps.listen_port") }}</label>
       <input class="input" name="container_port" type="number" min="1" max="65535" x-model="rport" :disabled="kind !== 'runtime'"
-             :placeholder="(rts[runtime] || {}).port || '{{ t('apps.no_port') }}'"></div>
+             :placeholder="(rts[runtime] || {}).port || '{{ t('apps.no_port') }}'">
+      <div class="hint">{{ t("apps.listen_port_hint_runtime") }}</div></div>
     {% if upload_field %}<div class="field"><label>{{ t("apps.files_zip") }}</label><input class="input" type="file" name="file" accept=".zip" :disabled="kind !== 'runtime'"></div>{% endif %}
   </div>
   <details {{ 'open' if src and (src.start_command or src.install_command) }}>

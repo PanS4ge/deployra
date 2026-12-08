@@ -25,6 +25,22 @@ def _memory(stats: dict) -> int:
     return max(usage - int(cache), 0)
 
 
+def containers_memory(client: Any) -> int:
+    """Pamięć wszystkich działających kontenerów — przybliżenie zajętego RAM-u hosta, gdy węzeł nie widzi meminfo LXC."""
+    running = client.api.containers()
+
+    def one(summary: dict) -> int:
+        try:
+            return _memory(client.api.stats(summary["Id"], stream=False, one_shot=True))
+        except TypeError:
+            return _memory(client.api.stats(summary["Id"], stream=False))
+        except Exception:  # noqa: BLE001
+            return 0
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return sum(pool.map(one, running))
+
+
 class UsageSampler:
     def __init__(self) -> None:
         self._prev: dict[str, tuple[int, int]] = {}

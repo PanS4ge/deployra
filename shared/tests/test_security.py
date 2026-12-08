@@ -91,11 +91,13 @@ def test_scrypt_rehash_and_strong_default(monkeypatch):
     from deployra_common import passwords
 
     old = passwords.hash_password("haslo-123")  # w testach N=2^14
-    monkeypatch.setattr(passwords, "_N", 2**17)
+    monkeypatch.setattr(passwords, "_N", 2**15)
     assert passwords.needs_rehash(old) and passwords.verify_password("haslo-123", old)
-    strong = passwords.hash_password("haslo-123")  # 2^17 wymaga maxmem > 32 MiB
-    assert strong.startswith("scrypt$131072$") and passwords.verify_password("haslo-123", strong)
+    strong = passwords.hash_password("haslo-123")  # domyślne: N=2^15, r=8, p=3 (~32 MiB, siła jak 2^17/p=1)
+    assert strong.startswith("scrypt$32768$8$3$") and passwords.verify_password("haslo-123", strong)
     assert not passwords.needs_rehash(strong) and not passwords.verify_password("zle", strong)
+    hungry = "scrypt$131072$8$1$" + strong.split("$", 4)[4]  # hash z v2.0–2.2 (128 MiB) — przeliczamy w dół
+    assert passwords.needs_rehash(hungry)
     assert not passwords.verify_password("x", "scrypt$99999999$8$1$AAAA$AAAA")  # absurdalne parametry odrzucone
 
 

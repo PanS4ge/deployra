@@ -204,3 +204,12 @@ def test_branch_fix_and_deployra_containers():
     assert vulns.deployra_container({"image": "ghcr.io/pans4ge/deployra-backend:1.8.0"})
     assert vulns.deployra_container({"image": "nginx:alpine", "system": "static"})
     assert not vulns.deployra_container({"image": "nginx:alpine", "name": "deployra-relay"})
+
+
+def test_foreign_match_needs_whole_name():
+    from deployra_panel.services.deploy import _matches_foreign_container
+
+    assert not _matches_foreign_container({"name": "filament-web", "ports": []}, "web", None, [])  # fragment nazwy to nie ten kontener
+    assert _matches_foreign_container({"name": "web", "ports": []}, "web", None, [])
+    assert _matches_foreign_container({"name": "robal_bot", "ports": []}, "robal-bot", None, [])
+    assert _matches_foreign_container({"name": "x", "ports": [{"host": 20001}]}, "web", 20001, [])

@@ -367,7 +367,24 @@
     "other_containers_toggle": "Containers",
     "no_other_containers": "Every container is an app",
     "adopt_short": "Take over",
-    "visual_editor": "Edit mode"
+    "visual_editor": "Edit mode",
+    "flow_title": "How traffic reaches the app",
+    "flow_visitor": "Visitor",
+    "flow_gateway": "Deployra gateway",
+    "flow_no_domain": "no domain — IP:port only",
+    "flow_worker": "background process — no port and no domain, nothing reaches it from outside",
+    "flow_static": "static sites (node nginx)",
+    "flow_fixed": "(fixed)",
+    "flow_auto": "(auto)",
+    "flow_listens": "listens on",
+    "flow_no_port": "no port!",
+    "public_port": "Public port on the server",
+    "public_port_hint": "Empty — a free port from the node pool. Enter one when the provider forwards only specific ports (e.g. mikr.us: 20001) or the port must stay fixed. On cheap shared-IP VPS ports 80/443 belong to the provider.",
+    "listen_port_hint": "Port INSIDE the container (nginx/Apache: 80). Not the public port — you set that in the Domain step.",
+    "listen_port_hint_runtime": "Deployra passes it to the app as $PORT (PHP/Apache uses it too). You set the public port in the Domain step.",
+    "port_looks_public_before": "Port",
+    "port_looks_public_after": "is in the node public port pool. The field above is the port the app listens on inside the container (e.g. 80 for nginx/Apache) — if this is the public port, move it.",
+    "port_move": "It is the public port — move it"
   },
   "auth": {
     "login": "Sign in",
@@ -1113,6 +1130,8 @@
     "api_address_short": "API address",
     "connect_gateway_first": "First <a href=\"/tunnel\">connect the panel to the gateway</a>.",
     "connection": "Connection",
+    "containers_title": "Containers: {running} running of {total}",
+    "containers_unknown": "Container count appears after the first resource reading (up to a minute)",
     "cores": "cores: {count}",
     "delete_confirm": "Delete node {name}?",
     "delete_hint": "Removes the node from the panel and its peer from the tunnel. Containers on the node stay.",
@@ -1622,7 +1641,8 @@
     "via_node": "Through node",
     "via_node_hint": "The panel adds the address's subnet to the node: hub, NAT on the node and edge gateway routes.",
     "lan_added": "Subnet {subnet} added to node {node}.",
-    "lan_failed": "Couldn't add {subnet} to node {node}: {error}"
+    "lan_failed": "Couldn't add {subnet} to node {node}: {error}",
+    "flow_node_addr": "node"
   },
   "stacks": {
     "app": "app",

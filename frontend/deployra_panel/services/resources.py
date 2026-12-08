@@ -192,6 +192,15 @@ async def current(panel: Any, node: dict[str, Any], max_age: float = 90) -> dict
     return usage
 
 
+def container_counts(node_id: int, max_age: float = 180) -> dict[str, int] | None:
+    """Kontenery węzła z ostatniego odczytu /api/usage: {running, total} albo None, gdy brak świeżych danych."""
+    cached = LATEST.get(node_id)
+    if not cached or time.time() - cached.get("ts", 0) > max_age or "containers" not in cached:
+        return None
+    containers = cached.get("containers") or []
+    return {"running": sum(c.get("state") == "running" for c in containers), "total": len(containers)}
+
+
 def node_free(node_id: int) -> int | None:
     """Wolny RAM węzła (MB) z ostatniego odczytu — do kreatora."""
     cached = LATEST.get(node_id)

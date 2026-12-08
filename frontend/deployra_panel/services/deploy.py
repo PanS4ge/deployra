@@ -163,8 +163,8 @@ def _matches_foreign_container(c: dict, slug: str, port: int | None, domains: li
         return True
     if port and any(p.get("host") == port for p in c.get("ports") or []):
         return True
-    slug_under = slug.lower().replace("-", "_")
-    if slug_under in c_name or slug_norm in c_norm:
+    # tylko cała nazwa (z dopiskiem compose „-1”), nie fragment: aplikacja „web” nie może przejąć kontenera „filament-web”
+    if c_norm in (f"{slug_norm}-1", slug.lower().replace("-", "_")):
         return True
     for d in domains:
         d_clean = d.lower()
