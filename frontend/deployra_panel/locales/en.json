@@ -3020,7 +3020,13 @@
     "warn_extra_nets": "Client {name}: extra server-side networks ({nets}) were not moved.",
     "warn_key_mismatch": "The server key in the wg-easy database differs from the running wg0.conf — the wg0.conf key was used.",
     "warn_no_db": "Couldn't read wg-easy.db — keys and addresses were moved from wg0.conf; old clients' configuration/QR can't be shown.",
-    "warn_no_host": "wg-easy had no public address — check it in the settings before switching."
+    "warn_no_host": "wg-easy had no public address — check it in the settings before switching.",
+    "log_preflight": "0/4 Checking the gateway (version and whether it can run WireGuard)…",
+    "err_gateway_old": "The gateway runs an old version ({version}) without the WireGuard server — update it (Settings → Updates or the deployra-wg image in its stack). wg-easy was not touched.",
+    "err_gateway_unavailable": "The gateway can't run WireGuard: {error}. wg-easy was not touched.",
+    "err_gateway_rejected": "The gateway didn't accept the configuration: {error}. wg-easy was not touched.",
+    "gateway_old_hint": "The gateway runs an old version without the WireGuard server — update it before switching over (Settings → Updates or the deployra-wg image in the gateway's stack).",
+    "err_gateway_elsewhere": "Clients connect to {host} ({ip}) but the chosen gateway {gateway} runs on {gateway_ip} — after stopping wg-easy nothing would answer there. Pick the gateway on the same machine as wg-easy. wg-easy was not touched."
   },
   "ai": {
     "title": "AI assistant",

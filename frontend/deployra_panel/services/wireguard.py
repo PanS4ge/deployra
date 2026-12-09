@@ -23,6 +23,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 from loguru import logger
 
@@ -105,6 +106,40 @@ async def push(panel: Any, srv: dict, enabled: bool | None = None) -> dict[str, 
     status = await _gateway_client(panel, srv).put("/api/wg-server", json=payload(panel, srv, enabled), timeout=60)
     panel.db.update("wg_servers", srv["id"], last_error=status.get("error"))
     return status
+
+
+async def preflight(panel: Any, srv: dict) -> None:
+    """Przed zatrzymaniem wg-easy: bramka musi znać serwer WireGuard (nowa wersja) i móc go uruchomić."""
+    client = _gateway_client(panel, srv)
+    try:
+        status = await client.get("/api/wg-server", timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        status = {"_error": str(exc) or type(exc).__name__}
+    if not isinstance(status, dict) or "available" not in status:
+        try:
+            version = (await client.get("/api/update", timeout=10)).get("version") or "?"
+        except Exception:  # noqa: BLE001
+            version = "?"
+        raise JobFailed(t("wg.err_gateway_old", version=version))
+    if not status["available"]:
+        raise JobFailed(t("wg.err_gateway_unavailable", error=status.get("unavailable") or "?"))
+    gw = panel.gateway_by_id(srv["gateway_id"]) or {}
+    gw_host = gw.get("public_host") or urlparse(gw.get("api_url") or "").hostname
+    clients_ips, gateway_ips = await _resolve(srv.get("host")), await _resolve(gw_host)
+    if clients_ips and gateway_ips and not clients_ips & gateway_ips:
+        raise JobFailed(t("wg.err_gateway_elsewhere", host=srv["host"], ip=", ".join(sorted(clients_ips)), gateway=gw.get("name") or gw_host,
+                          gateway_ip=", ".join(sorted(gateway_ips))))  # fmt: skip
+
+
+async def _resolve(host: str | None) -> set[str]:
+    """Adresy IP nazwy (pusty zbiór, gdy się nie da — wtedy nie blokujemy)."""
+    if not host:
+        return set()
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host.strip("[]"), None)
+    except OSError:
+        return set()
+    return {info[4][0] for info in infos}
 
 
 async def live_status(panel: Any, srv: dict) -> dict[str, Any] | None:
@@ -436,8 +471,12 @@ async def cutover(panel: Any, job: Job, sid: int, wait: float = CUTOVER_WAIT) ->
     watch = before & known
     job.log(t("wg.log_online_before", count=len(before), known=len(watch)))
 
+    job.log(t("wg.log_preflight"))
+    await preflight(panel, srv)
     job.log(t("wg.log_step1"))
-    await push(panel, srv, enabled=False)
+    pushed = await push(panel, srv, enabled=False)
+    if not pushed.get("configured"):
+        raise JobFailed(t("wg.err_gateway_rejected", error=pushed.get("error") or pushed))
     job.log(t("wg.log_step2", container=container, node=node["name"]))
     await node_client.post(f"/api/containers/{container}/action/stop", timeout=60)
 

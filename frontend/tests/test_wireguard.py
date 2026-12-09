@@ -101,6 +101,7 @@ class FakeNode:
 class FakeGateway:
     def __init__(self, comes_back: bool = True):
         self.comes_back, self.puts, self.enabled = comes_back, [], []
+        self.version, self.unavailable = "3.2.2", None  # None = bramka może być serwerem
 
     async def put(self, path, json=None, **kw):
         self.puts.append(json)
@@ -111,8 +112,13 @@ class FakeGateway:
         return {"configured": True, "up": json["enabled"], "error": None, "client_tunnels_suspended": ["hub"] if json["enabled"] else []}
 
     async def get(self, path, **kw):
+        if path == "/api/update":
+            return {"version": self.version}
+        if self.version.startswith("1."):  # stara bramka: nie zna serwera WireGuard
+            return {"detail": "Not Found"}
         on = bool(self.enabled and self.enabled[-1] and self.comes_back)
-        return {"configured": True, "up": True, "peers": [{"public_key": A_PUB, "online": on}]}
+        return {"configured": True, "up": True, "peers": [{"public_key": A_PUB, "online": on}], "available": self.unavailable is None,
+                "unavailable": self.unavailable}
 
 
 @pytest.fixture
@@ -196,6 +202,28 @@ async def test_cutover_rolls_back_when_clients_do_not_return(world, monkeypatch)
     assert node.actions == ["stop", "start"] and gateway.enabled == [True, False]
     srv = wireguard.server(panel, sid)
     assert srv["status"] == "draft" and srv["last_error"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("version", "unavailable", "needle"), [("1.2.4", None, "1.2.4"), ("3.2.2", "WireGuard is turned off", "turned off")])
+async def test_cutover_checks_gateway_before_touching_wg_easy(world, version, unavailable, needle):
+    panel, node_id, node, gateway = world
+    gateway.version, gateway.unavailable = version, unavailable
+    sid, _ = await wireguard.import_wg_easy(panel, node_id, "wg-easy", 1)
+    with pytest.raises(JobFailed, match=needle):
+        await wireguard.cutover(panel, Job("wireguard", "t"), sid, wait=0.05)
+    assert node.actions == [] and gateway.enabled == [] and gateway.puts == []  # wg-easy nietknięty, bramka bez zmian
+
+
+@pytest.mark.anyio
+async def test_cutover_refuses_gateway_on_another_machine(world):
+    panel, node_id, node, gateway = world
+    gw = panel.db.insert("gateway", name="oracle", public_host="10.2.2.2", api_url="http://10.2.2.2:2751")
+    sid, _ = await wireguard.import_wg_easy(panel, node_id, "wg-easy", gw)
+    panel.db.update("wg_servers", sid, host="10.1.1.1")
+    with pytest.raises(JobFailed, match="10.2.2.2"):
+        await wireguard.cutover(panel, Job("wireguard", "t"), sid, wait=0.05)
+    assert node.actions == [] and gateway.puts == []
 
 
 @pytest.mark.anyio

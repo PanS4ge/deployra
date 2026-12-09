@@ -3020,7 +3020,13 @@
     "warn_extra_nets": "Klient {name}: dodatkowe sieci po stronie serwera ({nets}) nie zostały przeniesione.",
     "warn_key_mismatch": "Klucz serwera w bazie wg-easy różni się od działającego wg0.conf — użyto klucza z wg0.conf.",
     "warn_no_db": "Nie udało się odczytać wg-easy.db — przeniesiono klucze i adresy z wg0.conf; konfiguracji/QR starych klientów nie da się pokazać.",
-    "warn_no_host": "Brak adresu publicznego w wg-easy — sprawdź go w ustawieniach przed przełączeniem."
+    "warn_no_host": "Brak adresu publicznego w wg-easy — sprawdź go w ustawieniach przed przełączeniem.",
+    "log_preflight": "0/4 Sprawdzam bramkę (wersja i czy może uruchomić WireGuarda)…",
+    "err_gateway_old": "Bramka ma starą wersję ({version}) i nie obsługuje serwera WireGuard — zaktualizuj ją (Ustawienia → Aktualizacje albo obraz deployra-wg w stosie). wg-easy nie był ruszany.",
+    "err_gateway_unavailable": "Bramka nie może uruchomić WireGuarda: {error}. wg-easy nie był ruszany.",
+    "err_gateway_rejected": "Bramka nie przyjęła konfiguracji: {error}. wg-easy nie był ruszany.",
+    "gateway_old_hint": "Bramka ma starą wersję bez serwera WireGuard — zaktualizuj ją przed przełączeniem (Ustawienia → Aktualizacje albo obraz deployra-wg w stosie bramki).",
+    "err_gateway_elsewhere": "Klienci łączą się z {host} ({ip}), a wybrana bramka {gateway} stoi na {gateway_ip} — po zatrzymaniu wg-easy nikt by tam nie odebrał. Wybierz bramkę na tej samej maszynie co wg-easy. wg-easy nie był ruszany."
   },
   "ai": {
     "title": "Asystent AI",

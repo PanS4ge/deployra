@@ -106,3 +106,12 @@ def test_validation_and_restart_after_reboot(srv):
     srv.runner.up.clear()
     WgServer(srv.config, State(srv.state.path), srv.ext, srv.factory).up_all()
     assert "wgsrv0" in srv.runner.up
+
+
+def test_pure_gateway_reports_why_it_cannot_serve(srv):
+    srv.config.wg_enabled = False  # DEPLOYRA_ROLE=proxy — czysta bramka bez WireGuarda
+    srv.server.put(body(enabled=False))
+    status = srv.server.set_enabled(True)
+    assert not status["up"] and not status["available"]
+    assert "DEPLOYRA_ROLE=proxy" in status["unavailable"] and status["error"] == status["unavailable"]
+    assert not any(c[0] == "wg-quick" for c in srv.runner.calls)
