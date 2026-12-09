@@ -31,6 +31,19 @@ class Fake:
         return {"ok": True}
 
 
+def _offline(monkeypatch, dns=None, outside=None):
+    """Diagnostyka bez sieci: DNS z mapy, „internet” z handlera (domyślnie 200)."""
+    import httpx
+
+    from deployra_panel.services import site_doctor
+
+    async def resolve(host):
+        return set((dns or {}).get(host, set()))
+
+    monkeypatch.setattr(site_doctor, "resolve", resolve)
+    monkeypatch.setattr(site_doctor, "_TRANSPORT", httpx.MockTransport(outside or (lambda request: httpx.Response(200))))
+
+
 def _setup(admin, monkeypatch):
     panel = admin.app.state.panel
     panel.db.insert("gateway", name="hub", role="hub", status="paired", secret=panel.sealer.seal(b"h" * 32), api_url="http://10.66.0.1:2751",
@@ -60,6 +73,7 @@ def test_route_test_reports_each_hop(admin, monkeypatch):
     panel, node_id, hub, node = _setup(admin, monkeypatch)
     site_id = panel.db.insert("sites", kind="proxy", domains=["strych.example.com"], enabled=1, created_at=now(),
                               target={"type": "address", "host": "10.8.0.2", "port": 3923, "scheme": "http", "path": "", "via_node": node_id})  # fmt: skip
+    _offline(monkeypatch)
     page = admin.post(f"/proxy/hosts/{site_id}/route-test").text
     assert "Cezary" in page and "10.8.0.2:3923" in page and "wg0" in page and "HTTP 200" in page
     assert ("POST", "/api/net/probe", {"host": "10.8.0.2", "port": 3923}) in node.calls

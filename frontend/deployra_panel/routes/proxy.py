@@ -285,43 +285,35 @@ async def gateway_conf(request: Request, site_id: int, panel: Panel = Depends(ge
 
 @router.post("/proxy/hosts/{site_id}/route-test")
 async def route_test(request: Request, site_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
-    """Test trasy hop po hopie: bramka → cel (HTTP, jak nginx), panel → węzeł (API) i węzeł → cel (TCP) — widać, który
-    odcinek łańcucha nie działa (np. bramka → hub → węzeł z WireGuardem → serwer WG)."""
+    """Diagnostyka hosta krok po kroku (services.site_doctor): DNS, certyfikat, odcinki trasy do celu i HTTPS z zewnątrz —
+    każdy z podpowiedzią, co poprawić."""
+    from ..services import site_doctor
+
     site = panel.db.get("sites", site_id)
-    if not site or site["kind"] != "proxy":
+    if not site:
         raise HTTPException(404, t("msg.no_host"))
-    target = site.get("target") or {}
-    nodes = {n["id"]: n for n in panel.db.all("nodes")}
-    upstream = proxy_state.resolve_target(panel, target, nodes)
-    hops: list[dict[str, Any]] = []
-    node = nodes.get(int(target.get("via_node") or target.get("node_id") or 0))
-    if node:
-        try:
-            await panel.node_client(node).get("/api/vitals")
-            hops.append({"name": t("route.panel_node", node=node["name"]), "ok": True})
-        except (RemoteError, httpx.HTTPError) as exc:
-            hops.append({"name": t("route.panel_node", node=node["name"]), "ok": False, "detail": getattr(exc, "detail", None) or str(exc),
-                         "hint": t("route.hint_node")})  # fmt: skip
-        if target.get("type") == "address" and upstream:
-            try:
-                probe = await panel.node_client(node).post("/api/net/probe", json={"host": upstream.host, "port": upstream.port})
-                hops.append({"name": t("route.node_target", node=node["name"], target=f"{upstream.host}:{upstream.port}"), "ok": probe.get("ok"),
-                             "detail": probe.get("error") or (f"{probe.get('ms')} ms" + (f" · {probe['via']}" if probe.get("via") else "")),
-                             "hint": None if probe.get("ok") else t("route.hint_target")})  # fmt: skip
-            except (RemoteError, httpx.HTTPError) as exc:
-                hops.append({"name": t("route.node_target", node=node["name"], target=f"{upstream.host}:{upstream.port}"), "ok": False,
-                             "detail": getattr(exc, "detail", None) or str(exc), "hint": t("route.hint_old_node")})  # fmt: skip
-    client = panel.gateway_client()
-    if client and upstream:
-        url = f"{upstream.scheme}://{'[' + upstream.host + ']' if ':' in upstream.host else upstream.host}:{upstream.port}{upstream.path or '/'}"
-        try:
-            check = await client.post("/api/check", json={"url": url, "host": site["domains"][0]})
-            hops.append({"name": t("route.gateway_target", target=f"{upstream.host}:{upstream.port}"), "ok": check.get("ok"),
-                         "detail": f"HTTP {check['status']} · {check.get('ms')} ms" if check.get("status") else check.get("error"),
-                         "hint": None if check.get("ok") else t("route.hint_gateway")})  # fmt: skip
-        except (RemoteError, httpx.HTTPError) as exc:
-            hops.append({"name": t("route.gateway_target", target=url), "ok": False, "detail": getattr(exc, "detail", None) or str(exc)})
-    return render(request, "proxy/_route_test.html", hops=hops)
+    steps = await site_doctor.diagnose(panel, site)
+    return render(request, "proxy/_route_test.html", hops=steps, summary=site_doctor.summary(steps))
+
+
+@router.post("/proxy/hosts/{site_id}/fix-cert")
+async def fix_cert(request: Request, site_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    """„Napraw HTTPS” z diagnostyki: podpina pasujący certyfikat albo zakłada nowy i od razu go wydaje."""
+    site = panel.db.get("sites", site_id)
+    if not site:
+        raise HTTPException(404, t("msg.no_host"))
+    domains = [d for d in site.get("domains") or [] if d]
+    cert = panel.db.get("certificates", site["cert_id"]) if site.get("cert_id") else None
+    if cert and cert.get("challenge") == "custom":
+        return toast(t("certs.msg.custom_no_reissue"), "err", status=400)
+    if not cert or cert.get("staging") or cert.get("self_signed"):
+        covering = certs_svc.find_covering(panel, domains)
+        cert_id = covering["id"] if covering and not covering.get("staging") and not covering.get("self_signed") else certs_svc.create(panel, domains)
+        panel.db.update("sites", site_id, cert_id=cert_id)
+    else:
+        cert_id = cert["id"]
+    job = panel.jobs.start("cert", t("jobs.title_cert", name=", ".join(domains)), lambda job: certs_svc.issue(panel, job, cert_id))
+    return redirect(request, f"/jobs/{job.id}")
 
 
 def _target_from(form: Any, prefix: str = "") -> dict:

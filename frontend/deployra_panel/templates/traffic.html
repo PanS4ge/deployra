@@ -116,7 +116,7 @@
       <div class="card-body stack" style="overflow-y: auto; flex: 1; padding: 16px">
         <template x-if="activePaths && activePaths.length">
           <div class="callout warn small" style="margin-bottom: 12px">
-            <b>Wykryte podejrzane ścieżki (skanery/luki):</b>
+            <b>{{ t("ui.suspicious_paths") }}</b>
             <div class="mono" style="margin-top: 4px; word-break: break-all" x-text="activePaths.join(', ')"></div>
           </div>
         </template>
@@ -167,7 +167,7 @@
         </template>
       </div>
       <div class="card-body row between" style="border-top: 1px solid var(--border)">
-        <span class="small muted">Zarejestrowane zapytania w bieżącym oknie czasowym.</span>
+        <span class="small muted">{{ t("ui.requests_in_window") }}</span>
         <button class="btn sm" @click="showSamples = false">{{ t("common.close") }}</button>
       </div>
     </div>

@@ -12,18 +12,18 @@
 <!-- KROK 1: Przygotowanie serwera i instalacja Dockera -->
 <div class="card" style="margin-bottom: 16px">
   <div class="card-head">
-    <h3><span class="badge violet" style="font-size: 0.9rem; padding: 2px 8px; margin-right: 6px">(1)</span> Przygotuj serwer &amp; Docker</h3>
+    <h3><span class="badge violet" style="font-size: 0.9rem; padding: 2px 8px; margin-right: 6px">(1)</span> {{ t("ui.invite_prepare") }}</h3>
   </div>
   <div class="card-body stack" style="gap: 12px">
     <div class="small">
-      <b>1. Zaloguj się na swój serwer przez SSH:</b>
+      <b>{{ t("ui.invite_ssh") }}</b>
     </div>
     {{ block("ssh root@twoj-serwer-ip") }}
     <div class="small">
-      <b>2. Nie masz jeszcze zainstalowanego Dockera?</b> Zainstaluj go w minutę oficjalnym skryptem:
+      <b>{{ t("ui.invite_no_docker") }}</b> {{ t("ui.invite_docker_script") }}
     </div>
     {{ block("curl -fsSL https://get.docker.com | sh") }}
-    <div class="small dim"><i class="bi bi-info-circle"></i> {{ t("invite.needs") }} Po stronie Twojego serwera nie musisz otwierać żadnych portów — węzeł połączy się sam przez bezpieczny tunel.</div>
+    <div class="small dim"><i class="bi bi-info-circle"></i> {{ t("invite.needs") }} {{ t("ui.invite_no_ports") }}</div>
   </div>
 </div>
 
@@ -42,7 +42,7 @@
       <dt>{{ t("invite.gateway") }}</dt>
       <dd>
         <span class="mono bold" style="color: var(--violet-2)">{{ target }}</span>
-        <button type="button" class="btn xs ghost" style="margin-left: 8px" @click="editHost = !editHost" title="Zmień adres IP bramki jeśli jest nieaktywny"><i class="bi bi-pencil"></i> Zmień IP / porty bramki</button>
+        <button type="button" class="btn xs ghost" style="margin-left: 8px" @click="editHost = !editHost" title="{{ t('ui.change_gateway_ip_hint') }}"><i class="bi bi-pencil"></i> {{ t("ui.change_gateway_ip_ports") }}</button>
         <div x-show="editHost" x-cloak style="margin-top: 10px; padding: 12px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; max-width: 440px">
           <form class="stack" style="gap: 8px" hx-post="/tunnel/gateway/quick-host" hx-swap="none" @submit="setTimeout(() => window.location.reload(), 600)">
             <div>
@@ -60,8 +60,8 @@
               </div>
             </div>
             <div class="row" style="gap: 8px; margin-top: 4px">
-              <button class="btn sm primary"><i class="bi bi-check"></i> Zapisz i odśwież</button>
-              <button type="button" class="btn sm ghost" @click="editHost = false"><i class="bi bi-x"></i> Anuluj</button>
+              <button class="btn sm primary"><i class="bi bi-check"></i> {{ t("ui.save_refresh") }}</button>
+              <button type="button" class="btn sm ghost" @click="editHost = false"><i class="bi bi-x"></i> {{ t("common.cancel") }}</button>
             </div>
           </form>
         </div>
@@ -107,7 +107,7 @@
 <!-- KROK 3: Oczekiwanie na automatyczne sparowanie -->
 <div class="card" hx-post="/nodes/refresh?quiet=1" hx-trigger="every 5s [!document.hidden]" hx-swap="none">
   <div class="card-head">
-    <h3><span class="badge ok" style="font-size: 0.9rem; padding: 2px 8px; margin-right: 6px">(3)</span> Gotowe — czekamy na połączenie</h3>
+    <h3><span class="badge ok" style="font-size: 0.9rem; padding: 2px 8px; margin-right: 6px">(3)</span> {{ t("ui.invite_waiting") }}</h3>
   </div>
   <div class="card-body row" style="flex-wrap: nowrap; align-items: flex-start">
     <span class="spin" style="border-top-color: var(--violet-2); flex: none; margin-top: 3px"></span>

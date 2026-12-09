@@ -105,7 +105,7 @@
       <div>
         <button type="button" class="btn sm ghost" @click="advanced = !advanced" style="padding: 0">
           <i class="bi" :class="advanced ? 'bi-chevron-down' : 'bi-chevron-right'"></i>
-          <span style="font-weight: 500">Ustawienia zaawansowane (zmienne, wolumeny)</span>
+          <span style="font-weight: 500">{{ t("ui.advanced_env_volumes") }}</span>
         </button>
 
         <div x-show="advanced" x-cloak style="margin-top: 12px" class="stack" style="gap: 12px">

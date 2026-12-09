@@ -24,7 +24,7 @@
   {% if sites %}
   <div class="table-wrap">
   <table class="table" :class="hideDown && 'hide-down'">
-    <thead><tr><th>{{ t("apps.step_domain") }}</th><th>{{ t("proxy.target") if kind == "proxy" else (t("proxy.redirect") if kind == "redirect" else "") }}</th><th>Status</th>{% if kind == "proxy" %}<th>{{ t("proxy.health") }}</th>{% endif %}<th>{{ t("proxy.visitors_30d") }}</th><th>SSL</th><th></th></tr></thead>
+    <thead><tr><th>{{ t("apps.step_domain") }}</th><th>{{ t("proxy.target") if kind == "proxy" else (t("proxy.redirect") if kind == "redirect" else "") }}</th><th>{{ t("ui.status") }}</th>{% if kind == "proxy" %}<th>{{ t("proxy.health") }}</th>{% endif %}<th>{{ t("proxy.visitors_30d") }}</th><th>SSL</th><th></th></tr></thead>
     <tbody>
     {% for s in sites %}{% set tg = s.target or {} %}
       <tr x-show="!q || {{ s.domains | join(' ') | tojson | forceescape }}.includes(q.toLowerCase())" style="{{ 'opacity: .5' if not s.enabled }}">
@@ -63,6 +63,7 @@
           <button class="btn icon sm ghost" title="{{ t('common.disable') if s.enabled else t('common.enable') }}" hx-post="/proxy/hosts/{{ s.id }}/toggle" hx-swap="none"><i class="bi bi-{{ 'pause' if s.enabled else 'play' }}"></i></button>
           <button class="btn icon sm ghost" title="{{ t('proxy.archive') }}" hx-post="/proxy/hosts/{{ s.id }}/archive" hx-swap="none"><i class="bi bi-archive"></i></button>
           {% endif %}
+          <a class="btn icon sm ghost" title="{{ t('doctor.title') }}" href="/proxy/hosts/{{ s.id }}?diagnose=1#diagnose"><i class="bi bi-heart-pulse"></i></a>
           <a class="btn icon sm ghost" title="{{ t('common.edit') }}" href="/proxy/hosts/{{ s.id }}"><i class="bi bi-pencil"></i></a>
           {% if not s.app_id %}<button class="btn icon sm ghost" title="{{ t('common.delete') }}" hx-post="/proxy/hosts/{{ s.id }}/delete" hx-swap="none" hx-confirm="{{ t('proxy.delete_confirm', name=s.domains[0]) }}" data-danger><i class="bi bi-trash"></i></button>{% endif %}
           {% endif %}

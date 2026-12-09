@@ -105,9 +105,11 @@ async def certificates(panel: Any) -> None:
 
 async def cert_failed(panel: Any, cert: dict, error: str) -> None:
     from .notify import Message
+    from .site_doctor import cert_hint
 
     name = ", ".join((cert.get("domains") or [])[:2]) or f"#{cert['id']}"
-    await alerts.event(panel, "cert_renew_failed", Message(t("alerts.title.cert_renew_failed", name=name), error[:1500], "err"))
+    body = cert_hint(error) + "\n\n" + error[:1400]  # najpierw co zrobić, potem surowy błąd lego
+    await alerts.event(panel, "cert_renew_failed", Message(t("alerts.title.cert_renew_failed", name=name), body, "err"))
 
 
 # --- bramki i tunel ----------------------------------------------------------------------------------
@@ -232,11 +234,19 @@ async def crash_loops(panel: Any) -> None:
             )
 
 
+async def auto_certificates(panel: Any) -> None:
+    """Domeny bez HTTPS i certyfikaty z błędem — sam dobiera albo wydaje (services.certs.auto_issue)."""
+    from .certs import auto_issue
+
+    for line in await auto_issue(panel):
+        logger.info(f"certyfikaty (auto): {line}")
+
+
 async def tick(panel: Any, hourly: bool) -> None:
     from .migrate import sweep_leftovers
     from .wireguard import expire_tick as wireguard_expiry
 
-    for check in ([gateways, panel_backup, crash_loops, wireguard_expiry] + ([certificates, sweep_leftovers] if hourly else [])):
+    for check in ([gateways, panel_backup, crash_loops, wireguard_expiry] + ([certificates, auto_certificates, sweep_leftovers] if hourly else [])):
         try:
             await check(panel)
         except Exception as exc:  # noqa: BLE001 — jedna kontrola nie zatrzymuje pozostałych

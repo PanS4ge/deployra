@@ -6,26 +6,26 @@
 
 <div class="grid grid-3" style="margin-bottom: 16px">
   <div class="card stat">
-    <div class="label">Pula portów węzła</div>
+    <div class="label">{{ t("ui.port_pool") }}</div>
     <div class="value mono" style="font-size: 1.25rem">{{ (ports_data.pool or [20000, 29999]) | join(" – ") }}</div>
   </div>
   <div class="card stat">
-    <div class="label">Zajęte porty</div>
+    <div class="label">{{ t("ui.ports_used") }}</div>
     <div class="value" style="color: var(--violet-2)">{{ (ports_data.used or []) | length }}</div>
   </div>
   <div class="card stat">
-    <div class="label">Status kolizji</div>
-    <div class="value" style="color: var(--green); font-size: 1.1rem"><i class="bi bi-shield-check"></i> Brak konfliktów</div>
+    <div class="label">{{ t("ui.port_conflicts") }}</div>
+    <div class="value" style="color: var(--green); font-size: 1.1rem"><i class="bi bi-shield-check"></i> {{ t("ui.no_conflicts") }}</div>
   </div>
 </div>
 
 <div class="card" x-data="{ q: '', proto: '' }">
   <div class="card-head">
-    <h3><i class="bi bi-ethernet"></i> Mapa portów sieciowych</h3>
+    <h3><i class="bi bi-ethernet"></i> {{ t("ui.port_map") }}</h3>
     <span class="spacer"></span>
-    <input class="input sm mono" x-model="q" placeholder="Filtruj port lub właściciela..." style="max-width: 220px">
+    <input class="input sm mono" x-model="q" placeholder="{{ t('ui.port_filter') }}" style="max-width: 220px">
     <select class="select sm" x-model="proto" style="width: auto">
-      <option value="">Wszystkie protokoły</option>
+      <option value="">{{ t("ui.all_protocols") }}</option>
       <option value="tcp">TCP</option>
       <option value="udp">UDP</option>
     </select>
@@ -35,9 +35,9 @@
       <thead>
         <tr>
           <th style="width: 120px">Port hosta</th>
-          <th style="width: 90px">Protokół</th>
-          <th>Właściciel / Usługa</th>
-          <th>Typ</th>
+          <th style="width: 90px">{{ t("ui.protocol") }}</th>
+          <th>{{ t("ui.owner_service") }}</th>
+          <th>{{ t("ui.type") }}</th>
           <th>Endpoint</th>
           <th style="text-align: right">Akcje</th>
         </tr>
@@ -53,7 +53,7 @@
           </td>
           <td>
             {% if p.kind == 'container' %}
-              <span class="badge"><i class="bi bi-box"></i> Kontener</span>
+              <span class="badge"><i class="bi bi-box"></i> {{ t("ui.container") }}</span>
             {% elif p.kind == 'system' %}
               <span class="badge violet"><i class="bi bi-gear"></i> Systemowy</span>
             {% else %}
@@ -63,31 +63,31 @@
           <td class="small mono muted">{{ p.endpoint or 'host' }}</td>
           <td style="text-align: right">
             {% if p.kind == 'container' %}
-            <a class="btn sm ghost" href="/nodes/{{ node.id }}/containers/{{ p.owner }}" title="Przejdź do kontenera"><i class="bi bi-box-arrow-up-right"></i></a>
+            <a class="btn sm ghost" href="/nodes/{{ node.id }}/containers/{{ p.owner }}" title="{{ t('ui.go_to_container') }}"><i class="bi bi-box-arrow-up-right"></i></a>
             {% elif p.owner == 'SFTP' %}
             <div x-data="{ open: false, port: {{ p.port }} }" style="position: relative; display: inline-block">
-              <button type="button" class="btn sm ghost" @click="open = !open" title="Zmień port SFTP"><i class="bi bi-pencil-square"></i> Zmień port</button>
+              <button type="button" class="btn sm ghost" @click="open = !open" title="{{ t('ui.change_sftp_port') }}"><i class="bi bi-pencil-square"></i> {{ t("ui.change_port") }}</button>
               <div x-show="open" @click.outside="open = false" x-cloak style="position: absolute; right: 0; top: 100%; margin-top: 4px; background: var(--bg-card); border: 1px solid var(--border); padding: 12px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); z-index: 50; text-align: left; min-width: 220px">
                 <form method="post" action="/nodes/{{ node.id }}/sftp/port">
                   <input type="hidden" name="redirect_url" value="/nodes/{{ node.id }}/ports">
                   <div class="small bold" style="margin-bottom: 6px">Nowy port SFTP</div>
                   <div style="display: flex; gap: 6px">
                     <input class="input sm mono" type="number" name="port" x-model="port" style="width: 110px" required min="1" max="65535">
-                    <button class="btn sm primary" type="submit"><i class="bi bi-check"></i> Zapisz</button>
+                    <button class="btn sm primary" type="submit"><i class="bi bi-check"></i> {{ t("common.save") }}</button>
                   </div>
                 </form>
               </div>
             </div>
             {% elif p.owner == 'WireGuard' %}
             <div x-data="{ open: false, port: {{ p.port }} }" style="position: relative; display: inline-block">
-              <button type="button" class="btn sm ghost" @click="open = !open" title="Zmień port WireGuard"><i class="bi bi-pencil-square"></i> Zmień port</button>
+              <button type="button" class="btn sm ghost" @click="open = !open" title="{{ t('ui.change_wg_port') }}"><i class="bi bi-pencil-square"></i> {{ t("ui.change_port") }}</button>
               <div x-show="open" @click.outside="open = false" x-cloak style="position: absolute; right: 0; top: 100%; margin-top: 4px; background: var(--bg-card); border: 1px solid var(--border); padding: 12px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); z-index: 50; text-align: left; min-width: 220px">
                 <form method="post" action="/nodes/{{ node.id }}/wg/port">
                   <input type="hidden" name="redirect_url" value="/nodes/{{ node.id }}/ports">
                   <div class="small bold" style="margin-bottom: 6px">Nowy port WireGuard</div>
                   <div style="display: flex; gap: 6px">
                     <input class="input sm mono" type="number" name="port" x-model="port" style="width: 110px" required min="1" max="65535">
-                    <button class="btn sm primary" type="submit"><i class="bi bi-check"></i> Zapisz</button>
+                    <button class="btn sm primary" type="submit"><i class="bi bi-check"></i> {{ t("common.save") }}</button>
                   </div>
                 </form>
               </div>
@@ -96,7 +96,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="6" class="muted">Brak zajętych portów na tym węźle.</td></tr>
+        <tr><td colspan="6" class="muted">{{ t("ui.no_ports_used") }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

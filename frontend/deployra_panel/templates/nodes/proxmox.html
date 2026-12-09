@@ -3,7 +3,7 @@
 {% block heading %}Proxmox VE · {{ node.name }}{% endblock %}
 {% block actions %}
 {% if proxmox_url %}
-<a class="btn primary" href="{{ proxmox_url }}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i> Otwórz Proxmox VE</a>
+<a class="btn primary" href="{{ proxmox_url }}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i> {{ t("ui.open_proxmox") }}</a>
 {% endif %}
 {% endblock %}
 {% block content %}
@@ -42,17 +42,17 @@
   <div class="card-head">
     <h3><i class="bi bi-display"></i> Maszyny wirtualne (VM jako aplikacje)</h3>
     <span class="spacer"></span>
-    <span class="small muted">Zarządzanie maszynami KVM i podgląd noVNC</span>
+    <span class="small muted">{{ t("ui.pve_vms_hint") }}</span>
   </div>
   <div class="table-wrap">
     <table class="table">
       <thead>
         <tr>
           <th style="width: 90px">VMID</th>
-          <th>Nazwa maszyny</th>
+          <th>{{ t("ui.vm_name") }}</th>
           <th>Stan</th>
           <th>CPU</th>
-          <th>Pamięć RAM</th>
+          <th>{{ t("ui.ram") }}</th>
           <th>Dysk / OS</th>
           <th style="text-align: right">Konsola i sterowanie</th>
         </tr>
@@ -77,21 +77,21 @@
           <td style="text-align: right">
             <div class="row" style="gap: 6px; justify-content: flex-end">
               {% if proxmox_url %}
-              <a class="btn sm cool" href="{{ proxmox_url }}/?console=kvm&novnc=1&vmid={{ vm.vmid }}&vmname={{ vm.name }}" target="_blank" rel="noopener" title="Podgląd ekranu / konsola noVNC">
+              <a class="btn sm cool" href="{{ proxmox_url }}/?console=kvm&novnc=1&vmid={{ vm.vmid }}&vmname={{ vm.name }}" target="_blank" rel="noopener" title="{{ t('ui.novnc') }}">
                 <i class="bi bi-window-desktop"></i> noVNC
               </a>
               {% endif %}
               {% if vm.status == 'running' %}
               <button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/proxmox/qemu/{{ vm.vmid }}/action/reboot" hx-swap="none" title="Zrestartuj VM"><i class="bi bi-arrow-clockwise"></i></button>
-              <button class="btn sm ghost danger" hx-post="/nodes/{{ node.id }}/proxmox/qemu/{{ vm.vmid }}/action/shutdown" hx-swap="none" title="Wyłącz VM (shutdown)"><i class="bi bi-power"></i></button>
+              <button class="btn sm ghost danger" hx-post="/nodes/{{ node.id }}/proxmox/qemu/{{ vm.vmid }}/action/shutdown" hx-swap="none" title="{{ t('ui.vm_shutdown') }}"><i class="bi bi-power"></i></button>
               {% else %}
-              <button class="btn sm primary" hx-post="/nodes/{{ node.id }}/proxmox/qemu/{{ vm.vmid }}/action/start" hx-swap="none" title="Uruchom VM"><i class="bi bi-play-fill"></i> Start</button>
+              <button class="btn sm primary" hx-post="/nodes/{{ node.id }}/proxmox/qemu/{{ vm.vmid }}/action/start" hx-swap="none" title="{{ t('ui.vm_start') }}"><i class="bi bi-play-fill"></i> Start</button>
               {% endif %}
             </div>
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="7" class="muted">Brak skonfigurowanych maszyn wirtualnych QEMU na tym węźle.</td></tr>
+        <tr><td colspan="7" class="muted">{{ t("ui.no_vms") }}</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -103,16 +103,16 @@
   <div class="card-head">
     <h3><i class="bi bi-box-seam"></i> Kontenery LXC (bez Dockera jako aplikacje)</h3>
     <span class="spacer"></span>
-    <span class="small muted">Pojedyncze środowiska i usługi w LXC</span>
+    <span class="small muted">{{ t("ui.lxc_hint") }}</span>
   </div>
   <div class="table-wrap">
     <table class="table">
       <thead>
         <tr>
           <th style="width: 90px">VMID</th>
-          <th>Nazwa / Hostname</th>
+          <th>{{ t("ui.name_hostname") }}</th>
           <th>Stan</th>
-          <th>Adres IP</th>
+          <th>{{ t("ui.ip_address") }}</th>
           <th>CPU</th>
           <th>RAM / Swap</th>
           <th>Dysk</th>
@@ -146,15 +146,15 @@
               {% endif %}
               {% if ct.status == 'running' %}
               <button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/proxmox/lxc/{{ ct.vmid }}/action/reboot" hx-swap="none" title="Zrestartuj CT"><i class="bi bi-arrow-clockwise"></i></button>
-              <button class="btn sm ghost danger" hx-post="/nodes/{{ node.id }}/proxmox/lxc/{{ ct.vmid }}/action/stop" hx-swap="none" title="Zatrzymaj CT"><i class="bi bi-stop-fill"></i></button>
+              <button class="btn sm ghost danger" hx-post="/nodes/{{ node.id }}/proxmox/lxc/{{ ct.vmid }}/action/stop" hx-swap="none" title="{{ t('ui.ct_stop') }}"><i class="bi bi-stop-fill"></i></button>
               {% else %}
-              <button class="btn sm primary" hx-post="/nodes/{{ node.id }}/proxmox/lxc/{{ ct.vmid }}/action/start" hx-swap="none" title="Uruchom CT"><i class="bi bi-play-fill"></i> Start</button>
+              <button class="btn sm primary" hx-post="/nodes/{{ node.id }}/proxmox/lxc/{{ ct.vmid }}/action/start" hx-swap="none" title="{{ t('ui.ct_start') }}"><i class="bi bi-play-fill"></i> Start</button>
               {% endif %}
             </div>
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="8" class="muted">Brak samodzielnych kontenerów LXC bez Dockera.</td></tr>
+        <tr><td colspan="8" class="muted">{{ t("ui.no_lxc") }}</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -163,15 +163,15 @@
 
 <!-- Konfiguracja URL Proxmoxa -->
 <div class="card">
-  <div class="card-head"><h3><i class="bi bi-sliders"></i> Ustawienia połączenia Proxmox VE</h3></div>
+  <div class="card-head"><h3><i class="bi bi-sliders"></i> {{ t("ui.pve_settings") }}</h3></div>
   <form class="card-body form-grid" hx-post="/nodes/{{ node.id }}/proxmox/config" hx-swap="none">
     <div class="field full">
-      <label>Adres WWW panelu Proxmox VE</label>
-      <input class="input mono" name="url" value="{{ proxmox_url or '' }}" placeholder="https://pve.example.com lub https://192.168.1.100:8006">
-      <div class="hint small muted">Używany do bezpośrednich linków do panelu Proxmox VE oraz konsol noVNC (maszyn VM i kontenerów). Gdy używasz subdomeny z Cloudflare/Nginx na standardowym porcie, wpisz pełny URL (np. <code>https://pve.twojadomena.pl</code>).</div>
+      <label>{{ t("ui.pve_url") }}</label>
+      <input class="input mono" name="url" value="{{ proxmox_url or '' }}" placeholder="{{ t('ui.pve_url_placeholder') }}">
+      <div class="hint small muted">{{ t("ui.pve_url_hint") }} (<code>https://pve.example.com</code>).</div>
     </div>
     <div class="full row" style="justify-content: flex-end">
-      <button class="btn primary"><i class="bi bi-check2"></i> Zapisz adres Proxmoxa</button>
+      <button class="btn primary"><i class="bi bi-check2"></i> {{ t("ui.pve_save") }}</button>
     </div>
   </form>
 </div>

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+import time
 from typing import Any
 
 from deployra_common.jobs import Job, JobFailed
@@ -177,3 +180,68 @@ async def sync_from_gateway(panel: Any) -> None:
         from . import proxy_state
 
         await proxy_state.push(panel)
+
+
+AUTO_RETRY = 6 * 3600  # s między próbami dla tej samej domeny (limity Let's Encrypt: 5 nieudanych na godzinę)
+_LOCAL = re.compile(r"(^|\.)(local|lan|home|internal|localhost|test)$|^[0-9.]+$|^\[?[0-9a-f:]+\]?$")
+
+
+def _public(domains: list[str]) -> bool:
+    return bool(domains) and all("." in d and not d.startswith("*") and not _LOCAL.search(d.lower()) for d in domains)
+
+
+async def _resolves(domain: str) -> bool:
+    try:
+        return bool(await asyncio.get_running_loop().getaddrinfo(domain, 80))
+    except OSError:
+        return False
+
+
+async def auto_issue(panel: Any) -> list[str]:
+    """Samonaprawa HTTPS: domena bez certyfikatu dostaje pasujący istniejący albo nowy z Let's Encrypt, a certyfikat,
+    którego wydanie padło, jest ponawiany — co najwyżej raz na AUTO_RETRY dla tej samej domeny. Zwraca opisy zmian."""
+    if not panel.gateway_client():
+        return []
+    tried = dict(panel.db.setting("cert_auto_tried") or {})
+    now_ts, done, todo = time.time(), [], []
+    attached = False
+    for site in panel.db.all("sites"):
+        domains = [str(d).strip().lower() for d in site.get("domains") or []]
+        if site.get("cert_id") or not site.get("enabled") or site.get("archived") or not _public(domains):
+            continue
+        if (site.get("ingress") or "public") != "public":
+            continue
+        covering = find_covering(panel, domains)
+        if covering and covering.get("status") in ("valid", "expiring"):
+            panel.db.update("sites", site["id"], cert_id=covering["id"])
+            attached = True
+            done.append(t("certs.auto_attached", domains=", ".join(domains), cert=covering["id"]))
+            continue
+        key = f"site-{site['id']}"
+        if now_ts - float(tried.get(key) or 0) < AUTO_RETRY:
+            continue
+        tried[key] = now_ts
+        if not all([await _resolves(d) for d in domains]):
+            continue  # domena jeszcze nie istnieje w DNS — spróbujemy za AUTO_RETRY
+        cert_id = covering["id"] if covering else create(panel, domains)
+        panel.db.update("sites", site["id"], cert_id=cert_id)
+        todo.append((cert_id, ", ".join(domains)))
+    for cert in panel.db.all("certificates"):
+        key = f"cert-{cert['id']}"
+        if cert.get("status") != "error" or cert.get("challenge") == "custom" or now_ts - float(tried.get(key) or 0) < AUTO_RETRY:
+            continue
+        if any(cert["id"] == c for c, _ in todo):
+            continue
+        tried[key] = now_ts
+        todo.append((cert["id"], ", ".join(cert.get("domains") or [])))
+    panel.db.set_setting("cert_auto_tried", {k: v for k, v in tried.items() if now_ts - float(v) < 7 * 86400})
+    if attached:
+        from . import proxy_state
+
+        await proxy_state.push(panel)
+    for cert_id, name in todo:
+        job = panel.jobs.start("cert", t("jobs.title_cert", name=name), lambda j, cid=cert_id: issue(panel, j, cid))
+        async for _ in job.follow():
+            pass
+        done.append(t("certs.auto_issued" if job.status == "ok" else "certs.auto_failed", domains=name))
+    return done

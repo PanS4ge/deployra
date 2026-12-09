@@ -12,11 +12,11 @@
         {{ e.name }}{% if e.vmid %} <span class="muted small">#{{ e.vmid }}</span>{% endif %}
       </a>
     {% else %}
-      <span class="small muted">{{ t("nodes.no_ct_docker") if t("nodes.no_ct_docker") != "nodes.no_ct_docker" else "Brak kontenerów LXC z uruchomionym Dockerem" }}</span>
+      <span class="small muted">{{ t("nodes.no_ct_docker") }}</span>
     {% endfor %}
     <span class="spacer"></span>
     {% if (node.info or {}).get("proxmox_url") %}
-    <a class="btn sm ghost" href="{{ (node.info or {}).get('proxmox_url') }}" target="_blank" rel="noopener" title="Otwórz interfejs WWW Proxmox VE"><i class="bi bi-box-arrow-up-right"></i> Proxmox GUI</a>
+    <a class="btn sm ghost" href="{{ (node.info or {}).get('proxmox_url') }}" target="_blank" rel="noopener" title="{{ t('ui.open_proxmox_web') }}"><i class="bi bi-box-arrow-up-right"></i> Proxmox GUI</a>
     {% endif %}
     <button class="btn sm ghost" hx-post="{{ base }}/info" hx-swap="none" title="{{ t('nodes.rescan_ct') }}"><i class="bi bi-arrow-clockwise"></i></button>
   </div>

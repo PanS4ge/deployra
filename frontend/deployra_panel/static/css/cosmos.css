@@ -141,8 +141,8 @@ h3 { font-size: 1.02rem; }
 }
 @supports not (backdrop-filter: blur(1px)) { .card { background: var(--surface-solid); } }
 .card-body { padding: 18px 20px; }
-.card-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
-.card-head h2, .card-head h3 { margin: 0; flex: 1; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.card-head h2, .card-head h3 { margin: 0; flex: 1 1 auto; min-width: min(100%, max-content); }
 .card-head .sub { color: var(--muted); font-size: 0.85rem; }
 .card.glow { box-shadow: var(--shadow), var(--glow); }
 .card.link { transition: transform 0.15s, border-color 0.15s; cursor: pointer; }

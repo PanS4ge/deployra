@@ -78,3 +78,18 @@ def test_every_literal_key_in_code_exists():
             if not key.endswith("_") and not has(key):  # „x.mode_” ~ zmienna — klucz składany dynamicznie
                 missing.setdefault(key, path.relative_to(root).as_posix())
     assert not missing, missing
+
+
+def test_templates_have_no_hardcoded_polish():
+    """Tekst w szablonach idzie przez t(…) — zaszyty polski zostałby w angielskiej wersji panelu."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "deployra_panel" / "templates"
+    found = []
+    for path in root.rglob("*.html"):
+        text = re.sub(r"\{#.*?#\}|<!--.*?-->", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for number, line in enumerate(text.splitlines(), 1):
+            line = re.sub(r"\{\{.*?\}\}|\{%.*?%\}|//.*$", "", line)
+            if POLISH.search(line.replace(".replace(/ł/g, 'l')", "")):
+                found.append(f"{path.relative_to(root).as_posix()}:{number}: {line.strip()[:80]}")
+    assert not found, found
