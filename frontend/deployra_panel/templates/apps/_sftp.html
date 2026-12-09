@@ -1,0 +1,23 @@
+{% from "_macros.html" import copy_pill %}
+<div class="stack" id="app-sftp" style="gap: 8px">
+  <div class="row" style="gap: 6px"><i class="bi bi-folder-symlink"></i><b>{{ t("apps.sftp_title") }}</b></div>
+  {% if error %}
+  <div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ t("apps.sftp_node_error", error=error) }}</div></div>
+  {% elif not info.enabled %}
+  <div class="small muted">{{ t("apps.sftp_disabled") }}</div>
+  {% else %}
+  <dl class="kv small">
+    <dt>{{ t("apps.sftp_server") }}</dt><dd>{{ copy_pill(host ~ ":" ~ info.port) }}</dd>
+    <dt>{{ t("apps.sftp_login") }}</dt><dd>{{ copy_pill(login) }}</dd>
+    {% if password %}<dt>{{ t("apps.sftp_password") }}</dt><dd>{{ copy_pill(password) }}<div class="hint">{{ t("apps.sftp_password_once") }}</div></dd>{% endif %}
+  </dl>
+  <div class="small muted">{{ t("apps.sftp_hint") }}</div>
+  <div class="row" style="gap: 6px; flex-wrap: wrap">
+    <button class="btn sm {{ '' if account else 'primary' }}" hx-post="/apps/{{ app.id }}/sftp" hx-target="#app-sftp" hx-swap="outerHTML"
+            {% if account %}hx-confirm="{{ t('apps.sftp_reset_confirm') }}"{% endif %}>
+      <i class="bi bi-key"></i> {{ t("apps.sftp_reset") if account else t("apps.sftp_create") }}</button>
+    {% if account %}<button class="btn sm danger" hx-post="/apps/{{ app.id }}/sftp/delete" hx-target="#app-sftp" hx-swap="outerHTML" hx-confirm="{{ t('apps.sftp_delete_confirm') }}"><i class="bi bi-trash"></i></button>{% endif %}
+    {% if password %}<a class="btn sm ghost" href="sftp://{{ login }}@{{ host }}:{{ info.port }}/"><i class="bi bi-box-arrow-up-right"></i> {{ t("apps.sftp_open") }}</a>{% endif %}
+  </div>
+  {% endif %}
+</div>

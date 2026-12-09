@@ -233,7 +233,10 @@ async def crash_loops(panel: Any) -> None:
 
 
 async def tick(panel: Any, hourly: bool) -> None:
-    for check in ([gateways, panel_backup, crash_loops] + ([certificates] if hourly else [])):
+    from .migrate import sweep_leftovers
+    from .wireguard import expire_tick as wireguard_expiry
+
+    for check in ([gateways, panel_backup, crash_loops, wireguard_expiry] + ([certificates, sweep_leftovers] if hourly else [])):
         try:
             await check(panel)
         except Exception as exc:  # noqa: BLE001 — jedna kontrola nie zatrzymuje pozostałych

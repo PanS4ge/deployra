@@ -81,6 +81,7 @@ def main() -> None:
     else:
         wg_up = ctx.hub.up()
     ctx.external.up_all()  # klient zewnętrznego WireGuarda (wg-easy itp.) — przed nginx, żeby cele 10.x były osiągalne
+    ctx.wg_server.up_all()  # serwer WireGuard dla klientów (po tunelach klienckich — zdejmuje te do samego siebie)
     result = ctx.apply_proxy()
     ctx.banwall.sync(ctx.bans.nets())
     logger.info(tr("gw.log.nginx_config", status=result.status, message=result.message).rstrip())

@@ -32,9 +32,24 @@ def strategy_columns(spec: AppSpec) -> dict:
     return {"zero_downtime": int(spec.zero_downtime), "health_path": spec.health_path}
 
 
+def fill_app_vars(spec: AppSpec) -> None:
+    """`${APP_DOMAIN}` / `${APP_URL}` z szablonów → pierwsza domena aplikacji (adres w konfiguracji Ghosta, n8n, Gitei…)."""
+    domain = spec.domains[0] if spec.domains else "localhost"
+    url = f"https://{domain}" if spec.domains else f"http://localhost:{spec.container_port or 80}"
+
+    def fill(text: str) -> str:
+        return text.replace("${APP_DOMAIN}", domain).replace("${APP_URL}", url) if "${APP_" in text else text
+
+    for key, value in list(spec.env.items()):
+        spec.env[key] = fill(value)
+    if spec.source.compose:
+        spec.source.compose = fill(spec.source.compose)
+
+
 def create_app_row(panel: Any, name: str, node_id: int, spec: AppSpec, options: dict) -> int:
     if panel.db.get("apps", spec.slug, key="slug"):
         raise ValueError(t("msg.app_exists", slug=spec.slug))
+    fill_app_vars(spec)
     app_id = panel.db.insert(
         "apps", slug=spec.slug, name=name or spec.slug, node_id=node_id, kind=spec.source.kind, spec=store(panel, spec, options),
         domains=spec.domains, status="new", webhook_secret=panel.sealer.seal(secrets.token_urlsafe(24)), created_at=now(),

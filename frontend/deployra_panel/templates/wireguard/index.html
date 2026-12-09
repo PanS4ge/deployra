@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_macros.html" import empty %}
+{% block content %}
+{% if servers %}
+<div class="grid grid-auto" style="margin-bottom: 18px">
+  {% for s in servers %}
+  <a class="card link" href="/wireguard/{{ s.id }}">
+    <div class="card-head"><i class="bi bi-shield-lock-fill" style="color: var(--violet-2)"></i><h3>{{ s.name }}</h3><span class="spacer"></span>
+      <span class="badge {{ 'ok' if s.status == 'active' else ('warn' if s.status == 'draft' else '') }}">{{ t("wg.status_" ~ s.status) }}</span></div>
+    <div class="card-body small dim">UDP {{ s.port }} · {{ s.ipv4_cidr }} · {{ t("wg.clients_count", count=counts[s.id]) }}</div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card" style="margin-bottom: 18px">{{ empty("shield-lock", t("wg.empty_title"), t("wg.empty_text")) }}</div>
+{% endif %}
+<div class="grid grid-2">
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-box-arrow-in-down"></i> {{ t("wg.import_title") }}</h3></div>
+    <form class="card-body stack" hx-post="/wireguard/import" hx-swap="none" hx-disabled-elt="find button">
+      <div class="small">{{ t("wg.import_text") }}</div>
+      <div class="field"><label>{{ t("wg.import_node") }}</label>
+        <select class="select" name="node_id" required>{% for n in nodes %}<option value="{{ n.id }}">{{ n.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label>{{ t("wg.import_container") }}</label><input class="input mono" name="container" value="wg-easy" required></div>
+      <div class="field"><label>{{ t("wg.gateway") }}</label>
+        <select class="select" name="gateway_id" required>{% for g in gateways %}<option value="{{ g.id }}">{{ g.name }} ({{ g.public_host or g.api_url }})</option>{% endfor %}</select>
+        <div class="hint">{{ t("wg.gateway_hint") }}</div></div>
+      <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" placeholder="{{ t('wg.name_placeholder') }}"></div>
+      <div class="callout info"><i class="bi bi-info-circle"></i><div class="small">{{ t("wg.import_safe") }}</div></div>
+      <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-box-arrow-in-down"></i> {{ t("wg.import_button") }}</button></div>
+    </form>
+  </div>
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-plus-lg"></i> {{ t("wg.new_title") }}</h3></div>
+    <form class="card-body stack" hx-post="/wireguard/new" hx-swap="none">
+      <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" required value="WireGuard"></div>
+      <div class="field"><label>{{ t("wg.gateway") }}</label>
+        <select class="select" name="gateway_id" required>{% for g in gateways %}<option value="{{ g.id }}">{{ g.name }} ({{ g.public_host or g.api_url }})</option>{% endfor %}</select></div>
+      <div class="row" style="gap: 8px">
+        <div class="field" style="flex: 1"><label>{{ t("wg.port") }}</label><input class="input mono" name="port" type="number" min="1" max="65535" value="51820" required></div>
+        <div class="field" style="flex: 1"><label>{{ t("wg.subnet") }}</label><input class="input mono" name="ipv4_cidr" value="10.9.0.0/24" required></div>
+      </div>
+      <div class="field"><label>{{ t("wg.host") }}</label><input class="input mono" name="host" required placeholder="vpn.example.com"><div class="hint">{{ t("wg.host_hint") }}</div></div>
+      <div class="row" style="justify-content: flex-end"><button class="btn">{{ t("wg.new_button") }}</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}

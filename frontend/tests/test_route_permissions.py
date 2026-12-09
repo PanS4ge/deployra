@@ -13,7 +13,7 @@ PUBLIC = {
     ("GET", "/setup"), ("POST", "/setup"), ("GET", "/login/2fa"), ("POST", "/login/2fa"), ("GET", "/auth/forward"), ("HEAD", "/auth/forward"), ("GET", "/auth/forward/start"), ("GET", "/auth/forward/callback"),
     # logowanie kontami list dostępu na hostach aplikacji: token bramki (X-Deployra-Gw) + CSRF + limity w trasie
     ("GET", "/auth/forward/login"), ("POST", "/auth/forward/login"), ("POST", "/auth/forward/totp"), ("GET", "/auth/forward/logout"),
-    ("POST", "/hooks/git/{app_id}"), ("POST", "/mcp"), ("GET", "/mcp/sse"), ("POST", "/mcp/messages"),
+    ("POST", "/hooks/git/{app_id}"), ("GET", "/hooks/wg/{token}"), ("POST", "/mcp"), ("GET", "/mcp/sse"), ("POST", "/mcp/messages"),
     ("GET", "/minecraft/download/DeployraBridge.jar"), ("POST", "/minecraft/bridge/pair"), ("POST", "/minecraft/bridge/poll"),
 }
 
@@ -37,6 +37,8 @@ VIEW_ANY_ACCOUNT = {
     ("GET", "/proxy"), ("GET", "/proxy/streams"), ("GET", "/proxy/access"), ("GET", "/proxy/health"), ("GET", "/proxy/{kind_slug}"),
     ("GET", "/certs"), ("GET", "/dns"), ("GET", "/dns/records"), ("GET", "/servers"), ("GET", "/map"), ("GET", "/map/data"),
     ("GET", "/plugins/{plugin_id}/static/{path:path}"),
+    # asystent AI: rozmowa dla każdego pełnego konta, a każde narzędzie sprawdza uprawnienia osoby, która pyta
+    ("GET", "/ai/messages"), ("POST", "/ai/chat"), ("POST", "/ai/reset"),
     # własne konto: bez uprawnień do kont widać i zmienia się tylko siebie (sprawdzane w trasie)
     ("GET", "/settings/users"), ("POST", "/settings/users/save"),
     ("GET", "/account"), ("POST", "/account/password"), ("POST", "/account/2fa/start"), ("POST", "/account/2fa/enable"),

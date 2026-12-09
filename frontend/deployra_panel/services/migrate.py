@@ -113,7 +113,7 @@ async def run(panel: Any, job: Job, app_id: int, target_id: int, delete_old: boo
 
     try:
         await relay.start_and_follow(src, f"/api/apps/{slug}/remove", {"delete_data": delete_old}, job, "  ")
-    except (JobFailed, RemoteError, httpx.HTTPError) as exc:
+    except Exception as exc:  # noqa: BLE001 — resztę sprzątnie sweep_leftovers (zatrzymany kontener na starym węźle)
         job.log(t("move.old_cleanup_failed", node=source["name"], error=getattr(exc, "detail", None) or exc))
     panel.db.execute("UPDATE monitors SET node_id = ? WHERE kind = 'app' AND ref_id = ?", [target["id"], app_id])
     job.log(t("move.done", app=app["name"], target=target["name"]))
@@ -129,12 +129,12 @@ async def _rollback(panel: Any, job: Job, app_id: int, source: dict, target: dic
     if switched:
         try:
             await relay.start_and_follow(dst, f"/api/apps/{slug}/remove", {"delete_data": True}, job, "  ")
-        except (JobFailed, RemoteError, httpx.HTTPError) as exc:
+        except Exception as exc:  # noqa: BLE001 — cofanie ma dojść do końca (np. klient zamknięty przy restarcie panelu)
             job.log(t("move.target_cleanup_failed", error=getattr(exc, "detail", None) or exc))
     panel.db.update("apps", app_id, node_id=source["id"], host_port=old_port, status=old_status)
     try:
         await relay.start_and_follow(src, f"/api/apps/{slug}/power", {"kind": spec.source.kind, "running": True}, job, "  ")
-    except (JobFailed, RemoteError, httpx.HTTPError) as exc:
+    except Exception as exc:  # noqa: BLE001
         job.log(t("move.restart_failed", error=getattr(exc, "detail", None) or exc))
     app = panel.db.get("apps", app_id)
     if app.get("site_id") and old_port:
@@ -144,6 +144,47 @@ async def _rollback(panel: Any, job: Job, app_id: int, source: dict, target: dic
         result = await proxy_state.push(panel)
         message, _ = proxy_state.push_message(result)
         job.log("  " + message)
+
+
+# --- sprzątanie po przenoszeniu ------------------------------------------------------------------
+
+
+def leftovers(panel: Any) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
+    """(węzeł, aplikacja, kontener): zatrzymany kontener aplikacji na węźle, na którym jej już nie ma — zostaje po
+    przeniesieniu przerwanym w połowie (np. restart panelu). Działający kontener zostawiamy w spokoju."""
+    apps = {a["slug"]: a for a in panel.db.all("apps")}
+    found = []
+    for node in panel.db.all("nodes"):
+        cached = resources.LATEST.get(node["id"]) or {}
+        if node["status"] != "paired" or time.time() - cached.get("ts", 0) > 300:
+            continue
+        for c in cached.get("containers") or []:
+            name = c.get("name") or ""
+            slug = c.get("app") or (name[4:] if name.startswith("app-") else None)
+            app = apps.get(slug or "")
+            if not app or app["node_id"] == node["id"] or app["status"] != "running" or c.get("state") == "running":
+                continue
+            if name not in (f"app-{slug}", f"app-{slug}-next") and c.get("app") != slug:
+                continue
+            found.append((node, app, name))
+    return found
+
+
+async def sweep_leftovers(panel: Any) -> int:
+    """Co godzinę (watch.tick): usuwa takie kontenery przez węzeł (dane zostają na dysku węzła)."""
+    done: set[tuple[int, str]] = set()
+    for node, app, name in leftovers(panel):
+        if (node["id"], app["slug"]) in done:
+            continue
+        done.add((node["id"], app["slug"]))
+        client, slug = panel.node_client(node), app["slug"]
+
+        async def work(job: Job, client: Any = client, slug: str = slug, node: dict = node, app: dict = app) -> None:
+            job.log(t("move.leftover_found", app=app["name"], node=node["name"]))
+            await relay.start_and_follow(client, f"/api/apps/{slug}/remove", {"delete_data": False}, job, "  ")
+
+        panel.jobs.start("remove", t("move.leftover_job", app=slug, node=node["name"]), work)
+    return len(done)
 
 
 # --- automatyczne odciążanie ---------------------------------------------------------------------

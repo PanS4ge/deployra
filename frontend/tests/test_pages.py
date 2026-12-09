@@ -8,7 +8,7 @@ PAGES = [
     "/analytics/chart?all=1", "/analytics/chart?domains=a.example.com&days=1", "/dashboard/tunnel",
     "/settings/updates", "/settings/updates/components", "/traffic", "/traffic/top", "/traffic/suspicious", "/traffic/bans",
     "/settings/alerts", "/settings/plugins", "/servers", "/settings/users/1/servers", "/logs", "/jobs/table", "/security",
-    "/security?show=ignored", "/security?show=resolved", "/settings/app-updates", "/settings/security",
+    "/security?show=ignored", "/security?show=resolved", "/settings/app-updates", "/settings/security", "/wireguard",
 ]  # fmt: skip
 
 

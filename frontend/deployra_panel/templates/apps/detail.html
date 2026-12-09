@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "apps/_volumes.html" import volume_list, volume_help with context %}
 {% from "_macros.html" import status_badge, copy_pill, uptime_badge, heartbeat, app_icon, meter with context %}
 {% block crumbs %}<div class="crumbs"><a href="/apps">{{ t("nav.apps") }}</a> /</div>{% endblock %}
 {% block heading %}
@@ -117,7 +118,10 @@
       </form>
       <div class="small muted">{{ t("apps.zip_hint_runtime") if spec.source.kind == "runtime" else t("apps.zip_hint") }}</div>
       {% endif %}
-      <a class="btn sm" href="/nodes/{{ node.id }}/sftp"><i class="bi bi-folder-symlink"></i> {{ t("apps.sftp_accounts") }}</a>
+      {% if spec.source.kind in ("static", "runtime") and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+      <div hx-get="/apps/{{ app.id }}/sftp" hx-trigger="load" hx-swap="outerHTML"><div class="small muted">SFTP…</div></div>
+      {% endif %}
+      <a class="small muted" href="/nodes/{{ node.id }}/sftp"><i class="bi bi-folder-symlink"></i> {{ t("apps.sftp_accounts") }}</a>
     </div>
   </div>
   {% endif %}
@@ -153,7 +157,7 @@
         {% endif %}
         {% if spec.container_port %}<dt>{{ t("apps.container_port") }}</dt><dd>{{ spec.container_port }}</dd>{% endif %}
         <dt>{{ t("apps.variables") }}</dt><dd>{{ spec.env | length }}</dd>
-        <dt>{{ t("nodes.tab_volumes") }}</dt><dd class="mono">{% for v in spec.volumes %}{{ v.source }} → {{ v.target }}<br>{% else %}—{% endfor %}</dd>
+        <dt>{{ t("nodes.tab_volumes") }}</dt><dd>{{ volume_list(spec) }}</dd>
         <dt>{{ t("apps.limits") }}</dt><dd>{{ (spec.memory_mb ~ " MB") if spec.memory_mb else t("apps.ram_unlimited") }} · {{ (spec.cpus ~ " CPU") if spec.cpus else t("apps.cpu_unlimited") }}</dd>
         <dt>{{ t("apps.last_deploy") }}</dt><dd>{{ app.last_deploy_at | ago }}</dd>
         {% if site %}<dt>{{ t("apps.proxy_host") }}</dt><dd><a href="/proxy/hosts/{{ site.id }}">#{{ site.id }}</a></dd>{% endif %}

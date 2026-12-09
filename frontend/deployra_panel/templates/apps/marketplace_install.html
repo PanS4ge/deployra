@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "apps/_volumes.html" import volume_list, volume_help with context %}
 {% block content %}
 <div class="stack" style="max-width: 720px; margin: 0 auto; gap: 16px"
      x-data="{
@@ -110,15 +111,15 @@
         <div x-show="advanced" x-cloak style="margin-top: 12px" class="stack" style="gap: 12px">
           {% if template.env %}
           <div class="field">
-            <label>Zmienne środowiskowe (.env)</label>
+            <label>{{ t("apps.env") }}</label>
             <textarea class="textarea mono" name="env" rows="4" style="font-size: 0.82rem">{{ template.env }}</textarea>
           </div>
           {% endif %}
 
           {% if template.volumes %}
           <div class="field">
-            <label>Wolumeny dyskowe</label>
-            <textarea class="textarea mono" name="volumes" rows="3" style="font-size: 0.82rem">{{ template.volumes }}</textarea>
+            <label>{{ t("nodes.tab_volumes") }}</label>
+            <textarea class="textarea mono" name="volumes" rows="3" style="font-size: 0.82rem">{{ template.volumes }}</textarea>{{ volume_help() }}
           </div>
           {% endif %}
         </div>

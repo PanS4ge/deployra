@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "_macros.html" import copy_pill, empty %}
+{% block crumbs %}<div class="crumbs"><a href="/wireguard?all=1">WireGuard</a> /</div>{% endblock %}
+{% block heading %}{{ srv.name }}{% endblock %}
+{% block actions %}
+{% if srv.status == "active" %}
+<button class="btn" hx-post="/wireguard/{{ srv.id }}/stop" hx-swap="none" hx-confirm="{{ t('wg.stop_confirm') }}"><i class="bi bi-stop-circle"></i> {{ t("wg.stop") }}</button>
+{% elif origin.kind == "wg-easy" and srv.status == "draft" %}
+<button class="btn primary" hx-post="/wireguard/{{ srv.id }}/cutover" hx-swap="none" hx-confirm="{{ t('wg.cutover_confirm', container=origin.container) }}"><i class="bi bi-arrow-left-right"></i> {{ t("wg.cutover") }}</button>
+{% else %}
+<button class="btn primary" hx-post="/wireguard/{{ srv.id }}/start" hx-swap="none"><i class="bi bi-play-circle"></i> {{ t("wg.start") }}</button>
+{% endif %}
+{% endblock %}
+{% block content %}
+{% if srv.last_error %}<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div class="small">{{ srv.last_error }}</div></div>{% endif %}
+{% if origin.kind == "wg-easy" and srv.status == "draft" %}
+<div class="callout info"><i class="bi bi-arrow-left-right"></i><div class="small">{{ t("wg.draft_hint", container=origin.container, node=origin_node.name if origin_node else "?") }}</div></div>
+{% endif %}
+<div class="grid grid-4">
+  <div class="card stat"><div class="label"><i class="bi bi-activity"></i> {{ t("wg.status") }}</div>
+    <div class="value" style="font-size: 1.3rem">{{ t("wg.status_" ~ srv.status) }}</div>
+    <div class="small muted">{% if live and live.configured %}{{ t("wg.iface_up") if live.up else t("wg.iface_down") }}{% if live.ipv6 is false %} · {{ t("wg.no_ipv6") }}{% endif %}{% else %}{{ t("wg.gateway_unknown") }}{% endif %}</div></div>
+  <div class="card stat"><div class="label"><i class="bi bi-people"></i> {{ t("wg.clients") }}</div>
+    <div class="value">{{ online }}<small>/{{ clients | length }}</small></div><div class="small muted">{{ t("wg.online_now") }}</div></div>
+  <div class="card stat"><div class="label"><i class="bi bi-globe"></i> {{ t("wg.endpoint") }}</div>
+    <div class="value mono" style="font-size: 1rem; word-break: break-all">{{ srv.host or "—" }}:{{ srv.public_port or srv.port }}</div><div class="small muted">UDP · {{ t("wg.listen", port=srv.port) }}</div></div>
+  <div class="card stat"><div class="label"><i class="bi bi-diagram-2"></i> {{ t("wg.subnet") }}</div>
+    <div class="value mono" style="font-size: 1rem">{{ srv.ipv4_cidr }}</div><div class="small muted mono trunc">{{ srv.ipv6_cidr or "" }}</div></div>
+</div>
+
+<div class="card" style="margin-top: 16px">
+  <div class="card-head"><h3><i class="bi bi-people"></i> {{ t("wg.clients") }}</h3></div>
+  <form class="card-body row" style="gap: 8px; flex-wrap: wrap; align-items: flex-end; padding-top: 0" hx-post="/wireguard/{{ srv.id }}/clients" hx-swap="none">
+    <div class="field" style="flex: 1; min-width: 200px; margin: 0"><label>{{ t("wg.client_name") }}</label><input class="input" name="name" required maxlength="60"></div>
+    <div class="field" style="width: 180px; margin: 0"><label>{{ t("wg.expires") }}</label><input class="input" name="expires" type="date"></div>
+    <button class="btn primary"><i class="bi bi-plus-lg"></i> {{ t("wg.add_client") }}</button>
+  </form>
+  {% if clients %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>{{ t("common.name") }}</th><th>{{ t("wg.address") }}</th><th>{{ t("wg.last_seen") }}</th><th>{{ t("wg.traffic") }}</th><th>{{ t("wg.expires") }}</th><th></th></tr></thead>
+    <tbody>
+    {% for c in clients %}{% set p = peers.get(c.public_key) or {} %}{% set gone = c.expires_at and c.expires_at <= now %}
+    <tr{% if not c.enabled or gone %} style="opacity: .55"{% endif %}>
+      <td><span class="dot {{ 'ok' if p.online else '' }}"></span> <b>{{ c.name }}</b>
+        {% if not c.enabled %}<span class="badge">{{ t("wg.disabled") }}</span>{% endif %}{% if gone %}<span class="badge warn">{{ t("wg.expired") }}</span>{% endif %}
+        {% if not c.private_key %}<span class="badge" title="{{ t('wg.no_private_key') }}"><i class="bi bi-key"></i></span>{% endif %}</td>
+      <td class="mono small">{{ c.ipv4 }}{% if p.endpoint %}<div class="muted">{{ p.endpoint }}</div>{% endif %}</td>
+      <td class="small">{{ (p.latest_handshake | dt) if p.latest_handshake else "—" }}</td>
+      <td class="small mono">{% if p.rx_bytes or p.tx_bytes %}↓ {{ p.tx_bytes | bytes }} · ↑ {{ p.rx_bytes | bytes }}{% else %}—{% endif %}</td>
+      <td>
+        <form class="row" style="gap: 4px" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/expires" hx-swap="none" hx-trigger="change">
+          <input class="input sm" type="date" name="expires" value="{{ day(c.expires_at) if c.expires_at else '' }}">
+        </form></td>
+      <td class="row" style="gap: 4px; justify-content: flex-end">
+        <button class="btn sm" hx-get="/wireguard/{{ srv.id }}/clients/{{ c.id }}/show" hx-target="#wg-modal" hx-swap="innerHTML" title="{{ t('wg.show_config') }}"><i class="bi bi-qr-code"></i></button>
+        <button class="btn sm" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/toggle" hx-swap="none" title="{{ t('wg.toggle') }}"><i class="bi bi-{{ 'pause' if c.enabled else 'play' }}-circle"></i></button>
+        <button class="btn sm danger" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/delete" hx-swap="none" hx-confirm="{{ t('wg.delete_client_confirm', name=c.name) }}" title="{{ t('common.delete') }}"><i class="bi bi-trash"></i></button>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}{{ empty("people", t("wg.no_clients")) }}{% endif %}
+</div>
+<div id="wg-modal">{% if request.query_params.get("show") %}<div hx-get="/wireguard/{{ srv.id }}/clients/{{ request.query_params.get('show') }}/show" hx-trigger="load" hx-target="#wg-modal" hx-swap="innerHTML"></div>{% endif %}</div>
+
+<div class="grid grid-2" style="margin-top: 16px">
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-sliders"></i> {{ t("wg.settings") }}</h3></div>
+    <form class="card-body form-grid" hx-post="/wireguard/{{ srv.id }}/settings" hx-swap="none">
+      <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" value="{{ srv.name }}" required></div>
+      <div class="field"><label>{{ t("wg.gateway") }}</label>
+        <select class="select" name="gateway_id" {% if srv.status == 'active' %}disabled{% endif %}>{% for g in gateways %}<option value="{{ g.id }}" {% if g.id == srv.gateway_id %}selected{% endif %}>{{ g.name }} ({{ g.public_host or g.api_url }})</option>{% endfor %}</select>
+        {% if srv.status == 'active' %}<input type="hidden" name="gateway_id" value="{{ srv.gateway_id }}">{% endif %}</div>
+      <div class="field"><label>{{ t("wg.host") }}</label><input class="input mono" name="host" value="{{ srv.host or '' }}" placeholder="vpn.example.com"><div class="hint">{{ t("wg.host_hint") }}</div></div>
+      <div class="field"><label>{{ t("wg.public_port") }}</label><input class="input mono" name="public_port" type="number" value="{{ srv.public_port or '' }}" placeholder="{{ srv.port }}"><div class="hint">{{ t("wg.public_port_hint") }}</div></div>
+      <div class="field"><label>DNS</label><input class="input mono" name="dns" value="{{ (srv.default_dns or []) | join(', ') }}" placeholder="1.1.1.1"></div>
+      <div class="field"><label>{{ t("wg.allowed_ips") }}</label><input class="input mono" name="allowed_ips" value="{{ (srv.default_allowed_ips or []) | join(', ') }}" placeholder="0.0.0.0/0, ::/0"><div class="hint">{{ t("wg.allowed_ips_hint") }}</div></div>
+      <div class="field"><label>{{ t("wg.keepalive") }}</label><input class="input mono" name="keepalive" type="number" min="0" max="600" value="{{ srv.keepalive or 0 }}"></div>
+      <div class="field"><label>MTU</label><input class="input mono" name="mtu" type="number" min="576" max="9000" value="{{ srv.mtu or '' }}" placeholder="1420"></div>
+      <div class="field full hint">{{ t("wg.settings_hint") }}</div>
+      <div class="field full row" style="justify-content: flex-end"><button class="btn">{{ t("common.save") }}</button></div>
+    </form>
+  </div>
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-info-circle"></i> {{ t("wg.server_info") }}</h3></div>
+    <div class="card-body stack">
+      <dl class="kv">
+        <dt>{{ t("wg.public_key") }}</dt><dd>{{ copy_pill(srv.public_key) }}</dd>
+        <dt>{{ t("wg.interface") }}</dt><dd class="mono">{{ srv.iface }} · UDP {{ srv.port }}</dd>
+        {% if origin.kind == "wg-easy" %}<dt>{{ t("wg.origin") }}</dt><dd>{{ t("wg.origin_wg_easy", container=origin.container, node=origin_node.name if origin_node else "?") }}</dd>{% endif %}
+        {% if live and live.client_tunnels_suspended %}<dt>{{ t("wg.suspended") }}</dt><dd class="mono small">{{ live.client_tunnels_suspended | join(", ") }}</dd>{% endif %}
+      </dl>
+      <div class="small muted">{{ t("wg.nat_hint") }}</div>
+      {% if srv.status != "active" %}
+      <div class="row" style="justify-content: flex-end"><button class="btn sm danger" hx-post="/wireguard/{{ srv.id }}/delete" hx-swap="none" hx-confirm="{{ t('wg.delete_confirm') }}"><i class="bi bi-trash"></i> {{ t("wg.delete") }}</button></div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

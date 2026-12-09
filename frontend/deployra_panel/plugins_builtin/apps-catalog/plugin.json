@@ -16,7 +16,7 @@
       "icon": "key",
       "image": "vaultwarden/server:latest",
       "container_port": 80,
-      "env": {"SIGNUPS_ALLOWED": "false", "ADMIN_TOKEN": "${RANDOM}"},
+      "env": {"SIGNUPS_ALLOWED": "false", "ADMIN_TOKEN": "${RANDOM}", "DOMAIN": "${APP_URL}"},
       "volumes": ["vaultwarden:/data"],
       "memory_mb": 128
     },
@@ -28,7 +28,7 @@
       "icon": "cloud",
       "image": "nextcloud:apache",
       "container_port": 80,
-      "env": {"SQLITE_DATABASE": "nextcloud"},
+      "env": {"SQLITE_DATABASE": "nextcloud", "NEXTCLOUD_TRUSTED_DOMAINS": "${APP_DOMAIN}", "OVERWRITEPROTOCOL": "https", "TRUSTED_PROXIES": "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"},
       "volumes": ["nextcloud-data:/var/www/html"],
       "memory_mb": 512
     },
@@ -47,12 +47,14 @@
       "id": "plausible",
       "name": "Plausible Analytics",
       "category": "analytics",
-      "description": {"pl": "Lekka, prywatna analityka stron internetowych (zgodna z RODO)", "en": "Lightweight, privacy-friendly web analytics (GDPR compliant)"},
+      "description": {"pl": "Lekka, prywatna analityka stron (Plausible + Postgres + ClickHouse, docker-compose)", "en": "Lightweight, privacy-friendly web analytics (Plausible + Postgres + ClickHouse, docker-compose)"},
       "icon": "bar-chart",
-      "image": "ghcr.io/plausible/community-edition:latest",
       "container_port": 8000,
-      "env": {"BASE_URL": "http://localhost:8000", "SECRET_KEY_BASE": "${RANDOM}"},
-      "memory_mb": 256
+      "env": {"BASE_URL": "${APP_URL}", "SECRET_KEY_BASE": "${RANDOM}${RANDOM}", "DB_PASSWORD": "${RANDOM}"},
+      "memory_mb": 1536,
+      "kind": "compose",
+      "expose_service": "plausible",
+      "compose": "services:\n  plausible:\n    image: ghcr.io/plausible/community-edition:v2.1\n    restart: unless-stopped\n    command: sh -c \"/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run\"\n    depends_on: [plausible_db, plausible_events_db]\n    environment:\n      TMPDIR: /var/lib/plausible/tmp\n      BASE_URL: ${BASE_URL}\n      SECRET_KEY_BASE: ${SECRET_KEY_BASE}\n      DATABASE_URL: postgres://postgres:${DB_PASSWORD}@plausible_db:5432/plausible_db\n      CLICKHOUSE_DATABASE_URL: http://plausible_events_db:8123/plausible_events_db\n    volumes:\n      - plausible-data:/var/lib/plausible\n  plausible_db:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    environment:\n      POSTGRES_PASSWORD: ${DB_PASSWORD}\n    volumes:\n      - plausible-db:/var/lib/postgresql/data\n  plausible_events_db:\n    image: clickhouse/clickhouse-server:24.12-alpine\n    restart: unless-stopped\n    environment:\n      CLICKHOUSE_SKIP_USER_SETUP: \"1\"\n    ulimits:\n      nofile: {soft: 262144, hard: 262144}\n    volumes:\n      - plausible-events:/var/lib/clickhouse\nvolumes:\n  plausible-data:\n  plausible-db:\n  plausible-events:\n"
     },
     {
       "id": "n8n",
@@ -62,7 +64,7 @@
       "icon": "diagram-2",
       "image": "n8nio/n8n:latest",
       "container_port": 5678,
-      "env": {"N8N_SECURE_COOKIE": "false", "GENERIC_TIMEZONE": "Europe/Warsaw"},
+      "env": {"GENERIC_TIMEZONE": "Europe/Warsaw", "WEBHOOK_URL": "${APP_URL}/", "N8N_PROXY_HOPS": "1", "N8N_HOST": "${APP_DOMAIN}", "N8N_PROTOCOL": "https"},
       "volumes": ["n8n:/home/node/.n8n"],
       "memory_mb": 512
     },
@@ -74,7 +76,7 @@
       "icon": "journal-richtext",
       "image": "ghost:5-alpine",
       "container_port": 2368,
-      "env": {"NODE_ENV": "production"},
+      "env": {"NODE_ENV": "production", "url": "${APP_URL}", "database__client": "sqlite3", "database__connection__filename": "/var/lib/ghost/content/data/ghost.db"},
       "volumes": ["ghost-content:/var/lib/ghost/content"],
       "memory_mb": 256
     },
@@ -120,7 +122,7 @@
       "icon": "git",
       "image": "gitea/gitea:latest",
       "container_port": 3000,
-      "env": {"USER_UID": "1000", "USER_GID": "1000"},
+      "env": {"USER_UID": "1000", "USER_GID": "1000", "GITEA__server__ROOT_URL": "${APP_URL}/", "GITEA__server__DOMAIN": "${APP_DOMAIN}"},
       "volumes": ["gitea:/data"],
       "memory_mb": 256
     },
@@ -132,7 +134,7 @@
       "icon": "graph-up",
       "image": "grafana/grafana-oss:latest",
       "container_port": 3000,
-      "env": {"GF_SECURITY_ADMIN_PASSWORD": "${RANDOM}"},
+      "env": {"GF_SECURITY_ADMIN_PASSWORD": "${RANDOM}", "GF_SERVER_ROOT_URL": "${APP_URL}"},
       "volumes": ["grafana:/var/lib/grafana"],
       "memory_mb": 256
     },
@@ -144,7 +146,7 @@
       "icon": "folder2-open",
       "image": "filebrowser/filebrowser:latest",
       "container_port": 80,
-      "volumes": ["filebrowser-data:/srv"],
+      "volumes": ["filebrowser-data:/srv", "filebrowser-db:/database", "filebrowser-config:/config"],
       "memory_mb": 64
     },
     {

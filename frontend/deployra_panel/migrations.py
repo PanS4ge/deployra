@@ -462,8 +462,28 @@ def v37(dialect: str) -> list[str]:
     return [f"ALTER TABLE nodes ADD COLUMN ingress_port {t['int']}", f"ALTER TABLE nodes ADD COLUMN ingress_secret {t['text']}"]
 
 
+def v38(dialect: str) -> list[str]:
+    """Serwer WireGuard dla klientów (zastępstwo wg-easy) na bramce: serwer, klienci, wygasanie, linki jednorazowe."""
+    t = _types(dialect)
+    i, s, x, n, r, tail = t["id"], t["str"], t["text"], t["int"], t["real"], t["tail"]
+    return [
+        f"""CREATE TABLE wg_servers (
+            id {i}, name {s} NOT NULL, gateway_id {n}, iface {s} NOT NULL, private_key {x} NOT NULL, public_key {s} NOT NULL,
+            port {n} NOT NULL, public_port {n}, host {s}, ipv4_cidr {s} NOT NULL, ipv6_cidr {s}, mtu {n}, keepalive {n},
+            default_dns {x}, default_allowed_ips {x}, nat {n} NOT NULL DEFAULT 1, status {s} NOT NULL DEFAULT 'draft',
+            origin {x}, last_error {x}, created_at {s}
+        ){tail}""",
+        f"""CREATE TABLE wg_clients (
+            id {i}, server_id {n} NOT NULL, name {s} NOT NULL, ipv4 {s} NOT NULL, ipv6 {s}, public_key {s} NOT NULL,
+            private_key {x}, psk {x}, enabled {n} NOT NULL DEFAULT 1, expires_at {r}, client_dns {x}, client_allowed_ips {x},
+            keepalive {n}, mtu {n}, link_token {s}, link_expires {r}, imported {n} NOT NULL DEFAULT 0, created_at {s}
+        ){tail}""",
+        "CREATE INDEX idx_wg_clients_server ON wg_clients (server_id)",
+    ]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
-    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37),
+    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38),
 ]

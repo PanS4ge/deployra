@@ -1,0 +1,6 @@
+{% for m in items %}
+<div class="ai-msg {{ m.role }}">
+  {% if m.tools %}<div class="ai-tools"><i class="bi bi-tools"></i> {{ m.tools | unique | join(", ") }}</div>{% endif %}
+  <div class="ai-text">{{ m.text }}</div>
+</div>
+{% endfor %}

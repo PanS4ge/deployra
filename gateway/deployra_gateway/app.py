@@ -97,6 +97,28 @@ class ExternalTunnel(BaseModel):
     label: str | None = Field(default=None, max_length=40)  # nazwa serwera po drugiej stronie (np. „Cezary”)
 
 
+class WgServerPeer(BaseModel):
+    public_key: str = Field(max_length=60)
+    preshared_key: str | None = Field(default=None, max_length=60)
+    allowed_ips: list[str] = Field(min_length=1, max_length=64)
+    comment: str | None = Field(default=None, max_length=120)
+
+
+class WgServerBody(BaseModel):
+    iface: str = Field(default="wgsrv0", max_length=15)
+    private_key: str = Field(max_length=60)
+    addresses: list[str] = Field(min_length=1, max_length=4)
+    port: int = Field(ge=1, le=65535)
+    mtu: int | None = Field(default=None, ge=576, le=9000)
+    nat: bool = True
+    enabled: bool = True
+    peers: list[WgServerPeer] = Field(default_factory=list, max_length=4000)
+
+
+class WgServerEnabled(BaseModel):
+    enabled: bool
+
+
 class UpdateRequest(BaseModel):
     version: str
 
@@ -350,6 +372,23 @@ def create_api_app(ctx: Context, *, start_scheduler: bool = True) -> FastAPI:
             ctx.external.remove(name)
         except KeyError:
             raise HTTPException(404, tr("gw.ext.not_found")) from None
+        return {"ok": True}
+
+    @router.get("/wg-server")
+    def wg_server_status(ctx: Context = Depends(get_ctx)) -> dict:
+        return ctx.wg_server.status()
+
+    @router.put("/wg-server")
+    def wg_server_put(body: WgServerBody, ctx: Context = Depends(get_ctx)) -> dict:
+        return ctx.wg_server.put(body.model_dump())
+
+    @router.post("/wg-server/enabled")
+    def wg_server_enabled(body: WgServerEnabled, ctx: Context = Depends(get_ctx)) -> dict:
+        return ctx.wg_server.set_enabled(body.enabled)
+
+    @router.delete("/wg-server")
+    def wg_server_remove(ctx: Context = Depends(get_ctx)) -> dict:
+        ctx.wg_server.remove()
         return {"ok": True}
 
     @router.patch("/peers/{peer_id}")

@@ -55,6 +55,9 @@ class Context:
         from .wg_external import ExternalTunnels
 
         self.external = ExternalTunnels(config, self.state)
+        from .wg_server import WgServer
+
+        self.wg_server = WgServer(config, self.state, self.external)
         self.nginx = NginxControl(config.nginx_dir, config.nginx_reload, config.reload_timeout)
         self.jobs = JobRegistry(origin=f"wg {__version__}")
         self.guard = SignatureGuard(lambda key: self.state.panel_secret if key == "panel" else None, NonceCache())

@@ -184,7 +184,8 @@ def runtime_meta() -> dict[str, dict[str, Any]]:
     """Dane środowisk „z plików” dla kreatora (Alpine): port, pamięć, polecenia."""
     from deployra_common.runtimes import RUNTIMES
 
-    return {r.id: {"port": r.port, "memory": r.memory_mb, "start": r.start, "install": r.install, "live": r.live, "name": r.name}
+    return {r.id: {"port": r.port, "memory": r.memory_mb, "start": r.start, "install": r.install, "live": r.live, "name": r.name,
+                   "mount": r.mount}
             for r in RUNTIMES.values()}  # fmt: skip
 
 
@@ -236,11 +237,15 @@ def _ssh_default_host(node: dict) -> str:
     return node_ssh.default_host(None, node)
 
 
+def _ai_on(panel: Any) -> bool:
+    return bool(panel and (panel.db.setting("ai_config") or {}).get("api_key"))
+
+
 templates.env.globals.update(ssh_settings=_ssh_settings, ssh_configured=_ssh_configured, ssh_default_host=_ssh_default_host)
 templates.env.globals.update(
     NAME=NAME, VERSION=__version__, P=Permission, PERM_LABELS=LABELS, has=has, gravatar=gravatar, now=time.time,
     update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta,
-    icon_v=icon_v, asset=asset,
+    icon_v=icon_v, asset=asset, AI_ON=_ai_on,
 )
 
 

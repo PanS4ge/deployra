@@ -31,7 +31,11 @@ BACKUP_TABLES = (
     "apps",
     "nodes",
     "dns_records",
+    "gateway",
+    "wg_servers",
+    "wg_clients",
 )
+WG_SECRETS = {"wg_servers": ("private_key",), "wg_clients": ("private_key", "psk")}  # zaszyfrowane kluczem panelu (secret.key)
 
 
 def create_backup_payload(panel: Panel, secrets_included: bool = True) -> tuple[str, bytes]:
@@ -42,6 +46,11 @@ def create_backup_payload(panel: Panel, secrets_included: bool = True) -> tuple[
             rows = panel.db.fetchall(f"SELECT * FROM {table}")
             if table == "settings" and not secrets_included:
                 rows = [r for r in rows if r.get("skey") not in ("cloudflare_token", "backup_config")]
+            for row in rows if table in WG_SECRETS else []:  # klucze WireGuarda: jawnie (do odbudowy bez secret.key) albo wcale
+                for col in WG_SECRETS[table]:
+                    sealed = row.pop(col, None)
+                    if secrets_included and sealed:
+                        row[f"{col}_plain"] = panel.sealer.unseal(sealed)
             data["tables"][table] = rows
         except Exception:
             pass

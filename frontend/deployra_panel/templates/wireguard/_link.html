@@ -1,0 +1,5 @@
+{% from "_macros.html" import copy_pill %}
+<div class="callout info"><i class="bi bi-link-45deg"></i><div class="stack small" style="gap: 6px; min-width: 0">
+  <div>{{ t("wg.link_ready", minutes=ttl) }}</div>
+  {{ copy_pill(url) }}
+</div></div>

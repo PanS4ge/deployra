@@ -1100,3 +1100,51 @@ def task_runs(request: Request, task_id: int, app: dict = Depends(_app), panel: 
               user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
     _task(panel, app, task_id)
     return render(request, "apps/_task_runs.html", runs=scheduled_tasks.runs(panel, task_id))
+
+
+# --- pliki projektu przez SFTP ---------------------------------------------------------------------
+
+
+def _sftp_login(app: dict) -> str:
+    return re.sub(r"[^a-z0-9_.-]", "-", app["slug"].lower())[:32]
+
+
+async def _sftp_card(request: Request, panel: Panel, app: dict, password: str | None = None):
+    node = panel.node(app["node_id"]) or {}
+    info, error = None, None
+    try:
+        info = await panel.node_client(node).get("/api/sftp", timeout=10)
+    except Exception as exc:  # noqa: BLE001 — węzeł offline / stara wersja: karta pokazuje błąd zamiast całej strony
+        error = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
+    login = _sftp_login(app)
+    account = next((u for u in (info or {}).get("users", []) if u["username"] == login), None)
+    host = node.get("proxy_address") or (httpx.URL(node.get("api_url") or "http://?").host)
+    return render(request, "apps/_sftp.html", app=app, info=info, error=error, login=login, account=account, host=host, password=password)
+
+
+@router.get("/apps/{app_id}/sftp")
+async def sftp_card(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                    user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    return await _sftp_card(request, panel, app)
+
+
+@router.post("/apps/{app_id}/sftp")
+async def sftp_password(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                        user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    """Konto SFTP projektu (login = slug, katalog = pliki aplikacji); każde kliknięcie nadaje nowe hasło."""
+    password = secrets.token_urlsafe(15)
+    try:
+        await panel.node_client(panel.node(app["node_id"])).put(f"/api/sftp/{_sftp_login(app)}", json={"slug": app["slug"], "password": password})
+    except Exception as exc:  # noqa: BLE001
+        return toast(t("apps.sftp_failed", error=getattr(exc, "detail", None) or exc), "err", status=400)
+    return await _sftp_card(request, panel, app, password)
+
+
+@router.post("/apps/{app_id}/sftp/delete")
+async def sftp_delete(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                      user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    try:
+        await panel.node_client(panel.node(app["node_id"])).delete(f"/api/sftp/{_sftp_login(app)}")
+    except Exception as exc:  # noqa: BLE001
+        return toast(t("apps.sftp_failed", error=getattr(exc, "detail", None) or exc), "err", status=400)
+    return await _sftp_card(request, panel, app)

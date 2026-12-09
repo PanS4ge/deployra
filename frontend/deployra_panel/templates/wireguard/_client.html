@@ -1,0 +1,28 @@
+<div class="modal-backdrop" x-data="{ open: true }" x-show="open" @keydown.escape.window="open = false">
+  <div class="card modal wide" @click.outside="open = false">
+    <div class="card-head"><h3><i class="bi bi-qr-code"></i> {{ c.name }}</h3><span class="spacer"></span>
+      <button class="btn sm ghost" @click="open = false"><i class="bi bi-x-lg"></i></button></div>
+    <div class="card-body">
+      {% if conf %}
+      <div class="row" style="gap: 18px; align-items: flex-start; flex-wrap: wrap">
+        <div style="background: #fff; padding: 8px; border-radius: 10px; line-height: 0">{{ qr | safe }}</div>
+        <div class="stack" style="flex: 1; min-width: 260px">
+          <pre class="mono small" style="white-space: pre-wrap; word-break: break-all; margin: 0" x-data="{ blur: true }" :style="blur && 'filter: blur(4px)'" @click="blur = false" title="{{ t('wg.click_to_reveal') }}">{{ conf }}</pre>
+          <div class="row" style="gap: 6px; flex-wrap: wrap">
+            <a class="btn sm" href="/wireguard/{{ srv.id }}/clients/{{ c.id }}/conf"><i class="bi bi-download"></i> {{ t("wg.download") }}</a>
+            <button class="btn sm" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/link" hx-target="#wg-link-{{ c.id }}" hx-swap="innerHTML"><i class="bi bi-link-45deg"></i> {{ t("wg.one_time_link") }}</button>
+          </div>
+          <div id="wg-link-{{ c.id }}"></div>
+          <div class="hint small">{{ t("wg.qr_hint") }}</div>
+        </div>
+      </div>
+      {% else %}
+      <div class="callout warn"><i class="bi bi-key"></i><div class="small">{{ t("wg.no_private_key_long") }}</div></div>
+      {% endif %}
+      <dl class="kv small" style="margin-top: 12px">
+        <dt>{{ t("wg.address") }}</dt><dd class="mono">{{ c.ipv4 }}{% if c.ipv6 %} · {{ c.ipv6 }}{% endif %}</dd>
+        <dt>{{ t("wg.public_key") }}</dt><dd class="mono small" style="word-break: break-all">{{ c.public_key }}</dd>
+      </dl>
+    </div>
+  </div>
+</div>

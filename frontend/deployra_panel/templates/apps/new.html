@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "apps/_volumes.html" import volume_list, volume_help with context %}
 {% block crumbs %}<div class="crumbs"><a href="/apps">{{ t("nav.apps") }}</a> /</div>{% endblock %}
 {% block content %}
 {% if not nodes %}
@@ -149,7 +150,9 @@
         <div class="form-grid" style="margin-top: 12px">
           <div class="field full"><label>{{ t("apps.env") }}</label>{% include "apps/_env_editor.html" %}</div>
           <div class="field full"><label>{{ t("apps.env_groups") }}</label>{% include "apps/_env_groups.html" %}</div>
-          <div class="field full"><label>{{ t("apps.volumes") }}</label><textarea class="textarea" name="volumes" style="min-height: 70px" placeholder="{{ t('apps.volumes_placeholder') }}">{{ prefill.volumes if prefill else '' }}</textarea></div>
+          <div class="field full"><label>{{ t("apps.volumes") }}</label>
+            <div class="callout info" x-show="kind === 'runtime'" x-cloak style="margin-bottom: 6px"><i class="bi bi-folder2-open"></i><div class="small">{{ t("apps.vol_runtime_auto_new") }}</div></div>
+            <textarea class="textarea mono" name="volumes" style="min-height: 70px" placeholder="{{ t('apps.volumes_placeholder') }}">{{ prefill.volumes if prefill else '' }}</textarea>{{ volume_help() }}</div>
           <div class="field"><label>{{ t("containers.memory") }}</label><input class="input" name="memory_mb" type="number" min="16" placeholder="{{ t('containers.no_limit') }}" x-model="mem"></div>
           <div class="field"><label>{{ t("apps.cpus") }}</label><input class="input" name="cpus" type="number" step="0.1" min="0.1" placeholder="{{ t('containers.no_limit') }}"></div>
           <div class="field full" x-show="['image', 'git', 'runtime'].includes(kind)" x-cloak><label class="check"><input type="checkbox" name="zero_downtime" value="1"><span class="sw"></span><span>{{ t("apps.zero_downtime") }}</span></label></div>

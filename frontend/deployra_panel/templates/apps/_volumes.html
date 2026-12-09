@@ -1,0 +1,31 @@
+{# Wolumeny aplikacji: czytelna lista (szczegóły) i pomoc do pola tekstowego (kreator, edycja, App Store). #}
+{% macro volume_list(spec, app=None) -%}
+{% set rt = RUNTIME_META().get(spec.source.runtime) if spec.source.kind == "runtime" else None %}
+<ul class="vol-list">
+  {% if rt %}
+  <li><i class="bi bi-folder2-open"></i><div><b>{{ t("apps.vol_files") }}</b> → <span class="mono">{{ rt.mount }}</span> <span class="badge info">{{ t("apps.vol_kind_files") }}</span>
+    <div class="hint">{{ t("apps.vol_files_hint", path="sites/" ~ spec.slug) }}</div></div></li>
+  {% elif spec.source.kind == "static" %}
+  <li><i class="bi bi-folder2-open"></i><div><b>{{ t("apps.vol_files") }}</b> <span class="badge info">{{ t("apps.vol_kind_files") }}</span>
+    <div class="hint">{{ t("apps.vol_static_hint", path="sites/" ~ spec.slug) }}</div></div></li>
+  {% endif %}
+  {% for v in spec.volumes %}{% set bind = v.source.startswith("/") or v.source.startswith(".") or v.source.startswith("~") %}
+  <li><i class="bi bi-{{ 'hdd' if bind else 'box-seam' }}"></i><div><span class="mono">{{ v.source }}</span> → <span class="mono">{{ v.target }}</span>
+    <span class="badge {{ '' if bind else 'violet' }}">{{ t("apps.vol_kind_bind") if bind else t("apps.vol_kind_volume") }}</span>{% if v.read_only %} <span class="badge warn">{{ t("apps.vol_ro") }}</span>{% endif %}</div></li>
+  {% endfor %}
+  {% if not rt and spec.source.kind != "static" and not spec.volumes %}
+  <li class="muted"><i class="bi bi-exclamation-circle"></i><div>{{ t("apps.vol_none") }}</div></li>
+  {% endif %}
+</ul>
+{%- endmacro %}
+
+{% macro volume_help() -%}
+<details class="hint vol-help"><summary style="cursor: pointer"><i class="bi bi-question-circle"></i> {{ t("apps.vol_help_title") }}</summary>
+  <ul>
+    <li><span class="mono">dane:/var/lib/app</span> — {{ t("apps.vol_help_volume") }}</li>
+    <li><span class="mono">/srv/pliki:/data</span> — {{ t("apps.vol_help_bind") }}</li>
+    <li><span class="mono">…:ro</span> — {{ t("apps.vol_help_ro") }}</li>
+    <li>{{ t("apps.vol_help_runtime") }}</li>
+  </ul>
+</details>
+{%- endmacro %}

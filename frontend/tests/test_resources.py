@@ -464,3 +464,31 @@ def test_manual_node_limits_for_lxc(admin):
         assert resources.app_usage({"node_id": node_id, "slug": "it-tools", "name": "IT-Tools", "host_port": None})["mem"] == 300 * 1024 * 1024
     finally:
         resources.LATEST.pop(node_id, None)
+
+
+def test_leftover_after_broken_move_is_swept(admin, nodes):
+    """Przeniesienie przerwane w połowie (restart panelu) zostawia zatrzymany kontener — godzinne sprzątanie go usuwa."""
+    panel = admin.app.state.panel
+    app = make_app(admin, nodes)
+    panel.db.update("apps", app["id"], node_id=2, status="running")  # aplikacja działa już na „vps”
+    now = time.time()
+    resources.LATEST[1] = {"ts": now, "host": host(), "apps": {}, "containers": [
+        {"name": "app-web", "state": "exited"}, {"name": "app-other", "state": "exited"}, {"name": "noretkick-noretkick-1", "state": "exited"}]}
+    resources.LATEST[2] = {"ts": now, "host": host(), "apps": {}, "containers": [{"name": "app-web", "state": "running"}]}
+    assert [(n["id"], a["slug"], c) for n, a, c in migrate.leftovers(panel)] == [(1, "web", "app-web")]
+
+    resources.LATEST[1]["containers"][0]["state"] = "running"  # działający zostawiamy w spokoju
+    assert migrate.leftovers(panel) == []
+    resources.LATEST[1]["containers"][0]["state"] = "exited"
+
+    async def sweep():
+        count = await migrate.sweep_leftovers(panel)
+        job = next(j for j in panel.jobs.list() if j.kind == "remove" and "web" in j.title)
+        while not job.done:
+            await asyncio.sleep(0.01)
+        return count, job
+
+    count, job = asyncio.run(sweep())
+    assert count == 1 and job.status == "ok", job.lines
+    remove = next(c for c in nodes[1].calls if c[0] == "JOB" and c[1] == "/api/apps/web/remove")
+    assert remove[2] == {"delete_data": False}

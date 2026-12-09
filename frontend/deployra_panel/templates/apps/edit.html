@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "apps/_volumes.html" import volume_list, volume_help with context %}
 {% from "_macros.html" import app_icon with context %}
 {% block crumbs %}<div class="crumbs"><a href="/apps">{{ t("nav.apps") }}</a> / <a href="/apps/{{ app.id }}">{{ app.name }}</a> /</div>{% endblock %}
 {% block content %}
@@ -36,8 +37,10 @@
     <div class="card-body form-grid">
       <div class="field full"><label>{{ t("apps.env_short") }}</label>{% include "apps/_env_editor.html" %}</div>
       <div class="field full"><label>{{ t("apps.env_groups") }}</label>{% include "apps/_env_groups.html" %}</div>
-      <div class="field full"><label>{{ t("nodes.tab_volumes") }}</label><textarea class="textarea" name="volumes" style="min-height: 70px">{% for v in spec.volumes %}{{ v.source }}:{{ v.target }}{{ ":ro" if v.read_only }}
-{% endfor %}</textarea></div>
+      <div class="field full"><label>{{ t("nodes.tab_volumes") }}</label>
+        {% if spec.source.kind == "runtime" %}<div class="callout info" style="margin-bottom: 6px"><i class="bi bi-folder2-open"></i><div class="small">{{ t("apps.vol_runtime_auto", target=RUNTIME_META()[spec.source.runtime].mount) }}</div></div>{% endif %}
+        <textarea class="textarea mono" name="volumes" style="min-height: 70px" placeholder="{{ t('apps.volumes_placeholder') }}">{% for v in spec.volumes %}{{ v.source }}:{{ v.target }}{{ ":ro" if v.read_only }}
+{% endfor %}</textarea>{{ volume_help() }}</div>
       <div class="field"><label>{{ t("containers.memory") }}</label><input class="input" name="memory_mb" type="number" min="16" x-model="mem"></div>
       <div class="field"><label>{{ t("apps.cpus_short") }}</label><input class="input" name="cpus" type="number" step="any" min="0.01" value="{{ spec.cpus or '' }}"></div>
       <div class="field"><label>{{ t("apps.host_port") }}</label><input class="input" name="host_port" type="number" min="1" max="65535" value="{{ spec.host_port or '' }}" placeholder="{{ app.host_port or t('apps.host_port_auto') }}"><div class="hint">{{ t("apps.public_port_hint") }}</div></div>
