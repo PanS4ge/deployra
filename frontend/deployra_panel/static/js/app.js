@@ -262,8 +262,46 @@
     if (meta) e.detail.headers["X-CSRF-Token"] = meta.content;
   });
 
+  // ---------- Token CSRF: karta sprzed ponownego logowania (w innej karcie) sama bierze nowy ----------
+  let tokenCheck = null, lastCheck = 0;
+  function refreshToken() {
+    if (tokenCheck) return tokenCheck;
+    lastCheck = Date.now();
+    tokenCheck = fetch("/session/token", {credentials: "same-origin", cache: "no-store"})
+      .then((res) => (res.status === 401 ? {user: null} : res.json()))
+      .then((data) => {
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        const who = document.querySelector('meta[name="session-user"]');
+        if (!data.user) { location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search); return "gone"; }
+        if (who && who.content && String(data.user) !== who.content) {  // w innej karcie zalogowano się na inne konto
+          toast((I18N.session_switched || "{name}").replace("{name}", data.name), "warn");
+          setTimeout(() => location.reload(), 1500);
+          return "switched";
+        }
+        if (meta) meta.content = data.csrf;
+        return "fresh";
+      })
+      .catch(() => "error")
+      .finally(() => { setTimeout(() => { tokenCheck = null; }, 0); });
+    return tokenCheck;
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - lastCheck > 30000) refreshToken();
+  });
+
   document.addEventListener("htmx:responseError", (e) => {
     const xhr = e.detail.xhr;
+    if (xhr.getResponseHeader("X-CSRF-Failed")) {  // nieaktualny token: nowy i jedno ponowienie, bez czerwonego komunikatu
+      const elt = e.detail.elt, cfg = e.detail.requestConfig || {};
+      if (elt && elt.dataset.csrfRetried) { delete elt.dataset.csrfRetried; return; }
+      refreshToken().then((state) => {
+        if (state !== "fresh" || !elt || !cfg.verb) return;
+        elt.dataset.csrfRetried = "1";
+        htmx.ajax(cfg.verb.toUpperCase(), cfg.path, {source: elt, values: cfg.parameters instanceof FormData ? undefined : cfg.parameters})
+          .finally(() => { delete elt.dataset.csrfRetried; });
+      });
+      return;
+    }
     if (xhr.getResponseHeader("HX-Trigger")) return; // serwer sam wysłał toast
     let message = (I18N.error_status || "Error {status}").replace("{status}", xhr.status);
     try {

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import re
 import time
+from typing import Any
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.concurrency import run_in_threadpool
@@ -89,31 +90,66 @@ async def login(
         response.set_cookie(PENDING_COOKIE, pending, max_age=PENDING_TTL, httponly=True, samesite="strict",
                             secure=panel.config.secure_cookies or request.url.scheme == "https", path="/login")  # fmt: skip
         return response
-    response = redirect(request, safe_next(next))
+    response = redirect(request, safe_next(next), _who(user))
     start_session(request, response, panel, user["id"])
     await _logged_in(panel, user, ip, request)
     return response
 
 
+def _who(user: dict) -> str:
+    """„Zalogowano jako …” — od razu widać, gdy przeglądarka podstawiła cudze zapisane dane logowania."""
+    name = " ".join(x for x in (user.get("name"), user.get("surname")) if x) or user["email"]
+    return t("auth.logged_in_as", name=name, email=user["email"])
+
+
+_BACKGROUND: set[asyncio.Task] = set()
+
+
+def _in_background(coro: Any) -> None:
+    """Alert wysyłany w tle: wolny SMTP albo webhook nie może trzymać logowania przez kilka sekund."""
+    task = asyncio.create_task(coro)
+    _BACKGROUND.add(task)
+    task.add_done_callback(_BACKGROUND.discard)
+
+
 async def _logged_in(panel: Panel, user: dict, ip: str, request: Request) -> None:
     """Wpis w dzienniku + alert, gdy konto loguje się z adresu, z którego jeszcze nigdy się nie logowało."""
-    new_ip = audit.had_logins(panel, user["id"]) and not audit.known_ip(panel, user["id"], ip)
-    audit.record(panel, "login", user=user, ip=ip, agent=(request.headers.get("user-agent") or "")[:200])
-    if new_ip:
+    agent = (request.headers.get("user-agent") or "")[:200]
+
+    def note() -> bool:
+        new_ip = audit.had_logins(panel, user["id"]) and not audit.known_ip(panel, user["id"], ip)
+        audit.record(panel, "login", user=user, ip=ip, agent=agent)
+        return new_ip
+
+    if await run_in_threadpool(note):
         from ..services import alerts
         from ..services.notify import Message
 
-        await alerts.event(panel, "login_new_ip", Message(t("alerts.title.login_new_ip", name=user["email"]), t("account.new_ip_text", ip=ip,
-                           agent=(request.headers.get("user-agent") or "?")[:200]), "warn"))  # fmt: skip
+        message = Message(t("alerts.title.login_new_ip", name=user["email"]), t("account.new_ip_text", ip=ip, agent=agent or "?"), "warn")
+        _in_background(alerts.event(panel, "login_new_ip", message))
 
 
 async def _failed_spike(panel: Panel) -> None:
-    if audit.recent_failures(panel, 10) in (20, 100, 500):  # raz przy przekroczeniu progu, nie przy każdej próbie
+    count = await run_in_threadpool(audit.recent_failures, panel, 10)
+    if count in (20, 100, 500):  # raz przy przekroczeniu progu, nie przy każdej próbie
         from ..services import alerts
         from ..services.notify import Message
 
-        await alerts.event(panel, "login_failed_spike", Message(t("alerts.title.login_failed_spike", name="panel"),
-                           t("account.failed_spike_text", count=audit.recent_failures(panel, 10)), "err"))  # fmt: skip
+        _in_background(alerts.event(panel, "login_failed_spike", Message(t("alerts.title.login_failed_spike", name="panel"),
+                                                                         t("account.failed_spike_text", count=count), "err")))  # fmt: skip
+
+
+@router.get("/session/token")
+def session_token(request: Request):
+    """Aktualny token CSRF tej przeglądarki — karta otwarta przed ponownym logowaniem (w innej karcie) odświeża nim swój,
+    zamiast zasypywać błędami CSRF. Tylko dla tej samej strony (GET, odpowiedź nieczytelna dla obcych witryn)."""
+    from fastapi.responses import JSONResponse
+
+    user = request.state.user
+    if not user:
+        return JSONResponse({"user": None}, status_code=401, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"csrf": request.state.csrf, "user": user["id"], "name": user.get("name") or user["email"]},
+                        headers={"Cache-Control": "no-store"})
 
 
 PENDING_COOKIE, PENDING_TTL = "dpl_login2fa", 300
@@ -145,7 +181,7 @@ async def login_2fa(request: Request, code: str = Form(""), next: str = Form("/"
         await _failed_spike(panel)
         return toast(t("account.bad_code"), "err", status=401)
     await run_in_threadpool(panel.limiter.reset, ip, user["email"])
-    response = redirect(request, safe_next(next))
+    response = redirect(request, safe_next(next), _who(user))
     sid = start_session(request, response, panel, user["id"])
     panel.sessions.mark_reauth(sid)  # świeżo po 2FA — WebSSH bez ponownego pytania przez chwilę
     response.delete_cookie(PENDING_COOKIE, path="/login")

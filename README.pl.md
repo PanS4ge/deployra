@@ -28,9 +28,10 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Aplikacje** | kreator: obraz Dockera, docker-compose, strona statyczna (ZIP + SFTP), repozytorium Git (build z Dockerfile, webhook GitHub/Gitea) · domena, rekord DNS w Cloudflare, Let's Encrypt i test przez tunel w jednym kroku · rollback · opcjonalnie **bez przestojów** · zmienne na etapie budowania, edytor `.env`, zmienne współdzielone · zadania cykliczne (cron) w kontenerze |
 | **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP) · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
 | **Proxmox** | backend na hoście Proxmoxa pokazuje **każdy kontener LXC z Dockerem** — bez instalowania agenta w każdym CT |
-| **Proxy** (zamiast NPM) | hosty proxy, przekierowania, hosty 404, streamy TCP/UDP, listy dostępu, własne lokacje, surowy `advanced` nginx z automatycznym rollbackiem · HTTP/3 (QUIC) · **logowanie Deployra** przed dowolną aplikacją |
+| **Proxy** (zamiast NPM) | hosty proxy, przekierowania, hosty 404, streamy TCP/UDP, listy dostępu, własne lokacje, surowy `advanced` nginx z automatycznym rollbackiem · HTTP/3 (QUIC) · **logowanie Deployra** przed dowolną aplikacją · **diagnostyka domeny krok po kroku** (DNS, certyfikat, droga do aplikacji, HTTPS z zewnątrz — każdy problem z podpowiedzią) i **samonaprawa HTTPS** (domena bez certyfikatu dostaje go sama) |
 | **Import z NPM** | z pliku `database.sqlite` (razem z hasłami list dostępu) albo przez API; mapowanie starych adresów na węzły; certyfikaty przenoszone albo wystawiane na nowo |
 | **Tunel** | hub WireGuard, dołączanie węzłów tokenem, routing podsieci LAN (NAS, Home Assistant…), węzły widzą się nawzajem · kilka bramek, także czysty nginx bez WireGuarda · węzły za **zewnętrznym WireGuardem** (wg-easy) |
+| **Serwer WireGuard** (zamiast wg-easy) | klienci VPN dla ludzi i urządzeń w bramce: konfiguracje i kody QR, włączanie/wyłączanie, daty wygaśnięcia, ruch · import z wg-easy z bezpiecznym przełączeniem (najpierw sprawdza bramkę, przy błędzie wraca do wg-easy) |
 | **Cloudflare** | rekordy A/AAAA per host (bez wildcarda), certyfikaty wildcard (DNS-01), **Cloudflare Tunnel** (cloudflared — bez publicznego IP i otwartych portów) |
 | **Odwiedziny** | unikalni i powracający per domena, wykresy jak w Cloudflare — bez ciasteczek, bez botów, liczone na bramce z logów nginx |
 | **Podatności (CVE)** | skan oprogramowania w kontenerach (PHP, Node, Python, nginx, bazy… z metadanych obrazów) i zależności aplikacji (composer.lock, package-lock.json, poetry.lock…) w bazie OSV.dev, oznaczenie wykorzystywanych w atakach (CISA KEV), alerty i naprawa jednym kliknięciem (wdrożenie ze świeżym obrazem) — bez klucza API |
@@ -38,6 +39,7 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Ruch i bezpieczeństwo** | topka adresów IP z krajem i ISP (DB-IP Lite), podejrzane adresy (zalew zapytań, skanery, szukanie dziur), bany w nginx i firewallu (ipset), opcjonalny auto-ban z białą listą |
 | **Uptime** (à la Uptime Kuma) | monitory aplikacji, kontenerów, węzłów i URL, uptime 24 h / 7 dni / 30 dni, powiadomienia (panel, Discord, ntfy, Slack) |
 | **Panel** | FastAPI + Jinja2 + htmx + Alpine (bez NiceGUI, bez kroku build), ciemny kosmiczny motyw, użytkownicy i uprawnienia, SQLite albo MySQL/MariaDB |
+| **Asystent AI** | czat w rogu panelu, który sprawdza i działa tymi samymi narzędziami co serwer MCP (nigdy nie usuwa) — Claude, ChatGPT, Gemini, OpenRouter, Mistral, Groq, DeepSeek, Grok, lokalna Ollama albo dowolne API zgodne z OpenAI; ukryty, dopóki nie dodasz klucza (Ustawienia → Asystent AI) |
 | **Języki** | polski i angielski — każdy użytkownik wybiera swój w menu konta; nowy język to jeden plik JSON |
 | **Aplikacje z plików** | wrzucasz ZIP (albo SFTP), a Deployra to uruchamia: PHP + Apache, Python (skrypt, Flask, FastAPI, Django), Node.js (skrypt, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — zależności instalują się same |
 | **Zasoby i alerty** | historia CPU / RAM / dysku węzłów i aplikacji, progi z czasem trwania, wykrywanie OOM i pętli restartów, powiadomienia do panelu, webhooka, Discorda, Slacka, Telegrama, ntfy, Gotify, Pushovera albo e-mailem — kanały wybierasz osobno dla każdej reguły |
@@ -45,7 +47,7 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Kopie zapasowe** | stan panelu i **bazy danych aplikacji** (PostgreSQL, MySQL/MariaDB, MongoDB) według harmonogramu na S3/R2/MinIO, SFTP, FTP albo dysk — z retencją, pobieraniem i przywracaniem |
 | **Mapa** | graf całej infrastruktury: panel → bramki → węzły → kontenery LXC → aplikacje → domeny, ze stanem każdego elementu |
 | **Pluginy** | szablony aplikacji do kreatora (wbudowane: Uptime Kuma, Vaultwarden, Gitea, n8n, Grafana, WordPress…), paczki językowe, kod Pythona z własnymi stronami i obsługą zdarzeń |
-| **Aktualizacje** | panel sprawdza wydania, pokazuje baner „Dostępna aktualizacja” i na „Aktualizuj” podmienia w tle węzły, bramkę i siebie (albo robi to sam, jeśli włączysz automat) |
+| **Aktualizacje** | panel sprawdza wydania, pokazuje baner „Dostępna aktualizacja” i na „Aktualizuj” podmienia w tle węzły, każdą bramkę i siebie (albo robi to sam, jeśli włączysz automat) · usługi węzłów (wejście, strony statyczne) odświeżają obrazy z tej samej tabeli |
 
 ## Szybki start
 
@@ -120,7 +122,7 @@ zaktualizuje się dany komponent, a przy „brak” — dlaczego. Tryby:
 
 ### Wydawanie nowej wersji
 
-1. Podbij `__version__` w `shared/`, `backend/`, `gateway/` i `frontend/` (`*/__init__.py`).
+1. Podbij `__version__` w `shared/`, `backend/`, `gateway/` i `frontend/` (`*/__init__.py`) oraz `version` w `shared/pyproject.toml`.
 2. `git tag v1.1.0 && git push origin main v1.1.0`.
 
 GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)) puszcza testy, buduje cztery obrazy dla `amd64` i `arm64`,
@@ -422,8 +424,10 @@ polecenie i katalog roboczy ze starego obrazu nie przechodzą do nowego. Stary c
 
 **Ustawienia → Użytkownicy → edycja → Dostęp: Tylko przypisane serwery.** Takie konto widzi w panelu tylko **Moje serwery** —
 każdy inny adres jest zamknięty (nie tylko ukryty w menu). Przy użytkowniku (ikona serwerów) przypisujesz aplikacje albo kontenery
-i dla każdego zaznaczasz uprawnienia: **zasilanie** (start / stop / restart / kill), **logi**, **konsola**, **pliki** (wgrywanie ZIP),
-**wdrażanie** i **zmienne** (edycja env aplikacji). Użytkownik widzi zużycie RAM/CPU, status i adres swoich serwerów.
+i dla każdego zaznaczasz uprawnienia: **zasilanie** (start / stop / restart / kill), **logi**, **konsola**, **pliki** (pełny menedżer plików —
+przeglądanie, edycja, wgrywanie plików i folderów, pobieranie, zmiana nazw, usuwanie — tylko w kontenerze tej aplikacji; do tego
+wgrywanie ZIP-a), **wdrażanie** i **zmienne** (edycja env aplikacji). Uprawnienia są osobne dla każdego przypisanego serwera — na
+jednym mogą być pliki, na innym same logi. Użytkownik widzi zużycie RAM/CPU, status i adres swoich serwerów.
 
 ## Dwie bramki („widelec”)
 
@@ -460,8 +464,11 @@ działa z uprawnieniami panelu. Dokumentacja i przykład: [docs/plugins.pl.md](d
   nie da się podmienić kluczy bez kodu. Stare DH na liczbach pierwszych < 100 z XOR-em jest usunięte.
 - Każde żądanie panel → bramka/węzeł jest podpisane HMAC-SHA256 (znacznik czasu ±60 s, nonce przeciw powtórkom); ruch idzie tunelem WG.
 - API węzła i bramki słucha tylko na adresie w tunelu; pula portów aplikacji jest dostępna wyłącznie z `wg0` (reguła `DOCKER-USER`).
-- Hasła: scrypt (N=2^17, starsze hashe przeliczane przy logowaniu). Sesje: ciasteczko httponly + token CSRF, nowa sesja przy
-  każdym logowaniu, lista aktywnych sesji z wylogowaniem w **Moim koncie**. Sekrety zaszyfrowane AES-GCM w bazie.
+- Hasła: scrypt (N=2^15, r=8, p=3 — według OWASP równoważne N=2^17 przy ćwiartce pamięci; starsze hashe przeliczane przy logowaniu).
+  Sesje: ciasteczko httponly + token CSRF, nowa sesja przy każdym logowaniu, lista aktywnych sesji z wylogowaniem w **Moim koncie**;
+  karta otwarta przed ponownym zalogowaniem sama pobiera nowy token CSRF. Strony panelu idą z `Cache-Control: no-store, private`,
+  więc żaden CDN ani proxy nie zapamięta cudzej strony. Formularze z cudzymi danymi logowania są ukryte przed menedżerami haseł,
+  więc przeglądarka nie podstawi ich jako Twojego loginu do panelu. Sekrety zaszyfrowane AES-GCM w bazie.
 - **2FA** (TOTP + 10 kodów zapasowych) w **Moim koncie**; administrator może wymagać 2FA od wszystkich (Ustawienia → Użytkownicy).
 - Limity logowania trwałe w bazie: 10 błędów na 15 min z adresu, rosnące opóźnienie dla konta (bez blokady, którą mógłby wywołać obcy);
   prawdziwy adres klienta także za bramką brzegową (adresy tunelowe bramek są zaufanymi pośrednikami).
@@ -503,7 +510,6 @@ Stary kod (NiceGUI) został w historii gita.
 
 ## Znane ograniczenia
 
-- WireGuard, nginx, lego, cloudflared i sam aktualizator nie były jeszcze uruchomione na prawdziwym serwerze — testy pokrywają logikę.
 - Hosty za proxy Cloudflare (pomarańczowa chmurka, nie tunel) liczą odwiedzających po adresach krawędzi Cloudflare.
 - Stacki w CT na Proxmoxie: pliki compose leżą na hoście, więc montowania ścieżek względnych nie zadziałają — używaj wolumenów nazwanych.
 - Wdrożenia bez przestojów, logowanie Deployra, HTTP/3 i przywracanie baz są pokryte testami z atrapą Dockera i nginx — przy

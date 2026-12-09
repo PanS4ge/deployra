@@ -55,11 +55,11 @@
       </div>
       <div>
         <label class="label">{{ t("registries.field_username") }}</label>
-        <input class="input" type="text" name="username" placeholder="username" autocomplete="username" required>
+        <input class="input" type="text" name="username" placeholder="username" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
       </div>
       <div>
         <label class="label">{{ t("registries.field_password") }}</label>
-        <input class="input" type="password" name="password" placeholder="••••••••" autocomplete="current-password" required>
+        <input class="input" type="password" name="password" placeholder="••••••••" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
       </div>
       <div class="row" style="justify-content: flex-end">
         <button class="btn primary"><i class="bi bi-check-lg"></i> {{ t("registries.submit") }}</button>

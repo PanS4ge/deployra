@@ -29,7 +29,7 @@ from .web import is_htmx, render, toast
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_PREFIXES = ("/static/", "/hooks/", "/healthz", "/login", "/setup", "/language", "/favicon.ico", "/mcp",
                    "/minecraft/bridge/", "/minecraft/download/")  # plugin Minecrafta: podpis HMAC zamiast sesji
-TWOFA_FREE = {"account", "logout", "language", "static", "login", "healthz", "favicon.ico"}  # dostępne bez 2FA przy wymuszonym 2FA
+TWOFA_FREE = {"account", "logout", "language", "static", "login", "healthz", "favicon.ico", "session"}  # dostępne bez 2FA przy wymuszonym 2FA
 FORWARD_PUBLIC = ("/auth/forward", "/auth/forward/callback", "/auth/forward/login", "/auth/forward/totp", "/auth/forward/logout")  # bramka i host aplikacji: bez sesji (dokładne ścieżki)
 
 
@@ -133,8 +133,8 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
             request.state.csrf = session["csrf"]
             if request.method not in SAFE_METHODS and not getattr(request.state, "is_token_auth", False):
                 token = request.headers.get("X-CSRF-Token", "")
-                if not hmac.compare_digest(token, session["csrf"]):
-                    return JSONResponse({"detail": i18n.t("msg.csrf")}, status_code=403)
+                if not hmac.compare_digest(token, session["csrf"]):  # strona sprzed ponownego logowania: karta sama pobierze nowy token
+                    return JSONResponse({"detail": i18n.t("msg.csrf")}, status_code=403, headers={"X-CSRF-Failed": "1"})
             if (not session.get("totp_secret") and path.split("/")[1] not in TWOFA_FREE
                     and await run_in_threadpool(panel.db.setting, "require_2fa")):
                 # administrator wymaga 2FA: bez włączonego 2FA zostaje tylko Moje konto (żeby je włączyć)

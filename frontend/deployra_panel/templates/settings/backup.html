@@ -72,11 +72,11 @@
         <div class="grid grid-2">
           <div>
             <label class="label">{{ t("backup.s3_access_key") }}</label>
-            <input class="input" type="text" name="s3_access_key" value="{{ config.s3_access_key or '' }}" autocomplete="username">
+            <input class="input" type="text" name="s3_access_key" value="{{ config.s3_access_key or '' }}" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
           </div>
           <div>
             <label class="label">{{ t("backup.s3_secret_key") }}</label>
-            <input class="input" type="password" name="s3_secret_key" placeholder="••••••••" autocomplete="current-password">
+            <input class="input" type="password" name="s3_secret_key" placeholder="••••••••" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
           </div>
         </div>
         <div class="grid grid-2">
@@ -106,11 +106,11 @@
         <div class="grid grid-2">
           <div>
             <label class="label">{{ t("backup.ftp_user") }}</label>
-            <input class="input" type="text" name="ftp_user" value="{{ config.ftp_user or '' }}" placeholder="anonymous" autocomplete="username">
+            <input class="input" type="text" name="ftp_user" value="{{ config.ftp_user or '' }}" placeholder="anonymous" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
           </div>
           <div>
             <label class="label">{{ t("backup.ftp_password") }}</label>
-            <input class="input" type="password" name="ftp_password" placeholder="••••••••" autocomplete="current-password">
+            <input class="input" type="password" name="ftp_password" placeholder="••••••••" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
           </div>
         </div>
         <div class="grid grid-2">
@@ -142,11 +142,11 @@
         <div class="grid grid-2">
           <div>
             <label class="label">{{ t("backup.sftp_user") }}</label>
-            <input class="input" type="text" name="sftp_user" value="{{ config.sftp_user or 'root' }}" autocomplete="username">
+            <input class="input" type="text" name="sftp_user" value="{{ config.sftp_user or 'root' }}" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
           </div>
           <div>
             <label class="label">{{ t("backup.sftp_password") }}</label>
-            <input class="input" type="password" name="sftp_password" placeholder="••••••••" autocomplete="current-password">
+            <input class="input" type="password" name="sftp_password" placeholder="••••••••" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
           </div>
         </div>
         <div>

@@ -82,7 +82,7 @@
         <div class="seg sm"><label><input type="radio" name="auth" value="password" x-model="auth"><span>{{ t("common.password") }}</span></label>
           <label><input type="radio" name="auth" value="key" x-model="auth"><span>{{ t("ssh.key") }}</span></label></div></div>
       <div class="field full" x-show="auth === 'password'"><label>{{ t("common.password") }}</label>
-        <input class="input" name="password" type="password" autocomplete="new-password" placeholder="{{ t('ssh.secret_set') if ssh.has_secret else '' }}"></div>
+        <input class="input" name="password" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" placeholder="{{ t('ssh.secret_set') if ssh.has_secret else '' }}"></div>
       <div class="field full" x-show="auth === 'key'" x-cloak><label>{{ t("ssh.private_key") }}</label>
         <textarea class="textarea mono" name="key" style="min-height: 80px" spellcheck="false" placeholder="{{ t('ssh.secret_set') if ssh.has_secret else '-----BEGIN OPENSSH PRIVATE KEY-----' }}"></textarea>
         <input class="input" name="passphrase" type="password" autocomplete="off" placeholder="{{ t('ssh.passphrase') }}" style="margin-top: 6px"></div>

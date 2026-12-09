@@ -146,3 +146,44 @@ def test_panel_pages_are_never_cached_by_intermediaries(admin):
         assert "cookie" in response.headers.get("vary", "").lower(), path
     static = admin.get("/static/css/cosmos.css")
     assert "no-store" not in static.headers.get("cache-control", "")
+
+
+def test_other_peoples_credentials_are_not_offered_to_password_managers(admin):
+    """Formularz cudzego konta i dane usług zewnętrznych nie mogą wyglądać jak login do panelu — inaczej przeglądarka
+    zapisze je dla tej strony i później podstawi przy logowaniu (zalogowanie na cudze konto)."""
+    page = admin.get("/settings/users", headers={"HX-Request": ""}).text
+    new_form = page.split('name="id" value=""')[1].split("</form>")[0]
+    assert 'autocomplete="username"' not in new_form and 'autocomplete="off"' in new_form
+    for path in ("/settings/backup", "/settings/registries"):
+        html = admin.get(path, headers={"HX-Request": ""}).text
+        assert 'autocomplete="username"' not in html and 'autocomplete="current-password"' not in html, path
+
+
+def test_stale_csrf_is_marked_and_fresh_token_is_available(admin):
+    """Karta sprzed ponownego logowania: odrzucenie ma znacznik X-CSRF-Failed, a /session/token daje aktualny token."""
+    bad = admin.post("/settings", data={"base_domain": "x.pl"}, headers={"X-CSRF-Token": "stary"})
+    assert bad.status_code == 403 and bad.headers.get("X-CSRF-Failed") == "1"
+    data = admin.get("/session/token").json()
+    assert data["user"] and data["csrf"] and data["csrf"] in admin.get("/", headers={"HX-Request": ""}).text
+    assert "no-store" in admin.get("/session/token").headers["cache-control"]
+
+
+def test_login_does_not_wait_for_new_ip_alert(admin, monkeypatch):
+    """Alert „logowanie z nowego adresu” idzie w tle — wolny kanał powiadomień nie trzyma logowania."""
+    import asyncio
+    import time
+
+    from deployra_panel.services import alerts, audit
+
+    async def slow(*_a, **_k):
+        await asyncio.sleep(3)
+        return True
+
+    monkeypatch.setattr(alerts, "event", slow)
+    monkeypatch.setattr(audit, "had_logins", lambda *a: True)
+    monkeypatch.setattr(audit, "known_ip", lambda *a: False)
+    started = time.time()
+    fresh = TestClient(admin.app, follow_redirects=False)
+    response = fresh.post("/login", data={"email": "admin@example.com", "password": "bardzo-tajne"}, headers={"HX-Request": "true"})
+    assert response.status_code == 204, response.text
+    assert time.time() - started < 2.5

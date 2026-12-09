@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf }}">
+  <meta name="session-user" content="{{ user.id if user else '' }}">
   <meta name="htmx-config" content='{"defaultSwapStyle":"outerHTML","scrollIntoViewOnBoost":false,"historyCacheSize":0}'>
   <title>{% block title %}{{ title or "" }}{% endblock %} · Deployra</title>
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">

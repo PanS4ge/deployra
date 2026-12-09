@@ -43,7 +43,7 @@
     </div>
     <div class="field">
       <label for="{{ fid }}-password">{{ t("common.password") }}</label>
-      <input class="input" id="{{ fid }}-password" name="password" type="password" autocomplete="new-password"
+      <input class="input" id="{{ fid }}-password" name="password" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
              placeholder="{{ t('db.password_from_env', key=v.password_key) if v.password_key else (t('common.leave_empty_to_keep') if conn and conn.password else '') }}">
     </div>
     <div class="field">

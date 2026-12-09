@@ -421,7 +421,8 @@
     "title_login": "Sign in",
     "title_setup": "Welcome to Deployra",
     "forward_expired": "The sign-in link has expired or is invalid. Open the application again.",
-    "forward_failed": "Could not open the application. Check the account and the address."
+    "forward_failed": "Could not open the application. Check the account and the address.",
+    "logged_in_as": "Signed in as {name} ({email})"
   },
   "backup": {
     "download": "Download backup",
@@ -891,7 +892,8 @@
     "term_error_hint": "The container is stopped or has no shell (distroless image) — use the Files tab instead.",
     "term_reauth": "confirm your identity (password / 2FA) and try again",
     "editor_unsaved_confirm": "You have unsaved changes. Are you sure you want to switch files?",
-    "editor_read_error": "Error reading file"
+    "editor_read_error": "Error reading file",
+    "session_switched": "Signed in as {name} in another tab — reloading the page."
   },
   "logs": {
     "bad_level": "Level: {levels}",

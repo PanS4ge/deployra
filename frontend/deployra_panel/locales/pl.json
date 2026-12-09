@@ -421,7 +421,8 @@
     "title_login": "Logowanie",
     "title_setup": "Witaj w Deployrze",
     "forward_expired": "Link logowania wygasł albo jest nieprawidłowy. Otwórz aplikację ponownie.",
-    "forward_failed": "Nie udało się otworzyć aplikacji. Sprawdź konto i adres."
+    "forward_failed": "Nie udało się otworzyć aplikacji. Sprawdź konto i adres.",
+    "logged_in_as": "Zalogowano jako {name} ({email})"
   },
   "backup": {
     "download": "Pobierz kopię",
@@ -891,7 +892,8 @@
     "term_error_hint": "Kontener zatrzymany albo bez powłoki (obraz distroless) — pliki zobaczysz w zakładce Pliki.",
     "term_reauth": "potwierdź tożsamość (hasło / 2FA) i spróbuj jeszcze raz",
     "editor_unsaved_confirm": "Masz niezapisane zmiany. Czy na pewno chcesz przełączyć plik?",
-    "editor_read_error": "Błąd odczytu pliku"
+    "editor_read_error": "Błąd odczytu pliku",
+    "session_switched": "Zalogowano w innej karcie jako {name} — odświeżam stronę."
   },
   "logs": {
     "bad_level": "Poziom: {levels}",

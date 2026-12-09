@@ -33,13 +33,13 @@
     <div class="card-head"><h3><i class="bi bi-person-plus"></i> {{ t("sftp.account") }}</h3></div>
     <form class="card-body stack" hx-post="/nodes/{{ node.id }}/sftp" hx-swap="none">
       <div class="form-grid">
-        <div class="field"><label>{{ t("sftp.login") }}</label><input class="input mono" name="username" autocomplete="username" required pattern="[a-z0-9][a-z0-9_.\-]{1,31}"></div>
+        <div class="field"><label>{{ t("sftp.login") }}</label><input class="input mono" name="username" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required pattern="[a-z0-9][a-z0-9_.\-]{1,31}"></div>
         <div class="field"><label>{{ t("sftp.site") }}</label>
           <select class="select" name="slug" required>
             {% for a in apps %}<option value="{{ a.slug }}">{{ a.name }} ({{ a.slug }})</option>{% else %}<option value="" disabled selected>{{ t("sftp.create_site_first") }}</option>{% endfor %}
           </select>
         </div>
-        <div class="field full"><label>{{ t("common.password") }}</label><input class="input" name="password" type="password" autocomplete="new-password" placeholder="{{ t('common.leave_empty_to_keep') }}"></div>
+        <div class="field full"><label>{{ t("common.password") }}</label><input class="input" name="password" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" placeholder="{{ t('common.leave_empty_to_keep') }}"></div>
         <div class="field full"><label>{{ t("sftp.ssh_keys") }}</label><textarea class="textarea" name="keys" style="min-height: 70px" placeholder="ssh-ed25519 AAAA…"></textarea></div>
       </div>
       <div class="row" style="justify-content: flex-end"><button class="btn primary"><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>

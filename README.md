@@ -28,9 +28,10 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Apps** | wizard: Docker image, docker-compose, static site (ZIP + SFTP), Git repository (Dockerfile build, GitHub/Gitea webhook) · domain, Cloudflare DNS record, Let's Encrypt and a test through the tunnel in one step · rollback · optional **zero downtime** · build-time variables, `.env` editor, shared variables · scheduled tasks (cron) inside the container |
 | **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks · file manager (whole folders too: upload and download as ZIP) · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
 | **Proxmox** | a backend on the Proxmox host shows **every LXC container running Docker** — no agent inside each CT |
-| **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app |
+| **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app · **step-by-step diagnostics** of a domain (DNS, certificate, route to the app, HTTPS from outside — each problem with a fix) and **self-healing HTTPS** (domains without a certificate get one automatically) |
 | **Import from NPM** | from `database.sqlite` (including access list passwords) or through the API; map old targets to nodes; move certificates or reissue them |
 | **Tunnel** | WireGuard hub, join nodes with a token, LAN subnet routing (NAS, Home Assistant…), nodes can reach each other · several gateways, including plain nginx without WireGuard · nodes behind an **external WireGuard** (wg-easy) |
+| **WireGuard server** (instead of wg-easy) | VPN clients for people and devices in the gateway: configs and QR codes, enable/disable, expiry dates, traffic · import from wg-easy with a safe cutover (checks the gateway first, rolls back to wg-easy on failure) |
 | **Cloudflare** | per-host A/AAAA records (no wildcard needed), wildcard certificates (DNS-01), **Cloudflare Tunnel** (cloudflared — no public IP, no open ports) |
 | **Visits** | unique and returning visitors per domain, Cloudflare-style charts — no cookies, no bots, counted on the gateway from nginx logs |
 | **Vulnerabilities (CVE)** | scans the software in containers (PHP, Node, Python, nginx, databases… from image metadata) and app dependencies (composer.lock, package-lock.json, poetry.lock…) against OSV.dev, flags ones exploited in the wild (CISA KEV), alerts and a one-click fix (redeploy with a fresh image) — no API key |
@@ -38,6 +39,7 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Traffic & security** | top IP addresses with country and ISP (DB-IP Lite), suspicious addresses (floods, scanners, vulnerability probes), bans in nginx and the firewall (ipset), optional auto-ban with an allowlist |
 | **Uptime** (à la Uptime Kuma) | monitors for apps, containers, nodes and URLs, 24 h / 7 d / 30 d uptime, notifications (panel, Discord, ntfy, Slack) |
 | **Panel** | FastAPI + Jinja2 + htmx + Alpine (no build step), dark cosmic theme, users and permissions, SQLite or MySQL/MariaDB |
+| **AI assistant** | a chat in the corner of the panel that can look things up and act through the same tools as the MCP server (never deletes) — Claude, ChatGPT, Gemini, OpenRouter, Mistral, Groq, DeepSeek, Grok, a local Ollama or any OpenAI-compatible API; hidden until you add a key (Settings → AI assistant) |
 | **Languages** | Polish and English — every user picks their own in the account menu; a new language is a single JSON file |
 | **Apps from files** | upload a ZIP (or use SFTP) and Deployra runs it: PHP + Apache, Python (script, Flask, FastAPI, Django), Node.js (script, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — dependencies installed automatically |
 | **Resources & alerts** | CPU / RAM / disk history per node and per app, thresholds with duration, OOM and restart-loop detection, notifications to the panel, webhook, Discord, Slack, Telegram, ntfy, Gotify, Pushover or email — you pick the channels per rule |
@@ -45,7 +47,7 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Backups** | panel state and **app databases** (PostgreSQL, MySQL/MariaDB, MongoDB) on a schedule to S3/R2/MinIO, SFTP, FTP or disk — with retention, download and restore |
 | **Map** | a graph of the whole infrastructure: panel → gateways → nodes → LXC containers → apps → domains, with the state of each element |
 | **Plugins** | app templates for the wizard (Uptime Kuma, Vaultwarden, Gitea, n8n, Grafana, WordPress… built in), language packs, Python code with its own pages and event handlers |
-| **Updates** | the panel checks for releases, shows an “Update available” banner and on “Update” replaces nodes, the gateway and itself in the background (or does it on its own if you enable auto-update) |
+| **Updates** | the panel checks for releases, shows an “Update available” banner and on “Update” replaces nodes, every gateway and itself in the background (or does it on its own if you enable auto-update) · node services (ingress, static sites) get their images refreshed from the same table |
 
 ## Quick start
 
@@ -123,7 +125,7 @@ each component will be updated, and for “none” — why. Modes:
 
 ### Cutting a release
 
-1. Bump `__version__` in `shared/`, `backend/`, `gateway/` and `frontend/` (`*/__init__.py`).
+1. Bump `__version__` in `shared/`, `backend/`, `gateway/` and `frontend/` (`*/__init__.py`) and `version` in `shared/pyproject.toml`.
 2. `git tag v1.1.0 && git push origin main v1.1.0`.
 
 GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)) runs the tests, builds four images for `amd64` and `arm64`,
@@ -424,8 +426,9 @@ start (or doesn't answer). Change the image in the stack file in Portainer too �
 
 **Settings → Users → edit → Access: Assigned servers only.** Such an account only sees **My servers** in the panel — every other address
 is closed (not just hidden in the menu). Next to the user (servers icon) you assign apps or containers and pick permissions for each:
-**power** (start / stop / restart / kill), **logs**, **console**, **files** (ZIP upload), **deploy** and **variables** (app env).
-The user sees RAM/CPU usage, status and address of their servers.
+**power** (start / stop / restart / kill), **logs**, **console**, **files** (a full file manager — browse, edit, upload files and folders,
+download, rename, delete — limited to that app's container; plus ZIP upload), **deploy** and **variables** (app env). Permissions are per
+assigned server, so one server can have files and another only logs. The user sees RAM/CPU usage, status and address of their servers.
 
 ## Two gateways ("fork")
 
@@ -462,8 +465,11 @@ with the panel's privileges. Reference and examples: [docs/plugins.md](docs/plug
   keys can't be swapped without the code. The old DH on primes < 100 with XOR is gone.
 - Every panel → gateway/node request is signed with HMAC-SHA256 (±60 s timestamp, nonce against replays); traffic goes through the WG tunnel.
 - The node and gateway APIs only listen on the tunnel address; the app port pool is reachable only from `wg0` (`DOCKER-USER` rule).
-- Passwords: scrypt (N=2^17, older hashes upgraded at sign-in). Sessions: httponly cookie + CSRF token, a new session on every
-  sign-in, active sessions with sign-out in **My account**. Secrets are AES-GCM encrypted in the database.
+- Passwords: scrypt (N=2^15, r=8, p=3 — OWASP-equivalent to N=2^17 at a quarter of the memory; older hashes upgraded at sign-in). Sessions:
+  httponly cookie + CSRF token, a new session on every sign-in, active sessions with sign-out in **My account**; a tab opened before
+  signing in again picks up the new CSRF token by itself. Panel pages are sent with `Cache-Control: no-store, private` so no CDN or
+  proxy can keep someone's page. Forms with other people's or third-party credentials are hidden from password managers, so the
+  browser never offers them as your panel login. Secrets are AES-GCM encrypted in the database.
 - **2FA** (TOTP + 10 backup codes) in **My account**; the administrator can require 2FA from everyone (Settings → Users).
 - Persistent sign-in limits: 10 failures per 15 min per address, a growing delay per account (no lockout a stranger could trigger);
   the real client address also behind the edge gateway (gateway tunnel addresses are trusted proxies).
@@ -504,7 +510,6 @@ The old NiceGUI code lives on in the git history.
 
 ## Known limitations
 
-- WireGuard, nginx, lego, cloudflared and the updater itself haven't run on a real server yet — the tests cover the logic.
 - Hosts behind the Cloudflare proxy (orange cloud, not the tunnel) count visitors by Cloudflare edge addresses.
 - Stacks inside a Proxmox CT: compose files live on the host, so relative path mounts won't work — use named volumes.
 - Zero-downtime deploys, Deployra login, HTTP/3 and database restores are covered by tests with a fake Docker and nginx — on first

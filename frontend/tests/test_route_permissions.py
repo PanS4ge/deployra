@@ -39,6 +39,7 @@ VIEW_ANY_ACCOUNT = {
     ("GET", "/plugins/{plugin_id}/static/{path:path}"),
     # asystent AI: rozmowa dla każdego pełnego konta, a każde narzędzie sprawdza uprawnienia osoby, która pyta
     ("GET", "/ai/messages"), ("POST", "/ai/chat"), ("POST", "/ai/reset"),
+    ("GET", "/session/token"),  # własny token CSRF zalogowanej przeglądarki
     # własne konto: bez uprawnień do kont widać i zmienia się tylko siebie (sprawdzane w trasie)
     ("GET", "/settings/users"), ("POST", "/settings/users/save"),
     ("GET", "/account"), ("POST", "/account/password"), ("POST", "/account/2fa/start"), ("POST", "/account/2fa/enable"),
