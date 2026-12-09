@@ -1,16 +1,30 @@
 {% extends "settings/_layout.html" %}
 {% block crumbs %}<div class="crumbs"><a href="/settings">{{ t("nav.settings") }}</a> /</div>{% endblock %}
 {% block settings %}
-<div class="card">
+<div class="card" x-data="{ providers: {{ providers | jsonattr }}, provider: {{ conf.provider | jsonattr }}, savedProvider: {{ conf.provider | jsonattr }},
+                            get p() { return this.providers[this.provider] } }">
   <div class="card-head"><h3><i class="bi bi-stars"></i> {{ t("ai.title") }}</h3>
-    <span class="spacer"></span><span class="badge {{ 'ok' if has_key else '' }}">{{ t("ai.key_set") if has_key else t("ai.key_missing") }}</span></div>
+    <span class="spacer"></span><span class="badge {{ 'ok' if on else '' }}">{{ t("ai.on") if on else t("ai.off") }}</span></div>
   <form class="card-body form-grid" hx-post="/settings/ai" hx-swap="none">
     <div class="field full small">{{ t("ai.text") }}</div>
-    <div class="field full"><label>{{ t("ai.api_key") }}</label>
-      <input class="input mono" name="api_key" type="password" autocomplete="off" placeholder="{{ t('ai.key_keep') if has_key else 'sk-ant-…' }}">
-      <div class="hint">{{ t("ai.key_hint") }}</div></div>
+    <div class="field"><label>{{ t("ai.provider") }}</label>
+      <select class="select" name="provider" x-model="provider">
+        {% for name, p in providers.items() %}<option value="{{ name }}">{{ p.label }}</option>{% endfor %}
+      </select>
+      <div class="hint" x-show="provider === 'custom'">{{ t("ai.custom_hint") }}</div>
+      <div class="hint" x-show="provider === 'ollama'">{{ t("ai.ollama_hint") }}</div></div>
     <div class="field"><label>{{ t("ai.model") }}</label>
-      <select class="select" name="model">{% for m in models %}<option value="{{ m }}" {{ 'selected' if m == model }}>{{ t("ai.model_" ~ m.split('-')[1]) }} ({{ m }})</option>{% endfor %}</select></div>
+      <input class="input mono" name="model" list="ai-models" value="{{ model }}" :placeholder="p.default_model || 'model'"
+             x-effect="if (provider !== savedProvider) $el.value = p.default_model">
+      <datalist id="ai-models"><template x-for="m in p.models"><option :value="m"></option></template></datalist>
+      <div class="hint">{{ t("ai.model_hint") }}</div></div>
+    <div class="field full"><label>{{ t("ai.api_key") }} <span class="muted small" x-show="!p.key_required">({{ t("ai.optional") }})</span></label>
+      <input class="input mono" name="api_key" type="password" autocomplete="off"
+             :placeholder="provider === savedProvider && {{ has_key | tojson }} ? '{{ t('ai.key_keep') }}' : ''">
+      <div class="hint">{{ t("ai.key_hint") }} <template x-if="p.key_url"><a :href="p.key_url" target="_blank" rel="noopener" x-text="p.key_url"></a></template></div></div>
+    <div class="field full" x-show="!p.base_url || provider === 'ollama' || provider === 'custom'"><label>{{ t("ai.base_url") }}</label>
+      <input class="input mono" name="base_url" value="{{ conf.base_url or '' }}" :placeholder="p.base_url || 'https://example.com/v1'">
+      <div class="hint">{{ t("ai.base_url_hint") }}</div></div>
     <div class="field full callout info"><i class="bi bi-shield-check"></i><div class="small">{{ t("ai.tools_hint") }}</div></div>
     <div class="field full row" style="justify-content: space-between">
       {% if has_key %}<label class="check"><input type="checkbox" name="clear_key" value="1"><span class="sw"></span><span>{{ t("ai.clear_key") }}</span></label>{% else %}<span></span>{% endif %}

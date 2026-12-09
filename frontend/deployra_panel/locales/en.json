@@ -1934,7 +1934,12 @@
     "helper_failed": "the updater finished without the new version (code {code}) — the old version stays",
     "helper_no_backend": "couldn't find the node container (deployra-backend) on this server",
     "helper_no_mounts": "the node container has no data volume ({path}) or docker.sock — update it manually (Pull and redeploy)",
-    "helper_local_image": "the node image {image} is built locally — update from source on the server"
+    "helper_local_image": "the node image {image} is built locally — update from source on the server",
+    "comp_gateway_on": "Gateway on {node} · {container}",
+    "comp_ingress": "Ingress · {node}",
+    "comp_static": "Static sites · {node}",
+    "service_current": "{name}: image {image} is current — container unchanged",
+    "service_refreshed": "{name}: pulled a newer {image}, container recreated"
   },
   "updater": {
     "bad_version": "invalid version number",
@@ -2024,7 +2029,13 @@
     "mode_helper_hint": "The node has no updater of its own — the panel starts an updater container with the new image on it, which swaps the node and goes back to the old one on failure",
     "beta_channel": "Beta channel (prereleases)",
     "beta_hint": "Check and install beta prereleases before official stable releases.",
-    "beta_confirm": "Beta versions may contain bugs and unexpected changes. Are you sure you want to join the beta channel?"
+    "beta_confirm": "Beta versions may contain bugs and unexpected changes. Are you sure you want to join the beta channel?",
+    "mode_refresh": "image refresh via {node}",
+    "mode_refresh_hint": "nginx without a Deployra version — the node pulls a fresh image with the same tag (security patches) and recreates the container only if the image changed.",
+    "refresh": "Refresh image",
+    "confirm_refresh": "Refresh image {image} for “{name}”? The container is recreated only if the image changed (a brief interruption).",
+    "newer_local": "newer image pulled",
+    "newer_local_hint": "The node already has a newer image with this tag — refresh to use it."
   },
   "uptime": {
     "changed": "changed {ago}",
@@ -3030,17 +3041,12 @@
   },
   "ai": {
     "title": "AI assistant",
-    "text": "A chat window in the bottom-right corner of the panel. The assistant (Claude) sees nodes, apps, containers and logs through the same tools as MCP — with the permissions of whoever is chatting.",
-    "api_key": "Anthropic API key",
-    "key_hint": "A key from console.anthropic.com → API Keys. Stored encrypted; never sent to the browser.",
+    "text": "A chat window in the bottom-right corner of the panel. The assistant sees nodes, apps, containers and logs through the same tools as MCP — with the permissions of whoever is chatting — and knows which panel page you are on.",
+    "api_key": "API key",
+    "key_hint": "Stored encrypted; never sent to the browser. Get a key here:",
     "key_keep": "Leave empty to keep the current key",
-    "key_set": "key saved",
-    "key_missing": "no key",
     "clear_key": "Remove the key (turns the chat off)",
     "model": "Model",
-    "model_opus": "Opus — smartest",
-    "model_sonnet": "Sonnet — faster, cheaper",
-    "model_haiku": "Haiku — cheapest",
     "tools_hint": "The assistant can deploy and change apps but never deletes anything — deleting stays in the panel, with confirmation. The conversation lives in panel memory until restart.",
     "saved": "Assistant settings saved.",
     "chat_title": "Deployra assistant",
@@ -3048,7 +3054,7 @@
     "send": "Send",
     "hello": "Hi! Ask about servers, apps, logs or ask me to deploy something.",
     "placeholder": "E.g. which server has the least free memory? (Enter — send)",
-    "no_key": "No API key — enter it in Settings → AI assistant.",
+    "no_key": "The assistant isn't set up — Settings → AI assistant.",
     "bad_key": "The API key is invalid or expired.",
     "rate_limited": "API rate limit — try again in a moment.",
     "api_error": "API error: {error}",
@@ -3056,6 +3062,19 @@
     "refused": "The model declined to answer this question.",
     "too_many_steps": "Too many steps in one answer — make the question more specific.",
     "empty": "(no answer)",
-    "tool_blocked": "Deleting isn't available to the assistant — do it in the panel."
+    "tool_blocked": "Deleting isn't available to the assistant — do it in the panel.",
+    "provider": "Provider",
+    "on": "on",
+    "off": "off",
+    "optional": "optional",
+    "model_hint": "Pick from the list or type any model name this provider offers.",
+    "base_url": "API address",
+    "base_url_hint": "An OpenAI-compatible address (…/v1). For Ollama on the panel's server it's usually http://host.docker.internal:11434/v1.",
+    "custom_hint": "Any server speaking OpenAI Chat Completions (vLLM, LM Studio, LiteLLM, Azure OpenAI…).",
+    "ollama_hint": "The model runs on your own server — no key and no data leaves it. The model must support tools.",
+    "bad_provider": "Unknown AI provider.",
+    "bad_model": "Invalid model name.",
+    "bad_url": "Invalid API address (http:// or https://).",
+    "url_required": "Enter the API address of an OpenAI-compatible server."
   }
 }

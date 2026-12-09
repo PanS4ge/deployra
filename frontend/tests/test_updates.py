@@ -448,3 +448,59 @@ async def test_auto_update_beta_condition(admin, monkeypatch):
     assert started_versions == [("99.0.0-beta.1", True)]
 
 
+
+
+class FakeServiceNode:
+    def __init__(self, changed: bool):
+        self.changed, self.posts = changed, []
+
+    async def post(self, path, json=None, timeout=None):
+        self.posts.append(path)
+        return {"kind": "ingress", "changed": self.changed, "image": "nginx:alpine", "needs_config": self.changed}
+
+
+def test_node_extras_list_unreachable_gateway_and_services():
+    node = {"key": "node-6", "name": "cezary", "online": True, "version": "3.2.3", "update": {"available": True, "mode": "image"},
+            "client": object(), "address": "cezary178.mikrus.xyz",
+            "peers": [{"id": "g6", "name": "deployra-cezary-gateway", "component": "gateway", "image": "ghcr.io/pans4ge/deployra-wg:1.2.4", "state": "idle"}],
+            "services": [{"kind": "ingress", "name": "deployra-ingress", "image": "nginx:alpine", "state": "running", "port": 40330, "newer_local": False}]}  # fmt: skip
+    offline_gateway = {"key": "gw-2", "name": "Bramka · 10.8.0.1", "online": False, "version": None, "update": None, "address": "10.8.0.1"}
+    items = updates._node_extras([offline_gateway, node])
+    gw = next(i for i in items if i["key"] == "peer-6-deployra-cezary-gateway")
+    assert gw["version"] == "1.2.4" and gw["via"]["container"] == "g6" and gw["update"]["mode"] == "node"
+    ingress = next(i for i in items if i["key"] == "svc-6-ingress")
+    assert ingress["address"] == "cezary178.mikrus.xyz:40330" and ingress["service"]["kind"] == "ingress"
+    assert [i["key"] for i in items] == ["gw-2", "node-6", "peer-6-deployra-cezary-gateway", "svc-6-ingress"]  # pod swoim węzłem
+    assert updates._image_version("deployra/local") is None
+
+
+@pytest.mark.anyio
+async def test_unreachable_gateway_updated_by_node_and_ingress_refreshed(admin, monkeypatch):
+    panel = admin.app.state.panel
+    monkeypatch.setattr(updates, "POLL", 0)
+    node = FakePeerNode()
+    item = {"key": "peer-6-deployra-wg", "name": "Bramka na cezary", "client": None, "online": True, "version": "1.2.4",
+            "update": {"available": True, "mode": "node"},
+            "via": {"key": "node-6", "name": "cezary", "client": node, "component": "gateway", "container": "g6", "peer": "deployra-wg"}}  # fmt: skip
+    job = Job("update", "test")
+    assert await updates._peer(panel, job, item, NEWER)  # bramki nie da się zapytać — liczy się raport węzła
+    assert node.requests == [{"container": "g6", "version": NEWER}]
+
+    synced = []
+
+    async def fake_sync(p, n):
+        synced.append(n["id"])
+        return {}
+
+    from deployra_panel.services import node_ingress
+
+    monkeypatch.setattr(node_ingress, "sync_node", fake_sync)
+    node_id = panel.db.insert("nodes", name="cezary", transport="direct", status="paired", api_url="http://cezary:2750", secret=panel.sealer.seal(b"n" * 32))
+    for changed in (False, True):
+        service_node = FakeServiceNode(changed)
+        svc = {"key": f"svc-{node_id}-ingress", "name": "Wejście · cezary", "version": "nginx:alpine",
+               "service": {"kind": "ingress", "node_id": node_id, "client": service_node, "node": "cezary"}}  # fmt: skip
+        job = Job("update", "test")
+        assert await updates._refresh_service(panel, job, svc)
+        assert service_node.posts == ["/api/update/system/ingress"]
+    assert synced == [node_id]  # konfigurację wejścia panel wgrywa tylko po odtworzeniu kontenera

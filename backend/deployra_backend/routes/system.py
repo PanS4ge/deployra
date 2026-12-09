@@ -347,6 +347,26 @@ def update_peers(log: str = "", ctx: Context = Depends(get_ctx)) -> dict:
     return {"service": NAME, "version": __version__, "peers": peers}
 
 
+@router.get("/update/system")
+def update_system(ctx: Context = Depends(get_ctx)) -> dict:
+    """Usługi węzła na obrazach nginx (wejście, strony statyczne) — do odświeżenia obrazu z panelu."""
+    from ..services import system_images
+
+    return {"services": system_images.listing(ctx)}
+
+
+@router.post("/update/system/{kind}")
+def update_system_refresh(kind: str, ctx: Context = Depends(get_ctx)) -> dict:
+    from ..services import system_images
+
+    if kind not in system_images.KINDS:
+        raise HTTPException(404, kind)
+    try:
+        return system_images.refresh(ctx, kind)
+    except LookupError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @router.post("/update/peer")
 def update_peer(body: PeerUpdateRequest, ctx: Context = Depends(get_ctx)) -> dict:
     if not hasattr(ctx.updates, "request_peer"):

@@ -1934,7 +1934,12 @@
     "helper_failed": "aktualizator zakończył się bez nowej wersji (kod {code}) — stara wersja zostaje",
     "helper_no_backend": "nie znalazłem kontenera węzła (deployra-backend) na tym serwerze",
     "helper_no_mounts": "kontener węzła nie ma wolumenu danych ({path}) albo docker.sock — zaktualizuj go ręcznie (Pull and redeploy)",
-    "helper_local_image": "obraz węzła {image} jest zbudowany lokalnie — aktualizacja ze źródeł na serwerze"
+    "helper_local_image": "obraz węzła {image} jest zbudowany lokalnie — aktualizacja ze źródeł na serwerze",
+    "comp_gateway_on": "Bramka na {node} · {container}",
+    "comp_ingress": "Wejście · {node}",
+    "comp_static": "Strony statyczne · {node}",
+    "service_current": "{name}: obraz {image} jest aktualny — kontener bez zmian",
+    "service_refreshed": "{name}: pobrano nowszy obraz {image}, kontener odtworzony"
   },
   "updater": {
     "bad_version": "nieprawidłowy numer wersji",
@@ -2024,7 +2029,13 @@
     "mode_helper_hint": "Węzeł nie ma własnego aktualizatora — panel postawi na nim kontener aktualizatora z nowym obrazem, który podmieni węzeł i wróci do starego przy błędzie",
     "beta_channel": "Kanał testowy (wersje beta)",
     "beta_hint": "Wyszukuj i instaluj wersje testowe beta przed oficjalnymi wydaniami stabilnymi.",
-    "beta_confirm": "Wersje beta mogą zawierać błędy i nieoczekiwane zmiany. Czy na pewno chcesz dołączyć do kanału testowego?"
+    "beta_confirm": "Wersje beta mogą zawierać błędy i nieoczekiwane zmiany. Czy na pewno chcesz dołączyć do kanału testowego?",
+    "mode_refresh": "odświeżenie obrazu przez {node}",
+    "mode_refresh_hint": "nginx bez wersji Deployry — węzeł pobiera świeży obraz z tym samym tagiem (łatki bezpieczeństwa) i odtwarza kontener tylko, gdy obraz się zmienił.",
+    "refresh": "Odśwież obraz",
+    "confirm_refresh": "Odświeżyć obraz {image} dla „{name}”? Kontener powstanie od nowa tylko, gdy obraz się zmienił (chwila przerwy).",
+    "newer_local": "nowszy obraz pobrany",
+    "newer_local_hint": "Na węźle jest już nowszy obraz z tym tagiem — odśwież, aby go użyć."
   },
   "uptime": {
     "changed": "zmiana {ago}",
@@ -3030,17 +3041,12 @@
   },
   "ai": {
     "title": "Asystent AI",
-    "text": "Okienko czatu w prawym dolnym rogu panelu. Asystent (Claude) widzi węzły, aplikacje, kontenery i logi przez te same narzędzia co MCP — z uprawnieniami osoby, która z nim rozmawia.",
-    "api_key": "Klucz API Anthropic",
-    "key_hint": "Klucz z console.anthropic.com → API Keys. Trzymany zaszyfrowany; nie trafia do przeglądarki.",
+    "text": "Okienko czatu w prawym dolnym rogu panelu. Asystent widzi węzły, aplikacje, kontenery i logi przez te same narzędzia co MCP — z uprawnieniami osoby, która z nim rozmawia — i wie, na jakiej stronie panelu jesteś.",
+    "api_key": "Klucz API",
+    "key_hint": "Trzymany zaszyfrowany; nie trafia do przeglądarki. Klucz weźmiesz tutaj:",
     "key_keep": "Zostaw puste, aby zachować obecny klucz",
-    "key_set": "klucz zapisany",
-    "key_missing": "brak klucza",
     "clear_key": "Usuń klucz (wyłącza czat)",
     "model": "Model",
-    "model_opus": "Opus — najmądrzejszy",
-    "model_sonnet": "Sonnet — szybszy, tańszy",
-    "model_haiku": "Haiku — najtańszy",
     "tools_hint": "Asystent może wdrażać i zmieniać aplikacje, ale niczego nie usuwa — usuwanie zostaje w panelu, z potwierdzeniem. Rozmowa jest w pamięci panelu do restartu.",
     "saved": "Zapisano ustawienia asystenta.",
     "chat_title": "Asystent Deployry",
@@ -3048,7 +3054,7 @@
     "send": "Wyślij",
     "hello": "Cześć! Zapytaj o serwery, aplikacje, logi albo poproś o wdrożenie.",
     "placeholder": "Np. który serwer ma najmniej wolnej pamięci? (Enter — wyślij)",
-    "no_key": "Brak klucza API — wpisz go w Ustawienia → Asystent AI.",
+    "no_key": "Asystent nie jest skonfigurowany — Ustawienia → Asystent AI.",
     "bad_key": "Klucz API jest nieprawidłowy albo wygasł.",
     "rate_limited": "Limit zapytań do API — spróbuj za chwilę.",
     "api_error": "Błąd API: {error}",
@@ -3056,6 +3062,19 @@
     "refused": "Model odmówił odpowiedzi na to pytanie.",
     "too_many_steps": "Za dużo kroków w jednej odpowiedzi — doprecyzuj pytanie.",
     "empty": "(brak odpowiedzi)",
-    "tool_blocked": "Usuwanie nie jest dostępne dla asystenta — zrób to w panelu."
+    "tool_blocked": "Usuwanie nie jest dostępne dla asystenta — zrób to w panelu.",
+    "provider": "Dostawca",
+    "on": "włączony",
+    "off": "wyłączony",
+    "optional": "opcjonalnie",
+    "model_hint": "Wybierz z listy albo wpisz dowolną nazwę modelu u tego dostawcy.",
+    "base_url": "Adres API",
+    "base_url_hint": "Adres zgodny z OpenAI (…/v1). Dla Ollamy na tym samym serwerze co panel zwykle http://host.docker.internal:11434/v1.",
+    "custom_hint": "Dowolny serwer zgodny z OpenAI Chat Completions (vLLM, LM Studio, LiteLLM, Azure OpenAI…).",
+    "ollama_hint": "Model działa na Twoim serwerze — bez klucza i bez wysyłania danych na zewnątrz. Model musi obsługiwać narzędzia (tools).",
+    "bad_provider": "Nieznany dostawca AI.",
+    "bad_model": "Nieprawidłowa nazwa modelu.",
+    "bad_url": "Nieprawidłowy adres API (http:// albo https://).",
+    "url_required": "Podaj adres API serwera zgodnego z OpenAI."
   }
 }

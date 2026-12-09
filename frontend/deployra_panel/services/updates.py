@@ -298,18 +298,68 @@ async def components(panel: Any, log_lines: int = 0) -> list[dict[str, Any]]:
                 item["peers"] = (await asyncio.wait_for(client.get("/api/update/peers"), 8)).get("peers") or []
             except (RemoteError, httpx.HTTPError, asyncio.TimeoutError):
                 pass
+        if key.startswith("node-"):
+            try:  # wejście i strony statyczne (nginx) — węzły od 3.2.3
+                item["services"] = (await asyncio.wait_for(client.get("/api/update/system"), 8)).get("services") or []
+            except (RemoteError, httpx.HTTPError, asyncio.TimeoutError):
+                item["services"] = []
         return item
 
     items += await asyncio.gather(*(fetch(*args) for args in remote))
     _link_peers(items)  # przed pomocnikiem — panel i bramkę podmienia tylko węzeł z własnym aktualizatorem
+    items = _node_extras(items)
     for item in items:
         update = item.get("update") or {}
         if item["key"].startswith("node-") and item["online"] and not update.get("available") and update.get("reason", "no_updater") in HELPER_REASONS:
             item["update"] = {**update, "available": True, "mode": "helper"}
     target = target_version(panel)
     for item in items:
-        item["behind"] = bool(item["version"] and is_newer(target, item["version"]))
+        item["behind"] = bool(item["version"] and not item.get("service") and is_newer(target, item["version"]))
     return items
+
+
+SERVICE_ICONS = {"ingress": "door-open", "static": "file-earmark-richtext"}
+
+
+def _image_version(image: str | None) -> str | None:
+    """`ghcr.io/pans4ge/deployra-wg:1.2.4` → `1.2.4` (tag obrazu jako wersja bramki, której panel nie może zapytać)."""
+    tag = (image or "").rsplit("/", 1)[-1].partition(":")[2]
+    return normalize(tag) if parse_version(tag) else None
+
+
+def _node_extras(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pod każdym węzłem: bramki z jego hosta, których panel nie zna albo nie dosięga (np. sparowane po adresie z cudzej sieci
+    WireGuard), i usługi węzła na obrazach nginx (wejście, strony statyczne) — wszystko do zaktualizowania przez ten węzeł."""
+    claimed = {(i.get("via") or {}).get("container") for i in items}
+    out: list[dict[str, Any]] = []
+    for item in items:
+        out.append(item)
+        if not (item["key"].startswith("node-") and item["online"]):
+            continue
+        node_id = item["key"].removeprefix("node-")
+        for peer in item.get("peers") or []:
+            if peer.get("component") != "gateway" or peer["id"] in claimed:
+                continue
+            update = {"available": True, "mode": "node"}
+            if peer.get("state") in ("queued", "running", "error", "done"):
+                update.update(state=peer["state"], target=peer.get("target"), step=peer.get("step"), message=peer.get("message", ""),
+                              updated=peer.get("updated"))  # fmt: skip
+            out.append({"key": f"peer-{node_id}-{peer['name']}", "name": t("upd.comp_gateway_on", node=item["name"], container=peer["name"]),
+                        "icon": "diagram-3", "online": True, "version": _image_version(peer.get("image")), "update": update, "client": None,
+                        "error": None, "address": item["address"], "peers": [], "sub": True,
+                        "via": {"key": item["key"], "name": item["name"], "client": item["client"], "component": "gateway",
+                                "container": peer["id"], "peer": peer["name"]}})  # fmt: skip
+        for service in item.get("services") or []:
+            running = service.get("state") == "running"
+            port = f":{service['port']}" if service.get("port") else ""
+            out.append({"key": f"svc-{node_id}-{service['kind']}", "name": t(f"upd.comp_{service['kind']}", node=item["name"]),
+                        "icon": SERVICE_ICONS.get(service["kind"], "box"), "online": True, "version": service["image"], "client": None,
+                        "error": None, "address": f"{item['address'] or ''}{port}" or None, "peers": [], "sub": True,
+                        "service": {"kind": service["kind"], "node_id": int(node_id), "client": item["client"], "node": item["name"]},
+                        "update": {"available": True, "mode": "refresh", "state": None if running else "error",
+                                   "message": "" if running else str(service.get("state"))},
+                        "newer_local": service.get("newer_local")})  # fmt: skip
+    return out
 
 
 def _link_peers(items: list[dict[str, Any]]) -> None:
@@ -361,9 +411,11 @@ def start(panel: Any, target: str | None = None, only: set[str] | None = None, a
 
 async def run(panel: Any, job: Job, target: str, only: set[str] | None = None) -> dict[str, Any]:
     items = [c for c in await components(panel) if only is None or c["key"] in only]
-    todo = []
+    todo, services = [], []
     for item in items:
-        if not item["online"]:
+        if item.get("service"):
+            services.append(item)
+        elif not item["online"]:
             job.log(t("upd.skip_offline", name=item["name"], error=item.get("error") or "offline"))
         elif not is_newer(target, item["version"]):
             job.log(t("upd.already_at", name=item["name"], version=item["version"]))
@@ -371,7 +423,7 @@ async def run(panel: Any, job: Job, target: str, only: set[str] | None = None) -
             job.log(t("upd.no_updater", name=item["name"]))
         else:
             todo.append(item)
-    if not todo:
+    if not todo and not services:
         job.log(t("upd.nothing"))
         return {"updated": []}
 
@@ -381,7 +433,9 @@ async def run(panel: Any, job: Job, target: str, only: set[str] | None = None) -
     if nodes:
         done = await asyncio.gather(*((_helper if (c["update"] or {}).get("mode") == "helper" else _remote)(job, c, target) for c in nodes))
         results.update({c["name"]: ok for c, ok in zip(nodes, done)})
-    for item in (c for c in todo if c["key"] in ("edge", "gateway") or c["key"].startswith("gw-")):
+    for item in services:  # nginx wejścia i stron statycznych: świeży obraz tylko, gdy węzeł żyje (po swojej aktualizacji)
+        results[item["name"]] = await _refresh_service(panel, job, item)
+    for item in (c for c in todo if c["key"] in ("edge", "gateway") or c["key"].startswith(("gw-", "peer-"))):
         results[item["name"]] = await (_peer(panel, job, item, target) if item.get("via") else _remote(job, item, target))
     failed = [name for name, ok in results.items() if not ok]
     me = next((c for c in todo if c["key"] == "panel"), None)
@@ -393,6 +447,32 @@ async def run(panel: Any, job: Job, target: str, only: set[str] | None = None) -
     if failed:
         raise JobFailed(t("upd.failed", names=", ".join(failed)))
     return {"updated": list(results)}
+
+
+async def _refresh_service(panel: Any, job: Job, item: dict[str, Any]) -> bool:
+    """Wejście / strony statyczne: węzeł pobiera obraz nginx na nowo; gdy się zmienił, kontener powstaje od nowa."""
+    service, name = item["service"], item["name"]
+    try:
+        result = await service["client"].post(f"/api/update/system/{service['kind']}", timeout=300)
+    except RemoteError as exc:
+        job.log(f"✖ {name}: {exc.detail}")
+        return False
+    except httpx.HTTPError:
+        job.log(f"✖ {name}: {t('upd.not_responding')}")
+        return False
+    if not result.get("changed"):
+        job.log(t("upd.service_current", name=name, image=result.get("image") or item["version"]))
+        return True
+    if result.get("needs_config"):
+        from .node_ingress import sync_node
+
+        try:
+            await sync_node(panel, panel.node(service["node_id"]))
+        except Exception as exc:  # noqa: BLE001
+            job.log(f"✖ {name}: {exc}")
+            return False
+    job.log(t("upd.service_refreshed", name=name, image=result.get("image") or item["version"]))
+    return True
 
 
 async def _remote(job: Job, item: dict[str, Any], target: str) -> bool:
@@ -591,6 +671,9 @@ async def _peer(panel: Any, job: Job, item: dict[str, Any], target: str) -> bool
             if item["key"] == "panel":
                 panel.db.set_setting("update_pending", None)
             return False
+        if peer.get("state") == "done" and not item.get("client") and item["key"] != "panel":
+            job.log(t("upd.running_version", name=name, version=target))  # bramki nie da się zapytać — wierzymy węzłowi, że podmienił
+            return True
         if peer.get("state") == "done":
             done_at = done_at or time.monotonic()
             if item["key"] == "panel" or time.monotonic() - done_at > DONE_GRACE:

@@ -149,3 +149,58 @@ def test_template_domain_vars_and_catalog(panel: Panel):
     assert "${RANDOM}" not in plausible["env"] and "BASE_URL=${APP_URL}" in plausible["env"]
     ghost = panel.plugins.app_template("apps-catalog:ghost")
     assert "database__client=sqlite3" in ghost["env"]
+
+
+def test_openai_compatible_providers_with_tools(admin, monkeypatch):
+    """Gemini (i każdy dostawca zgodny z OpenAI): pętla narzędzi przez /chat/completions, klucz w nagłówku Bearer."""
+    import httpx
+
+    panel = admin.app.state.panel
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((str(request.url), request.headers.get("authorization"), body))
+        if len(seen) == 1 and "generativelanguage" in str(request.url):
+            assert body["tools"][0]["type"] == "function" and body["messages"][0]["role"] == "system"
+            assert "[page: /apps/7]" in body["messages"][-1]["content"]
+            return httpx.Response(200, json={"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None,
+                "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "deployra_list_nodes", "arguments": "{}"}}]}}]})  # fmt: skip
+        if "generativelanguage" in str(request.url):
+            assert body["messages"][-1]["role"] == "tool" and body["messages"][-1]["tool_call_id"] == "call_1"
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Brak węzłów."}}]})
+
+    monkeypatch.setattr(ai_chat, "_TRANSPORT", httpx.MockTransport(handler))
+    assert admin.post("/settings/ai", data={"provider": "gemini", "api_key": "AIza-test", "model": ""}).status_code == 204
+    conf = ai_chat.config(panel)
+    assert conf["provider"] == "gemini" and conf["model"] == "gemini-2.5-flash" and ai_chat.enabled(panel)
+    assert "Gemini" in admin.get("/settings/ai").text and "AIza-test" not in admin.get("/settings/ai").text
+
+    reply = admin.post("/ai/chat", data={"message": "jakie mam węzły?", "page": "/apps/7"}).text
+    assert "Brak węzłów." in reply and "deployra_list_nodes" in reply
+    url, auth, _ = seen[0]
+    assert url == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" and auth == "Bearer AIza-test"
+    assert "jakie mam węzły?" in admin.get("/ai/messages").text and "[page:" not in admin.get("/ai/messages").text
+
+    # Ollama: bez klucza, własny adres; zmiana dostawcy zaczyna nową rozmowę
+    assert admin.post("/settings/ai", data={"provider": "ollama", "base_url": "http://ollama:11434/v1", "model": "qwen2.5"}).status_code == 204
+    assert ai_chat.enabled(panel) and not ai_chat.config(panel).get("api_key")
+    seen.clear()
+    admin.post("/ai/chat", data={"message": "hej"})
+    assert seen[0][0] == "http://ollama:11434/v1/chat/completions" and seen[0][1] is None and seen[0][2]["model"] == "qwen2.5"
+    assert "jakie mam węzły?" not in admin.get("/ai/messages").text
+
+    assert admin.post("/settings/ai", data={"provider": "custom", "base_url": ""}).status_code == 400
+    assert admin.post("/settings/ai", data={"provider": "openai", "model": "gpt 4; rm"}).status_code == 400
+
+
+def test_openai_compatible_errors(panel: Panel, monkeypatch):
+    import httpx
+
+    ai_chat.save(panel, "sk-test", "gpt-4.1", provider_name="openai")
+    monkeypatch.setattr(ai_chat, "_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(401, json={"error": {"message": "bad key"}})))
+    user = {"id": 77, "email": "x@example.com", "role": "admin", "permissions": 0}
+    result = asyncio_run(ai_chat.ask(panel, user, "hej"))
+    assert result["error"] == ai_chat.t("ai.bad_key") and ai_chat.history(77) == []
+    monkeypatch.setattr(ai_chat, "_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(500, json={"error": {"message": "boom"}})))
+    assert "boom" in asyncio_run(ai_chat.ask(panel, user, "hej"))["error"]

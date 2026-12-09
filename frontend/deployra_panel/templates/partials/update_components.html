@@ -5,14 +5,15 @@
     {% for c in items %}
       {% set u = c["update"] or {} %}
       <tr>
-        <td><div class="row" style="gap: 8px"><i class="bi bi-{{ c.icon }} muted"></i><span class="name">{{ c.name }}</span></div></td>
+        <td><div class="row" style="gap: 8px{% if c.sub %}; padding-left: 22px{% endif %}">{% if c.sub %}<i class="bi bi-arrow-return-right muted small"></i>{% endif %}<i class="bi bi-{{ c.icon }} muted"></i><span class="name">{{ c.name }}</span></div></td>
         <td class="mono small">{{ c.address or "—" }}</td>
         <td class="mono nowrap">
-          {% if c.version %}{{ c.version }}{% if c.behind %} <span class="badge warn">{{ t("updates.older") }}</span>{% endif %}
+          {% if c.version %}{{ c.version }}{% if c.behind %} <span class="badge warn">{{ t("updates.older") }}</span>{% endif %}{% if c.newer_local %} <span class="badge info" title="{{ t('updates.newer_local_hint') }}">{{ t("updates.newer_local") }}</span>{% endif %}
           {% else %}<span class="muted">—</span>{% endif %}
         </td>
         <td class="small">
           {% if not c.online %}<span class="badge err">{{ c.error or "offline" }}</span>
+          {% elif u.available and u.mode == "refresh" %}<span class="badge info" title="{{ t('updates.mode_refresh_hint') }}"><i class="bi bi-arrow-repeat"></i> {{ t("updates.mode_refresh", node=c.service.node) }}</span>
           {% elif u.available and u.mode == "node" %}<span class="badge info">{{ t("updates.mode_node", node=c.via.name) }}</span>
           {% elif u.available and u.mode == "helper" %}<span class="badge info" title="{{ t('updates.mode_helper_hint') }}"><i class="bi bi-box-arrow-in-down"></i> {{ t("updates.mode.helper") }}</span>
           {% elif u.available %}<span class="badge info">{{ t("updates.mode." ~ u.mode) if u.mode in ("image", "native", "source") else u.mode }}</span>
@@ -27,7 +28,10 @@
           {% else %}<span class="muted">—</span>{% endif %}
         </td>
         <td class="right">
-          {% if c.behind and c.online and u.available and not pending and u.state not in ("queued", "running") %}
+          {% if c.service and not pending %}
+          <button class="btn sm ghost" hx-post="/settings/updates/start" hx-vals='{"target": "{{ target }}", "only": "{{ c.key }}"}' hx-swap="none"
+                  hx-confirm="{{ t('updates.confirm_refresh', name=c.name, image=c.version) }}"><i class="bi bi-arrow-repeat"></i> {{ t("updates.refresh") }}</button>
+          {% elif c.behind and c.online and u.available and not pending and u.state not in ("queued", "running") %}
           <button class="btn sm" hx-post="/settings/updates/start" hx-vals='{"target": "{{ target }}", "only": "{{ c.key }}"}' hx-swap="none"
                   hx-confirm="{{ t('updates.confirm_one', name=c.name, version=target) }}"><i class="bi bi-cloud-arrow-down"></i> {{ t("updates.update") }}</button>
           {% endif %}

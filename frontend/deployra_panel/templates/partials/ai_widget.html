@@ -4,7 +4,7 @@
       <button class="btn sm ghost icon" hx-post="/ai/reset" hx-target="#ai-log" hx-swap="innerHTML" title="{{ t('ai.new_chat') }}"><i class="bi bi-arrow-counterclockwise"></i></button>
       <button class="btn sm ghost icon" @click="open = false" aria-label="{{ t('alerts.close') }}"><i class="bi bi-x-lg"></i></button></div>
     <div class="ai-log" id="ai-log"><div class="ai-msg assistant"><div class="ai-text muted">{{ t("ai.hello") }}</div></div></div>
-    <form class="ai-form" hx-post="/ai/chat" hx-target="#ai-log" hx-swap="beforeend"
+    <form class="ai-form" hx-post="/ai/chat" hx-target="#ai-log" hx-swap="beforeend" hx-vals="js:{page: location.pathname + location.search}"
           @htmx:before-request="busy = true" @htmx:after-request="busy = false; $el.reset(); $nextTick(() => { const l = document.getElementById('ai-log'); l.scrollTop = l.scrollHeight })">
       <textarea class="textarea" name="message" rows="2" required placeholder="{{ t('ai.placeholder') }}" :disabled="busy"
                 @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $el.form.requestSubmit() }"></textarea>

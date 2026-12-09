@@ -238,7 +238,9 @@ def _ssh_default_host(node: dict) -> str:
 
 
 def _ai_on(panel: Any) -> bool:
-    return bool(panel and (panel.db.setting("ai_config") or {}).get("api_key"))
+    from .services import ai_chat
+
+    return bool(panel) and ai_chat.enabled(panel)
 
 
 templates.env.globals.update(ssh_settings=_ssh_settings, ssh_configured=_ssh_configured, ssh_default_host=_ssh_default_host)

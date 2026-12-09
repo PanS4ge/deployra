@@ -42,3 +42,23 @@ def test_ingress_api_creates_container_and_reloads(api, ctx):
     assert api.request("PUT", "/api/ingress", json={**body, "secret": "short"}).status_code == 422
     assert api.request("DELETE", "/api/ingress").json() == {"ok": True, "removed": True}
     assert not any(c["name"] == "deployra-ingress" for c in ctx.docker.api.containers_.values())
+
+
+def test_system_services_listed_and_refreshed(api, ctx, monkeypatch):
+    from deployra_backend.services import system_images
+
+    body = {"port": 20200, "secret": SECRET, "routes": [{"domains": ["whytpy.pl"], "upstream": "app-whytpy:80"}]}
+    api.request("PUT", "/api/ingress", json=body)
+    services = api.request("GET", "/api/update/system").json()["services"]
+    ing = next(s for s in services if s["kind"] == "ingress")
+    assert ing["image"] == "nginx:alpine" and ing["port"] == 20200 and ing["state"] == "running" and not ing["newer_local"]
+
+    same = api.request("POST", "/api/update/system/ingress").json()
+    assert same["changed"] is False and "nginx:alpine" in ctx.docker.api.pulled  # obraz bez zmian — kontener zostaje
+
+    monkeypatch.setattr(system_images, "_local_image_id", lambda client, image: "sha256:" + "f" * 64)
+    fresh = api.request("POST", "/api/update/system/ingress").json()
+    assert fresh == {"kind": "ingress", "changed": True, "image": "nginx:alpine", "needs_config": True}
+    assert not any(c["name"] == "deployra-ingress" for c in ctx.docker.api.containers_.values())  # panel odtworzy z konfiguracją
+    assert api.request("POST", "/api/update/system/ingress").status_code == 409
+    assert api.request("POST", "/api/update/system/evil").status_code == 404
