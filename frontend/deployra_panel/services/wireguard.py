@@ -518,3 +518,123 @@ async def cutover(panel: Any, job: Job, sid: int, wait: float = CUTOVER_WAIT) ->
         job.log(t("wg.log_nobody"))
     panel.db.update("wg_servers", sid, status="active", last_error=None)
     job.log(t("wg.log_done", container=container))
+
+
+# --- bramka bez uprawnień do WireGuarda (czysta bramka, DEPLOYRA_ROLE=proxy) ----------------------
+
+GATEWAY_WAIT = 180
+_SERVICE = re.compile(r"^(\s+)([A-Za-z0-9._-]+):\s*(#.*)?$")
+_WG_IMAGE = re.compile(r"^(\s+image:\s*[\"']?)(\S*deployra-wg)(?::([\w.-]+))?([\"']?\s*(#.*)?)$")
+
+
+def gateway_compose(compose: str, service: str, version: str) -> str:
+    """Stack bramki z `cap_add: [NET_ADMIN]` i obrazem co najmniej w wersji panelu. Edycja tekstowa (komentarze zostają),
+    a gdy plik ma nietypowy układ — przez YAML."""
+    import yaml
+
+    from deployra_common.updates import is_newer
+
+    lines = compose.splitlines(keepends=True)
+    start = end = None
+    in_services = False
+    for i, line in enumerate(lines):
+        if re.match(r"^services:\s*(#.*)?$", line):
+            in_services = True
+            continue
+        if in_services and line.strip() and not line[0].isspace():
+            in_services = False
+        m = _SERVICE.match(line) if in_services else None
+        if m and start is None and m.group(2) == service and len(m.group(1)) <= 4:
+            start, indent = i, len(m.group(1))
+            continue
+        if start is not None and end is None and line.strip() and len(line) - len(line.lstrip()) <= indent:
+            end = i
+    data = yaml.safe_load(compose) or {}
+    spec = (data.get("services") or {}).get(service)
+    if spec is None:
+        raise ValueError(t("wg.fix_no_service", service=service))
+    if start is None or "cap_add" in spec:
+        caps = [c for c in spec.get("cap_add") or [] if c != "NET_ADMIN"]
+        spec["cap_add"] = [*caps, "NET_ADMIN"]
+        image, _, tag = str(spec.get("image") or "").rpartition(":")
+        if "deployra-wg" in image and is_newer(version, tag):
+            spec["image"] = f"{image}:{version}"
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+    end = len(lines) if end is None else end
+    body = lines[start + 1:end]
+    child = next((len(x) - len(x.lstrip()) for x in body if x.strip() and not x.lstrip().startswith("#")), indent + 2)
+    for i, line in enumerate(body):
+        m = _WG_IMAGE.match(line.rstrip("\n"))
+        if m and m.group(3) and is_newer(version, m.group(3)):
+            body[i] = f"{m.group(1)}{m.group(2)}:{version}{m.group(4)}" + ("\n" if line.endswith("\n") else "")
+    body.insert(0, " " * child + "cap_add: [NET_ADMIN]                # serwer WireGuard dla klientów (Deployra)\n")
+    out = "".join(lines[:start + 1] + body + lines[end:])
+    check = ((yaml.safe_load(out) or {}).get("services") or {}).get(service) or {}
+    if "NET_ADMIN" not in (check.get("cap_add") or []):
+        raise ValueError(t("wg.fix_no_service", service=service))
+    return out
+
+
+async def gateway_host(panel: Any, srv: dict) -> tuple[dict, dict] | None:
+    """Węzeł i kontener, w którym działa bramka serwera (po ID kontenera, który bramka podaje o sobie)."""
+    try:
+        own = (await _gateway_client(panel, srv).get("/api/update", timeout=10)).get("container")
+    except Exception:  # noqa: BLE001
+        own = None
+    if not own:
+        return None
+    for node in panel.db.all("nodes"):
+        if node["status"] != "paired":
+            continue
+        try:
+            containers = await panel.node_client(node).get("/api/containers", timeout=15)
+        except Exception:  # noqa: BLE001 — węzeł offline: szukamy dalej
+            continue
+        for c in containers:
+            if c["id"].startswith(own) or own.startswith(c["id"]):
+                return node, c
+    return None
+
+
+async def fix_gateway(panel: Any, job: Job, sid: int, wait: float = GATEWAY_WAIT) -> None:
+    """Dopisuje bramce NET_ADMIN (i nowszy obraz) w jej stacku na węźle, czeka na powrót i sprawdza, czy serwer może ruszyć."""
+    from .. import __version__
+    from .relay import start_and_follow
+
+    srv = server(panel, sid)
+    if not srv:
+        raise JobFailed(t("wg.fix_no_server"))
+    job.log(t("wg.fix_log_find"))
+    found = await gateway_host(panel, srv)
+    if not found:
+        raise JobFailed(t("wg.fix_no_host"))
+    node, container = found
+    stack, service = container.get("stack"), container.get("service")
+    if not stack or not service:
+        raise JobFailed(t("wg.fix_not_stack", container=container["name"], node=node["name"]))
+    client = panel.node_client(node)
+    try:
+        current = await client.get(f"/api/stacks/{stack}", timeout=15)
+    except Exception as exc:  # noqa: BLE001 — stack spoza Deployry (docker compose z konsoli)
+        raise JobFailed(t("wg.fix_unmanaged", stack=stack, node=node["name"])) from exc
+    try:
+        compose = gateway_compose(current["compose"], service, __version__)
+    except ValueError as exc:
+        raise JobFailed(str(exc)) from exc
+    job.log(t("wg.fix_log_stack", stack=stack, node=node["name"]))
+    await start_and_follow(client, f"/api/stacks/{stack}?pull=true", {"compose": compose, "env": current.get("env") or {}}, job, "  ")
+    job.log(t("wg.fix_log_wait"))
+    deadline, status = time.monotonic() + wait, None
+    while time.monotonic() < deadline:
+        await asyncio.sleep(min(5.0, wait / 4))
+        status = await live_status(panel, srv)
+        if status and status.get("available"):
+            break
+    if not status:
+        job.log(t("wg.fix_log_restore"))
+        await start_and_follow(client, f"/api/stacks/{stack}", {"compose": current["compose"], "env": current.get("env") or {}}, job, "  ")
+        raise JobFailed(t("wg.fix_gateway_lost", seconds=int(wait)))
+    if not status.get("available"):
+        raise JobFailed(t("wg.err_gateway_unavailable", error=status.get("unavailable") or "?"))
+    panel.db.update("wg_servers", sid, last_error=None)
+    job.log(t("wg.fix_log_done"))

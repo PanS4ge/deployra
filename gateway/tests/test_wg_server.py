@@ -108,10 +108,31 @@ def test_validation_and_restart_after_reboot(srv):
     assert "wgsrv0" in srv.runner.up
 
 
-def test_pure_gateway_reports_why_it_cannot_serve(srv):
-    srv.config.wg_enabled = False  # DEPLOYRA_ROLE=proxy — czysta bramka bez WireGuarda
+def test_pure_gateway_without_net_admin_says_what_to_add(srv):
+    srv.config.wg_enabled = False  # DEPLOYRA_ROLE=proxy — czysta bramka bez huba
+    srv.server.capability = lambda: False
     srv.server.put(body(enabled=False))
     status = srv.server.set_enabled(True)
-    assert not status["up"] and not status["available"]
-    assert "DEPLOYRA_ROLE=proxy" in status["unavailable"] and status["error"] == status["unavailable"]
+    assert not status["up"] and not status["available"] and status["unavailable_code"] == "no_net_admin"
+    assert "NET_ADMIN" in status["unavailable"] and status["error"] == status["unavailable"]
     assert not any(c[0] == "wg-quick" for c in srv.runner.calls)
+
+
+def test_pure_gateway_with_net_admin_serves_clients(srv):
+    """Serwer dla klientów nie potrzebuje huba — czysta bramka z NET_ADMIN zastępuje wg-easy."""
+    srv.config.wg_enabled = False
+    srv.server.capability = lambda: True
+    status = srv.server.put(body())
+    assert status["available"] and status["error"] is None and status["pure"]
+    assert "wgsrv0" in srv.runner.up
+
+
+def test_net_admin_is_read_from_capabilities(tmp_path):
+    from deployra_gateway.wg_server import net_admin
+
+    (tmp_path / "self").mkdir()
+    (tmp_path / "self" / "status").write_text("Name:\tx\nCapEff:\t00000000a80425fb\n")
+    assert net_admin(tmp_path) is False  # domyślne uprawnienia Dockera
+    (tmp_path / "self" / "status").write_text("CapEff:\t00000000a80435fb\n")
+    assert net_admin(tmp_path) is True
+    assert net_admin(tmp_path / "brak") is None

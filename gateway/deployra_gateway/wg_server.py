@@ -12,9 +12,11 @@ pracy serwera ten tunel jest zdejmowany, a po wyłączeniu serwera — przywraca
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -29,12 +31,30 @@ def _net(cidr: str) -> str:
     return str(ipaddress.ip_interface(cidr).network)
 
 
+def net_admin(proc: Path = Path("/proc")) -> bool | None:
+    """Czy proces ma CAP_NET_ADMIN (bit 12 CapEff) — None, gdy nie da się sprawdzić (nie Linux)."""
+    try:
+        match = re.search(r"^CapEff:\s*([0-9a-fA-F]+)", (proc / "self" / "status").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return None
+    return bool(int(match.group(1), 16) >> 12 & 1) if match else None
+
+
+REASONS = {
+    "no_tools": "wg / wg-quick missing in the gateway image",
+    "disabled": "the WireGuard server is turned off in this gateway (DEPLOYRA_WG_SERVER=0)",
+    "no_net_admin": "the gateway container has no NET_ADMIN capability — add `cap_add: [NET_ADMIN]` to the gateway service and recreate it",
+}
+
+
 class WgServer:
-    def __init__(self, config: Any, state: Any, external: Any = None, control_factory: Callable[[str], wg.WgControl] | None = None) -> None:
+    def __init__(self, config: Any, state: Any, external: Any = None, control_factory: Callable[[str], wg.WgControl] | None = None,
+                 capability: Callable[[], bool | None] = net_admin) -> None:  # fmt: skip
         self.config = config
         self.state = state
         self.external = external
         self.control_factory = control_factory or (lambda name: wg.WgControl(name))
+        self.capability = capability
 
     # --- stan -------------------------------------------------------------------------------------
 
@@ -42,15 +62,24 @@ class WgServer:
         return self.state.get(KEY) or None
 
     def _active(self) -> bool:
-        return self.config.wg_enabled and wg.WgControl.tools_available()
+        return self.unavailable_code() is None
+
+    def unavailable_code(self) -> str | None:
+        """Czemu ta bramka nie może być serwerem WireGuard (None = może).
+
+        Serwer dla klientów nie potrzebuje huba: czysta bramka (DEPLOYRA_ROLE=proxy) też nim będzie, jeśli jej kontener
+        ma NET_ADMIN — interfejs powstaje w sieci hosta, a jądro hosta ma WireGuarda (jak przy wg-easy)."""
+        if not wg.WgControl.tools_available():
+            return "no_tools"
+        if os.environ.get("DEPLOYRA_WG_SERVER", "").strip().lower() in ("0", "false", "no", "off"):
+            return "disabled"
+        if not self.config.wg_enabled and self.capability() is False:
+            return "no_net_admin"
+        return None
 
     def unavailable_reason(self) -> str | None:
-        """Czemu ta bramka nie może być serwerem WireGuard (None = może)."""
-        if not self.config.wg_enabled:
-            return "WireGuard is turned off in this gateway (DEPLOYRA_ROLE=proxy / DEPLOYRA_WG=0) — run the full gateway (deployra-wg with NET_ADMIN and /dev/net/tun)"
-        if not wg.WgControl.tools_available():
-            return "wg / wg-quick missing in the gateway image"
-        return None
+        code = self.unavailable_code()
+        return REASONS[code] if code else None
 
     @staticmethod
     def validate(body: dict[str, Any]) -> dict[str, Any]:
@@ -204,7 +233,8 @@ class WgServer:
     def status(self) -> dict[str, Any]:
         conf = self.get()
         if not conf:
-            return {"configured": False, "available": self.unavailable_reason() is None, "unavailable": self.unavailable_reason()}
+            return {"configured": False, "available": self.unavailable_code() is None, "unavailable": self.unavailable_reason(),
+                    "unavailable_code": self.unavailable_code()}  # fmt: skip
         now = int(time.time())
         live = {p["public_key"]: p for p in self.control_factory(conf["iface"]).dump()} if self._active() else {}
         peers = []
@@ -218,4 +248,5 @@ class WgServer:
                 "enabled": conf["enabled"], "up": bool(live) or (self._active() and self.control_factory(conf["iface"]).is_up()),
                 "public_key": wg.pubkey(conf["private_key"]), "ipv6": conf.get("ipv6"), "error": conf.get("error"),
                 "client_tunnels_suspended": self._client_tunnels_to_self(conf) if conf["enabled"] else [], "peers": peers,
-                "available": self.unavailable_reason() is None, "unavailable": self.unavailable_reason()}  # fmt: skip
+                "available": self.unavailable_code() is None, "unavailable": self.unavailable_reason(),
+                "unavailable_code": self.unavailable_code(), "pure": not self.config.wg_enabled}  # fmt: skip

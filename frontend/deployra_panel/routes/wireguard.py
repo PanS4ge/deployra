@@ -142,6 +142,13 @@ async def cutover(request: Request, sid: int, panel: Panel = Depends(get_panel))
     return redirect(request, f"/jobs/{job.id}")
 
 
+@router.post("/wireguard/{sid}/fix-gateway")
+async def fix_gateway(request: Request, sid: int, panel: Panel = Depends(get_panel)):
+    srv = _server(panel, sid)
+    job = panel.jobs.start("wireguard", t("wg.fix_job", name=srv["name"]), lambda job: wireguard.fix_gateway(panel, job, sid))
+    return redirect(request, f"/jobs/{job.id}")
+
+
 @router.post("/wireguard/{sid}/start")
 async def start(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     srv = _server(panel, sid)

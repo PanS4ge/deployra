@@ -18,6 +18,7 @@ services:
     image: ${DEPLOYRA_IMAGES:-ghcr.io/pans4ge/deployra}-wg:${DEPLOYRA_VERSION:-latest}
     container_name: deployra-gateway
     network_mode: host
+    # cap_add: [NET_ADMIN]   # odkomentuj, jeśli ta bramka ma być serwerem WireGuard dla klientów (zamiast wg-easy)
     environment:
       DEPLOYRA_ROLE: "proxy"                                    # czysta bramka — bez WireGuarda
       DEPLOYRA_PUBLIC_HOST: ${DEPLOYRA_PUBLIC_HOST:?ustaw DEPLOYRA_PUBLIC_HOST — publiczny adres IP/domena tego VPS}

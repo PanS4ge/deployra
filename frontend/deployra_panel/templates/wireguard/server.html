@@ -13,8 +13,19 @@
 {% endblock %}
 {% block content %}
 {% if live is not none and "available" not in live %}<div class="callout warn"><i class="bi bi-cloud-arrow-down"></i><div class="small">{{ t("wg.gateway_old_hint") }}</div></div>
-{% elif live and not live.available %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ t("wg.err_gateway_unavailable", error=live.unavailable) }}</div></div>{% endif %}
-{% if srv.last_error %}<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div class="small">{{ srv.last_error }}</div></div>{% endif %}
+{% elif live and not live.available %}{% set code = live.unavailable_code or "no_net_admin" %}
+<div class="callout warn" id="gateway-fix"><i class="bi bi-shield-lock"></i><div class="small stack" style="gap: 8px">
+  <div><strong>{{ t("wg.fix_title") }}</strong><br>{{ t("wg.fix_text_" ~ code) }}</div>
+  {% if code == "no_net_admin" %}
+  <div><button class="btn sm primary" hx-post="/wireguard/{{ srv.id }}/fix-gateway" hx-swap="none" hx-confirm="{{ t('wg.fix_confirm') }}"><i class="bi bi-magic"></i> {{ t("wg.fix_button") }}</button></div>
+  <details><summary>{{ t("wg.fix_manual") }}</summary><pre class="mono small" style="margin: 6px 0 0">services:
+  deployra-gateway:        # {{ t("wg.fix_manual_service") }}
+    cap_add: [NET_ADMIN]</pre></details>
+  {% endif %}
+  {% if origin.kind == "wg-easy" %}<div class="muted">{{ t("wg.fix_safe") }}</div>{% endif %}
+</div></div>
+{% endif %}
+{% if srv.last_error and not (live and not live.available) %}<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div class="small">{{ srv.last_error }}</div></div>{% endif %}
 {% if origin.kind == "wg-easy" and srv.status == "draft" %}
 <div class="callout info"><i class="bi bi-arrow-left-right"></i><div class="small">{{ t("wg.draft_hint", container=origin.container, node=origin_node.name if origin_node else "?") }}</div></div>
 {% endif %}

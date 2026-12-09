@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -271,3 +272,110 @@ def test_pages_render(admin, monkeypatch):
     assert "/hooks/wg/" in admin.post(f"/wireguard/{sid}/clients/{cid}/link").text
     assert admin.post(f"/wireguard/{sid}/clients/{cid}/toggle").status_code == 204
     assert not panel.db.get("wg_clients", cid)["enabled"]
+
+
+# --- czysta bramka bez NET_ADMIN: panel dopisuje uprawnienie w jej stacku ------------------------
+
+PURE_STACK = (Path(__file__).resolve().parents[2] / "deploy" / "stacks" / "gateway-pure.yml").read_text(encoding="utf-8")
+PINNED = """services:
+  gateway:
+    image: ghcr.io/pans4ge/deployra-wg:3.2.6   # przypięta
+    container_name: deployra-cezary-gateway
+    network_mode: host
+    environment:
+      DEPLOYRA_ROLE: "proxy"
+    restart: unless-stopped
+  nginx:
+    image: nginx:stable-alpine
+"""
+
+
+def test_gateway_compose_adds_net_admin_and_keeps_comments():
+    import yaml
+
+    out = wireguard.gateway_compose(PURE_STACK, "deployra-gateway", "3.2.8")
+    spec = yaml.safe_load(out)["services"]
+    assert spec["deployra-gateway"]["cap_add"] == ["NET_ADMIN"] and "cap_add" not in spec["nginx"]
+    assert spec["deployra-gateway"]["image"].endswith(":latest") and "czysta bramka" in out  # komentarze zostają
+    pinned = yaml.safe_load(wireguard.gateway_compose(PINNED, "gateway", "3.2.8"))["services"]
+    assert pinned["gateway"]["image"] == "ghcr.io/pans4ge/deployra-wg:3.2.8" and pinned["gateway"]["cap_add"] == ["NET_ADMIN"]
+    assert pinned["nginx"]["image"] == "nginx:stable-alpine"
+    merged = yaml.safe_load(wireguard.gateway_compose(PINNED.replace("    network_mode", "    cap_add: [NET_RAW]\n    network_mode"), "gateway", "3.2.8"))
+    assert merged["services"]["gateway"]["cap_add"] == ["NET_RAW", "NET_ADMIN"]
+    with pytest.raises(ValueError):
+        wireguard.gateway_compose(PINNED, "brak", "3.2.8")
+
+
+class FixNode:
+    def __init__(self):
+        self.stack = {"name": "deployra-gateway", "compose": PINNED, "env": {"A": "1"}}
+
+    async def get(self, path, **kw):
+        if path == "/api/containers":
+            return [{"id": "ffff", "name": "inny"}, {"id": "abc123def456", "name": "deployra-cezary-gateway", "stack": "deployra-gateway",
+                                                     "service": "gateway"}]  # fmt: skip
+        assert path == "/api/stacks/deployra-gateway"
+        return self.stack
+
+
+class FixGateway(FakeGateway):
+    def __init__(self, comes_back=True):
+        super().__init__()
+        self.unavailable, self.back = "no NET_ADMIN", comes_back
+
+    async def get(self, path, **kw):
+        if path == "/api/update":
+            return {"version": "3.2.6", "container": "abc123def456"}
+        return await super().get(path, **kw)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("comes_back", [True, False])
+async def test_fix_gateway_rewrites_stack_and_waits(world, monkeypatch, comes_back):
+    from deployra_panel.services import relay
+
+    panel, node_id, _node, _gw = world
+    node, gateway = FixNode(), FixGateway(comes_back)
+    monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: gateway)
+    sent = []
+
+    async def follow(client, path, body, job, prefix=""):
+        sent.append((path, body))
+        if comes_back:
+            gateway.unavailable = None
+        return {"status": "ok"}
+
+    async def lost(p, s):
+        return None if not comes_back else await FakeGateway.get(gateway, "/api/wg-server")
+
+    monkeypatch.setattr(relay, "start_and_follow", follow)
+    monkeypatch.setattr(wireguard, "live_status", lost)
+    sid = panel.db.insert("wg_servers", name="vpn", gateway_id=1, iface="wgsrv0", private_key=panel.sealer.seal(SERVER_PRIV), public_key=SERVER_PUB,
+                          port=51820, host="vpn.example.pl", ipv4_cidr="10.8.0.0/24", nat=1, status="draft", origin={"kind": "new"},
+                          last_error="interfejs nie działa", created_at="x")  # fmt: skip
+    job = Job("wireguard", "t")
+    if comes_back:
+        await wireguard.fix_gateway(panel, job, sid, wait=1)
+        assert panel.db.get("wg_servers", sid)["last_error"] is None
+        assert len(sent) == 1
+    else:
+        with pytest.raises(JobFailed):
+            await wireguard.fix_gateway(panel, job, sid, wait=0.01)
+        assert len(sent) == 2 and sent[1][1]["compose"] == PINNED  # przywrócony poprzedni stack
+    path, body = sent[0]
+    assert path == "/api/stacks/deployra-gateway?pull=true" and body["env"] == {"A": "1"}
+    assert "cap_add: [NET_ADMIN]" in body["compose"] and "deployra-wg:" in body["compose"] and "deployra-wg:3.2.6" not in body["compose"]
+
+
+def test_page_guides_through_missing_capability(admin, monkeypatch):
+    panel = admin.app.state.panel
+    gateway = FakeGateway()
+    gateway.unavailable = "no NET_ADMIN"
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: gateway)
+    sid = panel.db.insert("wg_servers", name="vpn", gateway_id=1, iface="wgsrv0", private_key=panel.sealer.seal(SERVER_PRIV), public_key=SERVER_PUB,
+                          port=51820, host="vpn.example.pl", ipv4_cidr="10.8.0.0/24", nat=1, status="draft", origin={"kind": "new"},
+                          last_error="Bramka nie uruchomiła serwera: interfejs nie działa", created_at="x")  # fmt: skip
+    page = admin.get(f"/wireguard/{sid}").text
+    assert f"/wireguard/{sid}/fix-gateway" in page and "cap_add: [NET_ADMIN]" in page
+    assert "interfejs nie działa</div>" not in page  # jeden komunikat zamiast dwóch
