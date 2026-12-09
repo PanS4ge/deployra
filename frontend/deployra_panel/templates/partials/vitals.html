@@ -34,7 +34,7 @@
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-activity"></i> {{ t("stats.load") }}</div>
-    <div class="value" style="font-size: 1.4rem">{{ (v.load or [0, 0, 0]) | map("round", 2) | join(" · ") }}</div>
+    <div class="value" style="font-size: 1.2rem; white-space: normal; overflow-wrap: anywhere">{{ (v.load or [0, 0, 0]) | map("round", 2) | join(" · ") }}</div>
     <div class="small muted">uptime {{ v.uptime | duration }}</div>
     <div class="small muted">{{ t("stats.network_short") }} ↓ {{ v.net_rx | bytes }} · ↑ {{ v.net_tx | bytes }}</div>
   </div>

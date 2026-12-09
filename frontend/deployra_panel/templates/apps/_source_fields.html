@@ -35,7 +35,7 @@
   <div class="field" style="position: relative">
     <div class="row between" style="margin-bottom: 4px">
       <label>{{ t("containers.image") }}</label>
-      <span class="small muted" style="cursor: pointer; font-size: 0.78rem" @click="open = !open"><i class="bi bi-search"></i> Szukaj w Docker Hub</span>
+      <span class="small muted" style="cursor: pointer; font-size: 0.78rem" @click="open = !open"><i class="bi bi-search"></i> {{ t("apps.dockerhub_search") }}</span>
     </div>
     <div class="row" style="gap: 6px">
       <input class="input mono" name="image" value="{{ src.image if src and src.image else '' }}" placeholder="ghcr.io/user/app:latest" :required="kind === 'image'" style="flex: 1" @input.debounce.300ms="doSearch($event.target.value)" @focus="if(results.length) open = true">

@@ -413,7 +413,8 @@
     "sftp_open": "Otwórz",
     "sftp_failed": "SFTP: {error}",
     "sftp_disabled": "SFTP jest wyłączony na tym węźle.",
-    "sftp_node_error": "Węzeł nie odpowiada: {error}"
+    "sftp_node_error": "Węzeł nie odpowiada: {error}",
+    "dockerhub_search": "Szukaj w Docker Hub"
   },
   "auth": {
     "login": "Zaloguj",
@@ -587,7 +588,14 @@
     "save": "Zapisz",
     "state": "Stan",
     "undo": "Cofnij",
-    "used_by": "Używany przez"
+    "used_by": "Używany przez",
+    "user": "Użytkownik",
+    "created_at": "Utworzono",
+    "description": "Opis",
+    "close": "Zamknij",
+    "active": "Aktywny",
+    "logs": "Logi",
+    "required_field": "Uzupełnij wymagane pole."
   },
   "confirm": {
     "math_hint": "Jeśli jesteś w 100% pewny, policz:"
@@ -1092,7 +1100,12 @@
     "address_saved": "Zapisano adres węzła",
     "gateway_saved": "Zapisano bramkę węzła",
     "title_not_found": "Nie znaleziono",
-    "subnets_saved_node_old": "Węzeł ma starszą wersję — hub i bramka znają podsieć, ale NAT na węźle zadziała po jego aktualizacji."
+    "subnets_saved_node_old": "Węzeł ma starszą wersję — hub i bramka znają podsieć, ale NAT na węźle zadziała po jego aktualizacji.",
+    "bad_data": "Nieprawidłowe dane.",
+    "no_client": "Brak połączenia z węzłem.",
+    "no_gateway": "Brak sparowanej bramki.",
+    "no_template": "Nie ma takiego szablonu.",
+    "node_already_paired": "Węzeł jest już sparowany."
   },
   "nav": {
     "apps": "Aplikacje",

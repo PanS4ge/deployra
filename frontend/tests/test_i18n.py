@@ -51,3 +51,30 @@ def test_language_switch(admin):
     assert admin.post("/language", data={"lang": "xx"}).status_code == 400
     toast = admin.post("/settings/alerts/channels", data={"kind": "webhook", "f_url": "ftp://x"}).headers["HX-Trigger"]
     assert "must start with http" in toast  # komunikaty z Pythona też po angielsku
+
+
+def test_every_literal_key_in_code_exists():
+    """t("sekcja.klucz") w szablonach i kodzie musi istnieć w paczce — inaczej użytkownik widzi surowy klucz."""
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "deployra_panel"
+    pack = json.loads((root / "locales" / "pl.json").read_text(encoding="utf-8"))
+
+    def has(key: str) -> bool:
+        node = pack
+        for part in key.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return False
+            node = node[part]
+        return True
+
+    pattern = re.compile(r"""\bt\(\s*["']([a-z_0-9]+(?:\.[a-z_0-9]+)+)["']""")
+    missing = {}
+    for path in [*root.rglob("*.html"), *root.rglob("*.py")]:
+        for match in pattern.finditer(path.read_text(encoding="utf-8")):
+            key = match.group(1)
+            if not key.endswith("_") and not has(key):  # „x.mode_” ~ zmienna — klucz składany dynamicznie
+                missing.setdefault(key, path.relative_to(root).as_posix())
+    assert not missing, missing

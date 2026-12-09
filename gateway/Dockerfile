@@ -6,7 +6,12 @@ FROM python:3.13-alpine
 ARG TARGETARCH
 ARG CLOUDFLARED_VERSION=latest
 
-RUN apk add --no-cache bash iproute2 iptables ip6tables ipset wireguard-tools wireguard-go lego ca-certificates wget
+RUN apk add --no-cache bash iproute2 iptables ip6tables ipset wireguard-tools wireguard-go ca-certificates wget
+
+# lego przypięte do v4: od v5 zmieniła się składnia poleceń (np. nie ma --accept-tos), a `apk add lego` bierze
+# najnowsze — tak padały wszystkie nowe certyfikaty. Binarka z wydań go-acme/lego, sprawdzana sumą SHA-256.
+ARG LEGO_VERSION=4.35.2
+RUN arch="${TARGETARCH:-amd64}"; file="lego_v${LEGO_VERSION}_linux_${arch}.tar.gz";     base="https://github.com/go-acme/lego/releases/download/v${LEGO_VERSION}";     cd /tmp && wget -q "${base}/${file}" "${base}/lego_${LEGO_VERSION}_checksums.txt"     && grep " ${file}$" "lego_${LEGO_VERSION}_checksums.txt" | sha256sum -c -     && tar -xzf "${file}" lego && install -m 755 lego /usr/local/bin/lego     && rm -f /tmp/lego*     && lego --version
 
 # cloudflared (opcjonalne wejście ruchu przez Cloudflare Tunnel) — statyczna binarka z wydań Cloudflare
 RUN arch="${TARGETARCH:-amd64}"; \

@@ -413,7 +413,8 @@
     "sftp_open": "Open",
     "sftp_failed": "SFTP: {error}",
     "sftp_disabled": "SFTP is turned off on this node.",
-    "sftp_node_error": "The node is not responding: {error}"
+    "sftp_node_error": "The node is not responding: {error}",
+    "dockerhub_search": "Search Docker Hub"
   },
   "auth": {
     "login": "Sign in",
@@ -587,7 +588,14 @@
     "save": "Save",
     "state": "State",
     "undo": "Undo",
-    "used_by": "Used by"
+    "used_by": "Used by",
+    "user": "User",
+    "created_at": "Created",
+    "description": "Description",
+    "close": "Close",
+    "active": "Active",
+    "logs": "Logs",
+    "required_field": "Fill in the required field."
   },
   "confirm": {
     "math_hint": "If you're 100% sure, solve this:"
@@ -1092,7 +1100,12 @@
     "address_saved": "Node address saved",
     "gateway_saved": "Node gateway saved",
     "title_not_found": "Not found",
-    "subnets_saved_node_old": "The node runs an older version — the hub and gateway know the subnet, but NAT on the node works after it updates."
+    "subnets_saved_node_old": "The node runs an older version — the hub and gateway know the subnet, but NAT on the node works after it updates.",
+    "bad_data": "Invalid data.",
+    "no_client": "No connection to the node.",
+    "no_gateway": "No paired gateway.",
+    "no_template": "No such template.",
+    "node_already_paired": "The node is already paired."
   },
   "nav": {
     "apps": "Apps",
