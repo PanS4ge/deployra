@@ -1533,7 +1533,11 @@
     "removed": "Usunięto przypisanie",
     "saved": "Zapisano uprawnienia",
     "scoped_badge": "tylko przypisane",
-    "servers_of": "Serwery: {email}"
+    "servers_of": "Serwery: {email}",
+    "open_files": "Otwórz menedżer plików",
+    "files_hint": "Przeglądaj, edytuj, wgrywaj i pobieraj pliki aplikacji — pojedynczo albo całymi folderami.",
+    "files_app_only": "Pliki są dostępne tylko dla aplikacji.",
+    "files_no_container": "Aplikacja nie ma teraz kontenera z plikami — uruchom ją albo wgraj pliki ZIP-em."
   },
   "settings": {
     "acme_email": "E-mail do Let's Encrypt",

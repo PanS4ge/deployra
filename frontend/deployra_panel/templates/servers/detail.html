@@ -54,9 +54,16 @@
 {% endif %}
 
 <div class="grid grid-2">
+  {% if "F" in perms and row.app %}
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-folder2-open"></i> {{ t("servers.perm.files") }}</h3><span class="spacer"></span>
+      <a class="btn sm primary" href="/servers/{{ row.id }}/files"><i class="bi bi-folder2-open"></i> {{ t("servers.open_files") }}</a></div>
+    <div class="card-body small muted">{{ t("servers.files_hint") }}</div>
+  </div>
+  {% endif %}
   {% if "F" in perms and row.app and row.app.kind in ("static", "runtime") %}
   <div class="card">
-    <div class="card-head"><h3><i class="bi bi-file-earmark-zip"></i> {{ t("servers.perm.files") }}</h3></div>
+    <div class="card-head"><h3><i class="bi bi-file-earmark-zip"></i> {{ t("apps.publish_zip") }}</h3></div>
     <form class="card-body stack" hx-post="/servers/{{ row.id }}/upload" hx-encoding="multipart/form-data" hx-swap="none">
       <div class="row"><input class="input" type="file" name="file" accept=".zip" required style="flex: 1"><button class="btn primary"><span class="spin"></span><i class="bi bi-upload"></i> {{ t("apps.publish_zip") }}</button></div>
       <div class="small muted">{{ t("apps.zip_hint_runtime") if row.app.kind == "runtime" else t("apps.zip_hint") }}</div>

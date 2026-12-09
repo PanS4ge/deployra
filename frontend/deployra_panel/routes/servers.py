@@ -238,3 +238,80 @@ async def save_env(request: Request, row: dict = Depends(_grant), panel: Panel =
         job = start_deploy(panel, panel.db.get("apps", app["id"]))
         panel.db.update("apps", app["id"], last_job=job.id)
     return redirect(request, f"/servers/{row['id']}", t("msg.saved_redeploy"))
+
+
+# --- pliki: ten sam menedżer co w widoku węzła, ale tylko w kontenerze przypisanej aplikacji ------------------------
+
+
+async def _files_target(panel: Panel, row: dict) -> tuple[dict, str, str]:
+    """(węzeł, endpoint, ID kontenera) przypisanej aplikacji — wyłącznie kontener z jej etykietą/nazwą/stackiem, nigdy
+    „podobny” (np. wspólny kontener stron statycznych), żeby konto widziało tylko swoje pliki."""
+    from .docker import _p
+
+    _need(row, access.FILES)
+    app = row["app"]
+    if not app:
+        raise HTTPException(400, t("servers.files_app_only"))
+    target = access.target(panel, row)
+    try:
+        items = await panel.node_client(target.node).get(_p("/api/containers", target.ep)) or []
+    except (RemoteError, httpx.HTTPError):
+        raise HTTPException(502, t("msg.node_not_responding")) from None
+    mine = [c for c in items if c.get("app") == app["slug"] or c.get("name") == f"app-{app['slug']}" or c.get("stack") == app["slug"]]
+    if not mine:
+        raise HTTPException(404, t("servers.files_no_container"))
+    mine.sort(key=lambda c: (c.get("state") != "running", c.get("name") != f"app-{app['slug']}"))
+    return target.node, target.ep, mine[0]["id"]
+
+
+def _files_view(row: dict):
+    from .docker import FILES_VIEW
+
+    return FILES_VIEW.set({"base": f"/servers/{row['id']}/files", "server": {"id": row["id"], "label": row["label"]}})
+
+
+async def _with_files(request: Request, row: dict, panel: Panel, user: dict, handler: Any, **kwargs: Any):
+    from .docker import FILES_VIEW
+
+    node, ep, cid = await _files_target(panel, row)
+    token = _files_view(row)
+    try:
+        return await handler(request=request, cid=cid, node=node, ep=ep, panel=panel, user=user, **kwargs)
+    finally:
+        FILES_VIEW.reset(token)
+
+
+@router.get("/servers/{grant_id}/files")
+async def server_files(request: Request, path: str | None = None, row: dict = Depends(_grant), panel: Panel = Depends(get_panel),
+                       user: dict = Depends(current_user)):  # fmt: skip
+    from .docker import container_files
+
+    return await _with_files(request, row, panel, user, container_files, path=path)
+
+
+@router.get("/servers/{grant_id}/files/read")
+async def server_file_read(request: Request, path: str, row: dict = Depends(_grant), panel: Panel = Depends(get_panel),
+                           user: dict = Depends(current_user)):  # fmt: skip
+    from .docker import container_file_read
+
+    return await _with_files(request, row, panel, user, container_file_read, node_id=row["node"]["id"], path=path)
+
+
+@router.get("/servers/{grant_id}/files/download")
+async def server_file_download(request: Request, path: str, row: dict = Depends(_grant), panel: Panel = Depends(get_panel),
+                               user: dict = Depends(current_user)):  # fmt: skip
+    from .docker import container_file_download
+
+    return await _with_files(request, row, panel, user, container_file_download, node_id=row["node"]["id"], path=path)
+
+
+@router.post("/servers/{grant_id}/files/{action}")
+async def server_file_action(request: Request, action: str, row: dict = Depends(_grant), panel: Panel = Depends(get_panel),
+                             user: dict = Depends(current_user)):  # fmt: skip
+    from . import docker
+
+    handler = {"write": docker.container_file_write, "upload": docker.container_file_upload, "delete": docker.container_file_delete,
+               "mkdir": docker.container_file_mkdir, "rename": docker.container_file_rename}.get(action)  # fmt: skip
+    if not handler:
+        raise HTTPException(404)
+    return await _with_files(request, row, panel, user, handler, node_id=row["node"]["id"])

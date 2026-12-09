@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import re
 import tempfile
@@ -672,14 +673,23 @@ def extract_compose_host_ports(compose_text: str) -> list[int]:
 # --- Menedżer plików kontenera ------------------------------------------------
 
 
+# Menedżer plików pod innym adresem (np. /servers/{id}/files dla konta z przypisanym serwerem): baza adresów i przypisanie
+FILES_VIEW: contextvars.ContextVar[dict | None] = contextvars.ContextVar("files_view", default=None)
+
+
+def files_base(node_id: int, cid: str) -> str:
+    view = FILES_VIEW.get()
+    return view["base"] if view else f"/nodes/{node_id}/containers/{cid}/files"
+
+
 def files_url(node_id: int, cid: str, path: str, ep: str, action: str = "") -> str:
     """Adres menedżera plików z poprawnie zakodowaną ścieżką i endpointem."""
     from urllib.parse import urlencode
 
     query = {"path": path or "/"}
-    if ep != "local":
+    if ep != "local" and not FILES_VIEW.get():
         query["ep"] = ep
-    return f"/nodes/{node_id}/containers/{cid}/files{action}?{urlencode(query)}"
+    return f"{files_base(node_id, cid)}{action}?{urlencode(query)}"
 
 
 SYSTEM_MOUNTS = ("/var/run/docker.sock", "/run/docker.sock", "/etc/localtime", "/etc/timezone", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf")
@@ -748,6 +758,8 @@ async def container_files(request: Request, cid: str, path: str | None = None, n
         "node": node, "cid": cid, "c_name": c_name, "ep": ep, "epa": _q(ep), "cur_path": cur, "crumbs": crumbs, "items": items,
         "error": data.get("error"), "mounts": mounts, "mode": data.get("mode", "container"), "running": data.get("running", True),
         "self_url": url(cur), "root_url": url("/"), "parent_url": url(parent) if parent else None,
+        "fbase": files_base(node["id"], cid), "server": (FILES_VIEW.get() or {}).get("server"),
+        "can_write": bool(FILES_VIEW.get()) or has(user, Permission.ALLOW_CONTAINER_FILES_WRITE),
     }  # fmt: skip
     partial = request.headers.get("HX-Target") == "files-browser" and not request.headers.get("HX-History-Restore-Request")
     if partial:

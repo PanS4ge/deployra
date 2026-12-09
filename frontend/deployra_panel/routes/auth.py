@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import time
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
+from loguru import logger
 
 from deployra_common.passwords import dummy_hash, hash_password, needs_rehash, verify_password
 
@@ -34,6 +36,10 @@ def start_session(request: Request, response: Response, panel: Panel, user_id: i
     if old:  # logowanie zawsze dostaje nową sesję; poprzednia z tej przeglądarki przestaje działać
         panel.sessions.destroy(old)
     sid, _ = panel.sessions.create(user_id, _client_ip(request), request.headers.get("user-agent"))
+    account = panel.db.get("users", user_id) or {}
+    # ślad w logach kontenera (przeszukiwalny z MCP): kto, skąd i która sesja — skrót, nie sam identyfikator
+    logger.info(f"sesja: nowa {hashlib.sha256(sid.encode()).hexdigest()[:10]} konto={user_id} ({account.get('email')}) ip={_client_ip(request)}"
+                f"{' (zastąpiła ' + hashlib.sha256(old.encode()).hexdigest()[:10] + ')' if old else ''}")
     secure = panel.config.secure_cookies or request.url.scheme == "https"
     response.set_cookie(
         SESSION_COOKIE, sid, max_age=panel.config.session_hours * 3600, httponly=True, samesite="lax", secure=secure, path="/"
@@ -69,6 +75,7 @@ async def login(
     if not ok or not user:
         await run_in_threadpool(panel.limiter.fail, ip, account)
         audit.record(panel, "login", email=account, ip=ip, ok=False, user=user if user else None)
+        logger.info(f"logowanie nieudane: {account} ip={ip}")
         await _failed_spike(panel)
         return toast(t("msg.bad_login"), "err", status=401)
     await run_in_threadpool(panel.limiter.reset, ip, account)

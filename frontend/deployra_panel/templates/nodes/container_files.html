@@ -1,17 +1,19 @@
 {% extends "base.html" %}
 {% block crumbs %}
 <div class="crumbs">
+  {% if server %}<a href="/servers">{{ t("servers.my_servers") }}</a> / <a href="/servers/{{ server.id }}">{{ server.label }}</a> /{% else %}
   <a href="/nodes">{{ t("nav.nodes") }}</a> / <a href="/nodes/{{ node.id }}">{{ node.name }}</a> /
   <a href="/nodes/{{ node.id }}/containers{{ epa }}">{{ t("containers.crumb") }}</a> /
-  <a href="/nodes/{{ node.id }}/containers/{{ cid }}{{ epa }}">{{ c_name }}</a> /
+  <a href="/nodes/{{ node.id }}/containers/{{ cid }}{{ epa }}">{{ c_name }}</a> /{% endif %}
 </div>
 {% endblock %}
 {% block heading %}<i class="bi bi-folder2-open"></i> {{ c_name }}{% endblock %}
 {% block actions %}
 {% if not running %}<span class="badge warn">{{ t("state.exited") }}</span>{% endif %}
+{% if server %}<a class="btn ghost sm" href="/servers/{{ server.id }}"><i class="bi bi-arrow-left"></i> {{ server.label }}</a>{% else %}
 <a class="btn ghost sm" href="/nodes/{{ node.id }}/containers/{{ cid }}{{ epa }}"><i class="bi bi-arrow-left"></i> {{ c_name }}</a>
-<a class="btn sm" href="/nodes/{{ node.id }}/containers/{{ cid }}/editor{{ epa }}" title="{{ t('editor.title') }}"><i class="bi bi-window-split"></i> {{ t("editor.title") }}</a>
-{% if has(user, P.ALLOW_CONTAINER_FILES_WRITE) %}
+<a class="btn sm" href="/nodes/{{ node.id }}/containers/{{ cid }}/editor{{ epa }}" title="{{ t('editor.title') }}"><i class="bi bi-window-split"></i> {{ t("editor.title") }}</a>{% endif %}
+{% if can_write %}
 <button class="btn sm" x-data @click="$dispatch('files-upload')"><i class="bi bi-upload"></i> {{ t("containers.upload_file") }}</button>
 <button class="btn sm" x-data @click="$dispatch('files-upload-folder')"><i class="bi bi-folder-symlink"></i> {{ t("containers.upload_folder") }}</button>
 <button class="btn sm" x-data @click="$dispatch('files-mkdir')"><i class="bi bi-folder-plus"></i> {{ t("containers.new_folder") }}</button>
@@ -19,8 +21,8 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="containerFiles({{ {'read': '/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/files/read', 'write': '/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/files/write' ~ epa, 'download': '/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/files/download', 'ep': ep,
-                         'upload': ('/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/files/upload' ~ epa) if has(user, P.ALLOW_CONTAINER_FILES_WRITE) else ''} | jsonattr }})"
+<div x-data="containerFiles({{ {'read': fbase ~ '/read', 'write': fbase ~ '/write' ~ epa, 'download': fbase ~ '/download', 'ep': ep,
+                         'upload': (fbase ~ '/upload' ~ epa) if can_write else ''} | jsonattr }})"
      class="drop-zone" @dragover="dragOver($event)" @dragleave="dragLeave($event)" @drop="drop($event)"
      @files-upload.window="showUpload = true; uploadFolder = false" @files-upload-folder.window="showUpload = true; uploadFolder = true" @files-mkdir.window="showMkdir = true">
 
@@ -34,7 +36,7 @@
       <div class="card-head">
         <h3 class="trunc"><i class="bi bi-file-earmark-code"></i> <span class="mono" x-text="filePath"></span></h3>
         <span class="spacer"></span>
-        <a class="btn sm ghost" :href="'/nodes/{{ node.id }}/containers/{{ cid }}/editor?path=' + encodeURIComponent(filePath) + '{{ epa }}'" title="{{ t('editor.title') }}"><i class="bi bi-window-split"></i> {{ t("editor.title") }}</a>
+        {% if not server %}<a class="btn sm ghost" :href="'/nodes/{{ node.id }}/containers/{{ cid }}/editor?path=' + encodeURIComponent(filePath) + '{{ epa }}'" title="{{ t('editor.title') }}"><i class="bi bi-window-split"></i> {{ t("editor.title") }}</a>{% endif %}
         <span class="badge" x-text="sizeText()"></span>
         <button type="button" class="btn icon sm ghost" @click="showEditor = false"><i class="bi bi-x-lg"></i></button>
       </div>
@@ -43,13 +45,13 @@
         <div x-show="!loading && isBinary" class="callout warn"><i class="bi bi-file-earmark-binary"></i> {{ t("containers.binary_file_hint") }}</div>
         <div x-show="!loading && isTruncated" class="callout warn" style="margin-bottom: 10px"><i class="bi bi-exclamation-triangle"></i> {{ t("containers.truncated") }}</div>
         <textarea x-show="!loading && !isBinary" class="input mono code-editor" x-model="fileContent" spellcheck="false"
-                  {% if not has(user, P.ALLOW_CONTAINER_FILES_WRITE) %}readonly{% endif %}></textarea>
+                  {% if not can_write %}readonly{% endif %}></textarea>
       </div>
       <div class="card-body row between" style="border-top: 1px solid var(--border)">
         <a class="btn ghost sm" :href="downloadUrl()" hx-boost="false" download><i class="bi bi-download"></i> {{ t("containers.download") }}</a>
         <div class="row" style="gap: 8px">
           <button type="button" class="btn ghost sm" @click="showEditor = false">{{ t("common.cancel") }}</button>
-          {% if has(user, P.ALLOW_CONTAINER_FILES_WRITE) %}
+          {% if can_write %}
           <button class="btn primary sm" :disabled="isBinary || isTruncated || saving" @click="saveFile()"><i class="bi bi-check2"></i> {{ t("common.save") }}</button>
           {% endif %}
         </div>
@@ -57,9 +59,9 @@
     </div>
   </div>
 
-  {% if has(user, P.ALLOW_CONTAINER_FILES_WRITE) %}
+  {% if can_write %}
   <div class="modal-backdrop" x-show="showUpload" x-cloak @keydown.escape.window="showUpload = false">
-    <form class="card modal" style="max-width: 480px" action="/nodes/{{ node.id }}/containers/{{ cid }}/files/upload{{ epa }}" method="post" enctype="multipart/form-data" @click.outside="showUpload = false">
+    <form class="card modal" style="max-width: 480px" action="{{ fbase }}/upload{{ epa }}" method="post" enctype="multipart/form-data" @click.outside="showUpload = false">
       <input type="hidden" name="dir_path" :value="currentPath()">
       <div class="card-head"><h3><i class="bi bi-upload"></i> {{ t("containers.upload_file") }}</h3></div>
       <div class="card-body stack">
@@ -79,7 +81,7 @@
   </div>
 
   <div class="modal-backdrop" x-show="showMkdir" x-cloak @keydown.escape.window="showMkdir = false">
-    <form class="card modal" style="max-width: 420px" hx-post="/nodes/{{ node.id }}/containers/{{ cid }}/files/mkdir{{ epa }}" hx-swap="none" @htmx:after-request="showMkdir = false" @click.outside="showMkdir = false">
+    <form class="card modal" style="max-width: 420px" hx-post="{{ fbase }}/mkdir{{ epa }}" hx-swap="none" @htmx:after-request="showMkdir = false" @click.outside="showMkdir = false">
       <input type="hidden" name="dir_path" :value="currentPath()">
       <div class="card-head"><h3><i class="bi bi-folder-plus"></i> {{ t("containers.new_folder") }}</h3></div>
       <div class="card-body stack">
@@ -93,7 +95,7 @@
     </form>
   </div>
   <div class="modal-backdrop" x-show="showRename" x-cloak @keydown.escape.window="showRename = false">
-    <form class="card modal" style="max-width: 420px" hx-post="/nodes/{{ node.id }}/containers/{{ cid }}/files/rename{{ epa }}" hx-swap="none" @htmx:after-request="if ($event.detail.successful) showRename = false" @click.outside="showRename = false">
+    <form class="card modal" style="max-width: 420px" hx-post="{{ fbase }}/rename{{ epa }}" hx-swap="none" @htmx:after-request="if ($event.detail.successful) showRename = false" @click.outside="showRename = false">
       <input type="hidden" name="path" :value="renamePath">
       <input type="hidden" name="dir_path" :value="currentPath()">
       <div class="card-head"><h3><i class="bi bi-input-cursor-text"></i> {{ t("containers.rename") }}</h3></div>

@@ -103,3 +103,46 @@ def test_deploy_and_env_with_permissions(scoped, nodes, admin):
     assert admin.post(f"/apps/{app['id']}/remove").status_code == 204
     wait_job(panel, panel.jobs.list()[0].id)
     assert not panel.db.fetchall("SELECT * FROM grants WHERE kind = 'app' AND app_id = ?", [app["id"]])
+
+
+def test_scoped_file_manager_only_in_own_container(scoped, nodes, admin):
+    client, grants, app = scoped
+    web, minecraft = grants
+    assert client.get(f"/servers/{web['id']}/files", headers={"HX-Request": ""}).status_code == 403  # bez uprawnienia „pliki”
+    admin.app.state.panel.db.update("grants", web["id"], perms="PLF")
+    seen = []
+    previous = nodes[1].get
+
+    async def get(path, **kwargs):
+        bare = path.split("?")[0]
+        seen.append((bare, kwargs.get("params")))
+        if bare == "/api/containers/a1":
+            return {"Name": "/app-web", "Config": {}}
+        if bare == "/api/containers/a1/files":
+            return {"path": kwargs["params"]["path"], "items": [{"name": "index.php", "path": "/app/index.php", "is_dir": False, "size": 12}]}
+        if bare == "/api/containers/a1/files/read":
+            return {"content": "<?php echo 1;", "size": 12}
+        return await previous(path, **kwargs)
+
+    nodes[1].get = get
+    page = client.get(f"/servers/{web['id']}/files?path=/app", headers={"HX-Request": ""})
+    assert page.status_code == 200, (seen, page.text[-300:])
+    assert "index.php" in page.text and f"/servers/{web['id']}/files/" in page.text and "/nodes/1/containers" not in page.text
+    assert ("/api/containers/a1/files", {"path": "/app"}) in seen  # kontener aplikacji (app-web), nie żaden inny
+    assert client.get(f"/servers/{web['id']}/files/read?path=/app/index.php").json()["content"] == "<?php echo 1;"
+    assert client.post(f"/servers/{web['id']}/files/mkdir", data={"name": "nowy", "dir_path": "/app"}).status_code in (200, 204)
+    assert any(str(c[1]).split("?")[0] == "/api/containers/a1/files/mkdir" for c in nodes[1].calls), nodes[1].calls[-3:]
+    assert client.post(f"/servers/{web['id']}/files/chmod", data={}).status_code == 404
+    assert client.get(f"/servers/{minecraft['id']}/files", headers={"HX-Request": ""}).status_code == 403  # goły kontener: bez plików
+    detail = client.get(f"/servers/{web['id']}", headers={"HX-Request": ""}).text
+    assert f"/servers/{web['id']}/files" in detail
+
+
+def test_panel_pages_are_never_cached_by_intermediaries(admin):
+    """Strona zalogowanej osoby ani odpowiedź z ciasteczkiem sesji nie może trafić do cache pośrednika (CDN, proxy)."""
+    for path in ("/", "/login", "/settings"):
+        response = admin.get(path, headers={"HX-Request": ""})
+        assert "no-store" in response.headers.get("cache-control", ""), path
+        assert "cookie" in response.headers.get("vary", "").lower(), path
+    static = admin.get("/static/css/cosmos.css")
+    assert "no-store" not in static.headers.get("cache-control", "")

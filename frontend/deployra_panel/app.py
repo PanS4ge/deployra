@@ -162,6 +162,13 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
         headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'; object-src 'none'; base-uri 'self'")
         if request.url.scheme == "https":
             headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        if not request.url.path.startswith("/static/"):
+            # strony panelu są czyjeś: żaden pośrednik (CDN, proxy operatora, Cloudflare z „Cache Everything”) nie może
+            # zapamiętać strony zalogowanej osoby i podać jej komuś innemu — także z ciasteczkiem sesji w odpowiedzi
+            headers.setdefault("Cache-Control", "no-store, private")
+            vary = headers.get("Vary")
+            if not vary or "cookie" not in vary.lower():
+                headers["Vary"] = f"{vary}, Cookie" if vary else "Cookie"
         return response
 
     @app.exception_handler(LoginRequired)
