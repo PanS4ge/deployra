@@ -165,6 +165,7 @@ def test_pair_code_only_for_managers(panel, admin):
     assert code in admin.get(f"/minecraft/{server_id}", headers={"HX-Request": ""}).text
     user = panel.db.insert("users", email="viewer2@deployra.local", password_hash="hash", name="V", permissions="E")
     sid, _ = panel.sessions.create(user, "127.0.0.1", "pytest")
+    admin.cookies.clear()  # inaczej zostaje ciasteczko admina i serwer może dostać je zamiast nowego
     admin.cookies.set(SESSION_COOKIE, sid)
     page = admin.get(f"/minecraft/{server_id}?tab=settings", headers={"HX-Request": ""}).text
     assert code not in page and "ftp_host" not in page  # podgląd nie daje kodu parowania ani ustawień FTP
