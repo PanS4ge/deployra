@@ -1,4 +1,4 @@
 """Deployra-WG — hub WireGuard + nginx dla ruchu publicznego."""
 
-__version__ = "3.2.8"
+__version__ = "3.2.9"
 NAME = "Deployra-WG"

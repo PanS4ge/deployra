@@ -3080,7 +3080,18 @@
     "fix_not_stack": "Kontener {container} na węźle {node} nie jest częścią stacka — dopisz mu NET_ADMIN ręcznie (docker run --cap-add NET_ADMIN …).",
     "fix_unmanaged": "Stack {stack} na węźle {node} nie był utworzony w Deployrze, więc nie mogę go zmienić — dopisz „cap_add: [NET_ADMIN]” w jego pliku compose i zrób docker compose up -d.",
     "fix_no_service": "Nie znalazłem usługi {service} w pliku compose bramki.",
-    "fix_gateway_lost": "Bramka nie odpowiedziała przez {seconds} s po zmianie — przywróciłem poprzedni stack."
+    "fix_gateway_lost": "Bramka nie odpowiedziała przez {seconds} s po zmianie — przywróciłem poprzedni stack.",
+    "warn_gateway_switched": "Wybrana bramka „{chosen}” nie działa na węźle {node}, więc serwer przypisałem do bramki „{gateway}” — tej z maszyny, na której stoi wg-easy.",
+    "warn_no_gateway_on_node": "Na węźle {node} nie ma bramki Deployry znanej panelowi — przed przełączeniem dodaj ją (Tunel → Połącz bramkę), bo serwer musi działać na tej samej maszynie co wg-easy.",
+    "err_wrong_gateway": "Serwer jest przypisany do bramki „{gateway}” (węzeł {where}), a wg-easy działa na węźle {node} — klienci łączą się z adresem tamtej maszyny. Nic nie zostało zmienione.",
+    "wrong_gateway_pick": "Przełącz serwer na bramkę z tego węzła: {names}.",
+    "wrong_gateway_pair": "Na węźle {node} nie ma bramki znanej panelowi — połącz ją w Tunel → Połącz bramkę, a potem wybierz ją tutaj.",
+    "wrong_title": "Serwer jest przypisany do bramki na innej maszynie",
+    "wrong_text": "Serwer używa bramki „{gateway}”, a wg-easy działa na węźle {node}. Klienci łączą się z adresem tamtej maszyny, więc serwer WireGuard musi wstać na bramce, która też tam działa.",
+    "use_gateway": "Użyj bramki {name}",
+    "open_tunnel": "Otwórz Tunel",
+    "gateway_changed": "Serwer używa teraz bramki {name}.",
+    "gateway_change_active": "Najpierw zatrzymaj serwer, potem zmień bramkę."
   },
   "ai": {
     "title": "Asystent AI",

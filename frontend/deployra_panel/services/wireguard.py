@@ -109,7 +109,10 @@ async def push(panel: Any, srv: dict, enabled: bool | None = None) -> dict[str, 
 
 
 async def preflight(panel: Any, srv: dict) -> None:
-    """Przed zatrzymaniem wg-easy: bramka musi znać serwer WireGuard (nowa wersja) i móc go uruchomić."""
+    """Przed zatrzymaniem wg-easy: bramka musi stać na maszynie wg-easy, znać serwer WireGuard (nowa wersja) i móc go uruchomić."""
+    place = await placement(panel, srv)
+    if place and not place["ok"]:
+        raise JobFailed(wrong_gateway_text(panel, srv, place))
     client = _gateway_client(panel, srv)
     try:
         status = await client.get("/api/wg-server", timeout=15)
@@ -423,6 +426,13 @@ async def import_wg_easy(panel: Any, node_id: int, container: str, gateway_id: i
     if not srv.get("host"):
         srv["host"] = (node.get("info") or {}).get("ip") or node.get("proxy_address") or ""
         warnings.append(t("wg.warn_no_host"))
+    here = await gateways_on_node(panel, node)
+    if here and not any(g["id"] == gateway_id for g in here):  # serwer musi stać tam, dokąd łączą się klienci wg-easy
+        chosen = panel.gateway_by_id(gateway_id) or {}
+        gateway_id = here[0]["id"]
+        warnings.append(t("wg.warn_gateway_switched", chosen=chosen.get("name") or "?", gateway=here[0]["name"], node=node["name"]))
+    elif here == []:
+        warnings.append(t("wg.warn_no_gateway_on_node", node=node["name"]))
     private = srv["private_key"]
     sid = panel.db.insert(
         "wg_servers", name=(name or node["name"]).strip()[:60], gateway_id=gateway_id, iface="wgsrv0", private_key=panel.sealer.seal(private),
@@ -575,6 +585,53 @@ def gateway_compose(compose: str, service: str, version: str) -> str:
     return out
 
 
+async def _gateway_container(panel: Any, gw: dict) -> str | None:
+    client = panel.client_for_gateway(gw)
+    if not client:
+        return None
+    try:
+        return (await client.get("/api/update", timeout=8)).get("container") or None
+    except Exception:  # noqa: BLE001 — bramka offline albo bardzo stara
+        return None
+
+
+def _same_container(a: str | None, b: str | None) -> bool:
+    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
+async def gateways_on_node(panel: Any, node: dict) -> list[dict] | None:
+    """Znane panelowi bramki, których kontener działa na tym węźle (None — węzeł nie odpowiada)."""
+    try:
+        ids = [c["id"] for c in await panel.node_client(node).get("/api/containers", timeout=15)]
+    except Exception:  # noqa: BLE001
+        return None
+    gateways = [g for g in panel.gateways() if g.get("secret")]
+    owns = await asyncio.gather(*(_gateway_container(panel, g) for g in gateways))
+    return [g for g, own in zip(gateways, owns, strict=True) if own and any(_same_container(own, i) for i in ids)]
+
+
+async def placement(panel: Any, srv: dict) -> dict[str, Any] | None:
+    """Serwer zaimportowany z wg-easy: czy jego bramka działa na tej samej maszynie co wg-easy? None — nie dotyczy / nie wiadomo."""
+    origin = srv.get("origin") or {}
+    node = panel.node(origin["node_id"]) if origin.get("kind") == "wg-easy" and origin.get("node_id") else None
+    if not node:
+        return None
+    gw = panel.gateway_by_id(srv["gateway_id"]) if srv.get("gateway_id") else None
+    if gw and not await _gateway_container(panel, gw):
+        return None  # bramka nie podaje swojego kontenera — nie zgadujemy
+    here = await gateways_on_node(panel, node)
+    if here is None:
+        return None
+    return {"ok": any(g["id"] == srv.get("gateway_id") for g in here), "node": node, "candidates": here, "gateway": gw}
+
+
+def wrong_gateway_text(panel: Any, srv: dict, place: dict, gateway_node: str | None = None) -> str:
+    gw = place.get("gateway") or panel.gateway_by_id(srv.get("gateway_id") or 0) or {}
+    text = t("wg.err_wrong_gateway", gateway=gw.get("name") or "?", where=gateway_node or "?", node=place["node"]["name"])
+    names = ", ".join(g["name"] for g in place["candidates"])
+    return text + " " + (t("wg.wrong_gateway_pick", names=names) if names else t("wg.wrong_gateway_pair", node=place["node"]["name"]))
+
+
 async def gateway_host(panel: Any, srv: dict) -> tuple[dict, dict] | None:
     """Węzeł i kontener, w którym działa bramka serwera (po ID kontenera, który bramka podaje o sobie)."""
     try:
@@ -609,6 +666,10 @@ async def fix_gateway(panel: Any, job: Job, sid: int, wait: float = GATEWAY_WAIT
     if not found:
         raise JobFailed(t("wg.fix_no_host"))
     node, container = found
+    origin = srv.get("origin") or {}
+    if origin.get("kind") == "wg-easy" and origin.get("node_id") and node["id"] != origin["node_id"]:
+        place = await placement(panel, srv) or {"node": panel.node(origin["node_id"]) or {"name": "?"}, "candidates": []}
+        raise JobFailed(wrong_gateway_text(panel, srv, place, gateway_node=node["name"]))
     stack, service = container.get("stack"), container.get("service")
     if not stack or not service:
         raise JobFailed(t("wg.fix_not_stack", container=container["name"], node=node["name"]))

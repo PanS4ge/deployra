@@ -379,3 +379,80 @@ def test_page_guides_through_missing_capability(admin, monkeypatch):
     page = admin.get(f"/wireguard/{sid}").text
     assert f"/wireguard/{sid}/fix-gateway" in page and "cap_add: [NET_ADMIN]" in page
     assert "interfejs nie działa</div>" not in page  # jeden komunikat zamiast dwóch
+
+
+# --- serwer z wg-easy musi stać na bramce z tej samej maszyny --------------------------------------
+
+
+class PlacedNode(FakeNode):
+    """Węzeł z wg-easy, na którym działa też kontener bramki „cezary”."""
+
+    async def get(self, path, params=None, **kw):
+        if path == "/api/containers":
+            return [{"id": "cezary-gw-0001", "name": "deployra-cezary-gateway"}, {"id": "wgeasy", "name": "wg-easy"}]
+        return await super().get(path, params, **kw)
+
+
+class OwnGateway(FakeGateway):
+    def __init__(self, container):
+        super().__init__()
+        self.container = container
+
+    async def get(self, path, **kw):
+        if path == "/api/update":
+            return {"version": "3.2.8", "container": self.container}
+        return await super().get(path, **kw)
+
+
+@pytest.fixture
+def two_gateways(world, monkeypatch):
+    panel, node_id, _node, _gw = world
+    node = PlacedNode(wg_easy_db(), online=[A_PUB])
+    oracle = panel.db.insert("gateway", name="oracle1", role="hub", status="paired", api_url="http://10.66.0.1:2751", secret=panel.sealer.seal(b"o" * 32))
+    cezary = panel.db.insert("gateway", name="cezary", role="proxy", status="paired", api_url="http://cezary:2751", secret=panel.sealer.seal(b"c" * 32))
+    fakes = {oracle: OwnGateway("oracle-gw-0002"), cezary: OwnGateway("cezary-gw-0001")}
+    monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
+    monkeypatch.setattr(Panel, "client_for_gateway", lambda self, g: fakes.get(g["id"]))
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: fakes[s["gateway_id"]])
+    return panel, node_id, node, fakes, oracle, cezary
+
+
+@pytest.mark.anyio
+async def test_import_picks_gateway_on_the_wg_easy_machine(two_gateways):
+    panel, node_id, _node, _fakes, oracle, cezary = two_gateways
+    sid, warnings = await wireguard.import_wg_easy(panel, node_id, "wg-easy", oracle)
+    assert wireguard.server(panel, sid)["gateway_id"] == cezary
+    assert any("cezary" in w and "oracle1" in w for w in warnings)
+
+
+@pytest.mark.anyio
+async def test_cutover_and_fix_refuse_gateway_on_another_machine(two_gateways):
+    panel, node_id, node, fakes, oracle, cezary = two_gateways
+    sid, _ = await wireguard.import_wg_easy(panel, node_id, "wg-easy", cezary)
+    panel.db.update("wg_servers", sid, gateway_id=oracle)  # jak na produkcji: serwer przypięty do bramki huba
+    place = await wireguard.placement(panel, wireguard.server(panel, sid))
+    assert place and not place["ok"] and [g["name"] for g in place["candidates"]] == ["cezary"]
+    with pytest.raises(JobFailed, match="cezary"):
+        await wireguard.cutover(panel, Job("wireguard", "t"), sid, wait=0.05)
+    assert node.actions == [] and fakes[oracle].enabled == [] and fakes[oracle].puts == []  # wg-easy i bramka nietknięte
+
+
+def test_page_offers_the_right_gateway(admin, monkeypatch):
+    panel = admin.app.state.panel
+    node_id = panel.db.insert("nodes", name="Cezary", transport="direct", status="paired", api_url="http://cezary:2750",
+                              proxy_address="1.2.3.4", secret=panel.sealer.seal(b"n" * 32))  # fmt: skip
+    oracle = panel.db.insert("gateway", name="oracle1", role="hub", status="paired", api_url="http://10.66.0.1:2751", secret=panel.sealer.seal(b"o" * 32))
+    cezary = panel.db.insert("gateway", name="cezary", role="proxy", status="paired", api_url="http://cezary:2751", secret=panel.sealer.seal(b"c" * 32))
+    fakes = {oracle: OwnGateway("oracle-gw-0002"), cezary: OwnGateway("cezary-gw-0001")}
+    node = PlacedNode(None)
+    monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
+    monkeypatch.setattr(Panel, "client_for_gateway", lambda self, g: fakes.get(g["id"]))
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: fakes[s["gateway_id"]])
+    sid = panel.db.insert("wg_servers", name="vpn", gateway_id=oracle, iface="wgsrv0", private_key=panel.sealer.seal(SERVER_PRIV), public_key=SERVER_PUB,
+                          port=51820, host="vpn.example.pl", ipv4_cidr="10.8.0.0/24", nat=1, status="draft",
+                          origin={"kind": "wg-easy", "node_id": node_id, "container": "wg-easy"}, created_at="x")  # fmt: skip
+    page = admin.get(f"/wireguard/{sid}").text
+    assert 'id="wrong-gateway"' in page and f'name="gateway_id" value="{cezary}"' in page
+    assert admin.post(f"/wireguard/{sid}/use-gateway", data={"gateway_id": cezary}).status_code == 204
+    assert wireguard.server(panel, sid)["gateway_id"] == cezary
+    assert 'id="wrong-gateway"' not in admin.get(f"/wireguard/{sid}").text

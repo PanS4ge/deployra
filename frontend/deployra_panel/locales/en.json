@@ -3080,7 +3080,18 @@
     "fix_not_stack": "Container {container} on node {node} isn't part of a stack — give it NET_ADMIN by hand (docker run --cap-add NET_ADMIN …).",
     "fix_unmanaged": "Stack {stack} on node {node} wasn't created in Deployra, so I can't change it — add “cap_add: [NET_ADMIN]” to its compose file and run docker compose up -d.",
     "fix_no_service": "Couldn't find service {service} in the gateway's compose file.",
-    "fix_gateway_lost": "The gateway didn't answer for {seconds} s after the change — the previous stack is restored."
+    "fix_gateway_lost": "The gateway didn't answer for {seconds} s after the change — the previous stack is restored.",
+    "warn_gateway_switched": "The chosen gateway “{chosen}” doesn't run on node {node}, so the server is assigned to gateway “{gateway}” — the one on the machine running wg-easy.",
+    "warn_no_gateway_on_node": "Node {node} has no Deployra gateway known to the panel — add it before switching (Tunnel → Connect gateway), because the server has to run on the same machine as wg-easy.",
+    "err_wrong_gateway": "The server is assigned to gateway “{gateway}” (node {where}), but wg-easy runs on node {node} — clients connect to that machine's address. Nothing was changed.",
+    "wrong_gateway_pick": "Switch the server to the gateway on that node: {names}.",
+    "wrong_gateway_pair": "Node {node} has no gateway known to the panel — connect it in Tunnel → Connect gateway, then pick it here.",
+    "wrong_title": "The server is assigned to a gateway on another machine",
+    "wrong_text": "The server uses gateway “{gateway}”, but wg-easy runs on node {node}. Clients connect to that machine's address, so the WireGuard server has to start on a gateway running there too.",
+    "use_gateway": "Use gateway {name}",
+    "open_tunnel": "Open Tunnel",
+    "gateway_changed": "The server now uses gateway {name}.",
+    "gateway_change_active": "Stop the server first, then change the gateway."
   },
   "ai": {
     "title": "AI assistant",

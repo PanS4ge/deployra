@@ -97,12 +97,13 @@ async def new_server(request: Request, name: str = Form(...), gateway_id: int = 
 async def show(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     srv = _server(panel, sid)
     live = await wireguard.live_status(panel, srv)
+    place = await wireguard.placement(panel, srv) if srv["status"] == "draft" else None
     peers = {p["public_key"]: p for p in (live or {}).get("peers", [])}
     rows = wireguard.clients(panel, sid)
     origin = srv.get("origin") or {}
     node = panel.node(origin["node_id"]) if origin.get("node_id") else None
     return render(request, "wireguard/server.html", title=f"WireGuard · {srv['name']}", srv=srv, live=live, peers=peers,
-                  clients=rows, gateways=panel.gateways(), origin=origin, origin_node=node, now=time.time(),
+                  clients=rows, gateways=panel.gateways(), origin=origin, place=place, origin_node=node, now=time.time(),
                   day=lambda ts: datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d"),
                   online=sum(1 for p in peers.values() if p.get("online")))  # fmt: skip
 
@@ -140,6 +141,18 @@ async def cutover(request: Request, sid: int, panel: Panel = Depends(get_panel))
         return toast(t("wg.need_host"), "err", status=400)
     job = panel.jobs.start("wireguard", t("wg.cutover_job", name=srv["name"]), lambda job: wireguard.cutover(panel, job, sid))
     return redirect(request, f"/jobs/{job.id}")
+
+
+@router.post("/wireguard/{sid}/use-gateway")
+async def use_gateway(request: Request, sid: int, gateway_id: int = Form(...), panel: Panel = Depends(get_panel)):
+    srv = _server(panel, sid)
+    gw = panel.gateway_by_id(gateway_id)
+    if not gw:
+        return toast(t("wg.err_no_gateway"), "err", status=400)
+    if srv["status"] == "active":
+        return toast(t("wg.gateway_change_active"), "err", status=400)
+    panel.db.update("wg_servers", sid, gateway_id=gateway_id, last_error=None)
+    return redirect(request, f"/wireguard/{sid}", t("wg.gateway_changed", name=gw["name"]))
 
 
 @router.post("/wireguard/{sid}/fix-gateway")

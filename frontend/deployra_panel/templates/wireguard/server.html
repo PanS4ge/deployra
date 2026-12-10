@@ -12,7 +12,17 @@
 {% endif %}
 {% endblock %}
 {% block content %}
-{% if live is not none and "available" not in live %}<div class="callout warn"><i class="bi bi-cloud-arrow-down"></i><div class="small">{{ t("wg.gateway_old_hint") }}</div></div>
+{% set gw = gateways | selectattr("id", "equalto", srv.gateway_id) | first %}
+{% if place and not place.ok %}
+<div class="callout err" id="wrong-gateway"><i class="bi bi-signpost-split"></i><div class="small stack" style="gap: 8px">
+  <div><strong>{{ t("wg.wrong_title") }}</strong><br>{{ t("wg.wrong_text", gateway=gw.name if gw else "?", node=place.node.name) }}</div>
+  {% if place.candidates %}<div style="display: flex; gap: 8px; flex-wrap: wrap">{% for g in place.candidates %}
+    <form hx-post="/wireguard/{{ srv.id }}/use-gateway" hx-swap="none"><input type="hidden" name="gateway_id" value="{{ g.id }}">
+      <button class="btn sm primary"><i class="bi bi-arrow-repeat"></i> {{ t("wg.use_gateway", name=g.name) }}</button></form>{% endfor %}</div>
+  {% else %}<div>{{ t("wg.wrong_gateway_pair", node=place.node.name) }} <a href="/tunnel">{{ t("wg.open_tunnel") }}</a></div>{% endif %}
+  <div class="muted">{{ t("wg.fix_safe") }}</div>
+</div></div>
+{% elif live is not none and "available" not in live %}<div class="callout warn"><i class="bi bi-cloud-arrow-down"></i><div class="small">{{ t("wg.gateway_old_hint") }}</div></div>
 {% elif live and not live.available %}{% set code = live.unavailable_code or "no_net_admin" %}
 <div class="callout warn" id="gateway-fix"><i class="bi bi-shield-lock"></i><div class="small stack" style="gap: 8px">
   <div><strong>{{ t("wg.fix_title") }}</strong><br>{{ t("wg.fix_text_" ~ code) }}</div>
@@ -25,7 +35,7 @@
   {% if origin.kind == "wg-easy" %}<div class="muted">{{ t("wg.fix_safe") }}</div>{% endif %}
 </div></div>
 {% endif %}
-{% if srv.last_error and not (live and not live.available) %}<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div class="small">{{ srv.last_error }}</div></div>{% endif %}
+{% if srv.last_error and not (live and not live.available) and not (place and not place.ok) %}<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div class="small">{{ srv.last_error }}</div></div>{% endif %}
 {% if origin.kind == "wg-easy" and srv.status == "draft" %}
 <div class="callout info"><i class="bi bi-arrow-left-right"></i><div class="small">{{ t("wg.draft_hint", container=origin.container, node=origin_node.name if origin_node else "?") }}</div></div>
 {% endif %}
