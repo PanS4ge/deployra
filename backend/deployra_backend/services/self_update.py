@@ -56,6 +56,18 @@ def container_id(config: Any, proc: Path = Path("/proc")) -> str | None:
     return found.group(1) if found else None
 
 
+def _normalize_caps(add_caps: list[str] | tuple[str, ...] | None) -> tuple[str, ...]:
+    """Waliduje i deduplikuje dodatkowe uprawnienia kontenera (np. NET_ADMIN)."""
+    out: list[str] = []
+    for raw in add_caps or ():
+        cap = str(raw).strip().upper()
+        if not re.fullmatch(r"[A-Z0-9_]{1,32}", cap):
+            raise ValueError(f"invalid capability: {raw!r}")
+        if cap not in out:
+            out.append(cap)
+    return tuple(out)
+
+
 def split_ref(ref: str) -> tuple[str, str | None]:
     """`ghcr.io/a/b:1.2` → (`ghcr.io/a/b`, `1.2`); bez taga → (repo, None)."""
     ref = ref.split("@", 1)[0]
@@ -163,8 +175,9 @@ class SelfUpdater:
         except OSError:
             return []
 
-    def launch_peer(self, container: str, version: str) -> dict:
+    def launch_peer(self, container: str, version: str, add_caps: list[str] | tuple[str, ...] = ()) -> dict:
         version = normalize(version)
+        caps = _normalize_caps(add_caps)
         info = self.me(fresh=True)
         if not info:
             raise LookupError(tr("srv.upd.no_updater"))
@@ -177,7 +190,7 @@ class SelfUpdater:
         if component not in PEERS:
             raise LookupError(tr("srv.upd.no_peer", name=container))
         repo, _ = split_ref(target["Config"]["Image"])
-        if "/" not in repo:
+        if "/" not in repo and not caps:
             raise LookupError(tr("srv.upd.local_image"))
         name = target["Name"].lstrip("/")
         helper = f"{name}-update"
@@ -186,10 +199,13 @@ class SelfUpdater:
         directory = self.dir / "peers" / name
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "log").write_text("", encoding="utf-8")
-        append_log(directory, f"Update of {name} ({component}) to {version} requested — starting {helper}")
+        cap_note = f" (+{','.join(caps)})" if caps else ""
+        append_log(directory, f"Update of {name} ({component}) to {version}{cap_note} requested — starting {helper}")
         write_status(directory, "running", version, "launching")
         host_config = api.create_host_config(binds=binds, network_mode=network, auto_remove=True)
         command = ["python", "-m", "deployra_backend.services.self_update", target["Id"], version, component]
+        for cap in caps:
+            command.extend(["--add-cap", cap])
         created = api.create_container(info["Image"], command=command, name=helper, environment=env,
                                        labels={"deployra.system": "updater"}, host_config=host_config)  # fmt: skip
         api.start(created["Id"])
@@ -239,7 +255,7 @@ def mark_booted(config: Any) -> None:
 # --- pomocnik (osobny kontener) -----------------------------------------------------------
 
 
-def clone(info: dict, image_config: dict | None, image: str) -> dict:
+def clone(info: dict, image_config: dict | None, image: str, add_caps: list[str] | tuple[str, ...] = ()) -> dict:
     """Konfiguracja nowego kontenera: to, co ustawił użytkownik (compose, Portainer, docker run), bez wartości ze starego obrazu."""
     config = dict(info.get("Config") or {})
     base = image_config or {}
@@ -253,6 +269,12 @@ def clone(info: dict, image_config: dict | None, image: str) -> dict:
     config["Image"] = image
     config.pop("MacAddress", None)
     host = dict(info.get("HostConfig") or {})
+    if add_caps:
+        caps = list(host.get("CapAdd") or [])
+        for cap in _normalize_caps(add_caps):
+            if cap not in caps:
+                caps.append(cap)
+        host["CapAdd"] = caps
     mode = host.get("NetworkMode") or "default"
     if mode.startswith("container:"):
         config.pop("Hostname", None)
@@ -299,13 +321,14 @@ def _endpoint(network: dict, cid: str) -> dict:
 
 
 def apply(api: Any, data_dir: Path, cid: str, version: str, wait: float = VERIFY_SECONDS, poll: float = 2.0, component: str = "backend",
-          settle: float = 20.0) -> bool:  # fmt: skip
+          settle: float = 20.0, add_caps: list[str] | tuple[str, ...] = ()) -> bool:  # fmt: skip
     """Podmienia kontener na nową wersję. `component` = backend (sam siebie) albo panel/bramka z tego hosta."""
     directory = Path(data_dir) / "update"
     if component != "backend":  # stan sąsiada osobno — nie miesza się z aktualizacją samego backendu
         directory = directory / "peers" / api.inspect_container(cid)["Name"].lstrip("/")
     directory.mkdir(parents=True, exist_ok=True)
     version = normalize(version)
+    caps = _normalize_caps(add_caps)
 
     def log(line: str) -> None:
         append_log(directory, line)
@@ -318,30 +341,36 @@ def apply(api: Any, data_dir: Path, cid: str, version: str, wait: float = VERIFY
     name = info["Name"].lstrip("/")
     ref = info["Config"]["Image"]
     repo, tag = split_ref(ref)
-    log(f"Updating {name} to {version} — pulling {repo}:{version}")
-    status("running", "pulling")
-    try:
-        for event in api.pull(repo, tag=version, stream=True, decode=True):
-            if event.get("error"):
-                raise RuntimeError(event["error"])
-            text = str(event.get("status") or "")
-            if text.startswith(("Digest:", "Status:")):
-                log(text)
-    except Exception as exc:  # noqa: BLE001
-        log(f"✖ pull failed: {exc}")
-        status("error", "pull_failed", str(exc)[:300])
-        return False
-    final = f"{repo}:{version}"
-    if tag in (None, "latest"):  # stack z `:latest` zostaje przy `:latest` — przestawiamy tag na nowy obraz
+    existing_caps = set((info.get("HostConfig") or {}).get("CapAdd") or [])
+    missing_caps = [c for c in caps if c not in existing_caps]
+    if "/" not in repo and caps:
+        log(f"Recreating {name} with local image {ref} (+{','.join(caps)})")
         final = ref
-        api.tag(f"{repo}:{version}", repo, tag or "latest", force=True)
+    else:
+        log(f"Updating {name} to {version} — pulling {repo}:{version}")
+        status("running", "pulling")
+        try:
+            for event in api.pull(repo, tag=version, stream=True, decode=True):
+                if event.get("error"):
+                    raise RuntimeError(event["error"])
+                text = str(event.get("status") or "")
+                if text.startswith(("Digest:", "Status:")):
+                    log(text)
+        except Exception as exc:  # noqa: BLE001
+            log(f"✖ pull failed: {exc}")
+            status("error", "pull_failed", str(exc)[:300])
+            return False
+        final = f"{repo}:{version}"
+        if tag in (None, "latest"):  # stack z `:latest` zostaje przy `:latest` — przestawiamy tag na nowy obraz
+            final = ref
+            api.tag(f"{repo}:{version}", repo, tag or "latest", force=True)
     new_image = api.inspect_image(final)
-    if new_image["Id"] == info["Image"]:
+    if new_image["Id"] == info["Image"] and not missing_caps:
         log("The image didn't change — this version is already running")
         status("done", "done")
         return True
 
-    body = clone(info, (api.inspect_image(info["Image"]) or {}).get("Config"), final)
+    body = clone(info, (api.inspect_image(info["Image"]) or {}).get("Config"), final, add_caps=caps)
     if component == "backend":
         with_meminfo(body)
     backup = f"{name}-old"
@@ -390,10 +419,11 @@ def apply(api: Any, data_dir: Path, cid: str, version: str, wait: float = VERIFY
         api.remove_container(cid, force=True)
     except Exception as exc:  # noqa: BLE001
         log(f"(couldn't remove {backup}: {exc})")
-    try:
-        api.remove_image(info["Image"], force=False)  # stary obraz tylko zajmuje dysk; w użyciu → zostaje
-    except Exception:  # noqa: BLE001
-        pass
+    if new_image["Id"] != info["Image"]:
+        try:
+            api.remove_image(info["Image"], force=False)  # stary obraz tylko zajmuje dysk; w użyciu → zostaje
+        except Exception:  # noqa: BLE001
+            pass
     try:
         for img in api.images(filters={"label": f"deployra.component={component}"}):
             iid = img.get("Id")
@@ -463,13 +493,25 @@ def _restore(api: Any, new_id: str | None, old_id: str, name: str, log: Callable
 def main(argv: list[str]) -> int:
     import docker
 
-    if len(argv) not in (3, 4):
-        print("usage: python -m deployra_backend.services.self_update <container> <version> [backend|panel|gateway]", file=sys.stderr)
+    args: list[str] = []
+    add_caps: list[str] = []
+    it = iter(argv[1:])
+    for item in it:
+        if item == "--add-cap":
+            cap = next(it, None)
+            if not cap:
+                print("--add-cap requires a capability name", file=sys.stderr)
+                return 2
+            add_caps.append(cap)
+        else:
+            args.append(item)
+    if len(args) not in (2, 3):
+        print("usage: python -m deployra_backend.services.self_update <container> <version> [backend|panel|gateway] [--add-cap CAP]", file=sys.stderr)
         return 2
     client = docker.from_env(timeout=300)
     data = Path(os.environ.get("DEPLOYRA_DATA", "/var/lib/deployra"))
-    component = argv[3] if len(argv) == 4 else "backend"
-    return 0 if apply(client.api, data, argv[1], argv[2], component=component) else 1
+    component = args[2] if len(args) == 3 else "backend"
+    return 0 if apply(client.api, data, args[0], args[1], component=component, add_caps=add_caps) else 1
 
 
 if __name__ == "__main__":

@@ -255,3 +255,32 @@ def test_unavailable_updater_reports_reason(tmp_path, monkeypatch):
     monkeypatch.setenv("DEPLOYRA_UPDATE_DIR", str(tmp_path / "sidecar"))
     agent = update_agent(Config(), lambda: SimpleNamespace(api=Engine(tmp_path)))
     assert agent.info()["reason"] == "no_container"
+
+
+def test_recreate_peer_adds_net_admin_even_when_image_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOYRA_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("DEPLOYRA_UPDATE_DIR", str(tmp_path / "sidecar"))
+    monkeypatch.setenv("DEPLOYRA_CONTAINER", "deployra-backend")
+    config = Config()
+    engine = Engine(config.data_dir)
+    gw_repo = "ghcr.io/pans4ge/deployra-wg"
+    gw_id = engine._add("deployra-gateway", "sha256:samegw", {"Image": f"{gw_repo}:3.2.9", "Env": ["DEPLOYRA_LANG=pl"],
+                                                                "Labels": {"deployra.component": "gateway"}},
+                        {"NetworkMode": "host", "RestartPolicy": {"Name": "unless-stopped"}})  # fmt: skip
+    engine.images[f"{gw_repo}:3.2.9"] = "sha256:samegw"
+    engine.image_config["sha256:samegw"] = {"Env": [], "Labels": {"deployra.component": "gateway"}}
+    monkeypatch.setattr(engine, "pull", lambda repo, tag="latest", **kw: iter([{"status": "Status: Image is up to date"}]))
+
+    agent = update_agent(config, lambda: SimpleNamespace(api=engine))
+    started = agent.request_peer(gw_id, "3.2.9", add_caps=["NET_ADMIN"])
+    assert started == {"name": "deployra-gateway", "component": "gateway", "target": "3.2.9"}
+    helper = engine.inspect_container("deployra-gateway-update")
+    assert helper["Config"]["Cmd"] == ["python", "-m", "deployra_backend.services.self_update", gw_id, "3.2.9", "gateway", "--add-cap", "NET_ADMIN"]
+
+    assert self_update.apply(engine, config.data_dir, gw_id, "3.2.9", poll=0.01, component="gateway", settle=0, add_caps=["NET_ADMIN"])
+    new = engine.inspect_container("deployra-gateway")
+    assert new["Id"] != gw_id and new["Image"] == "sha256:samegw"
+    assert new["HostConfig"]["CapAdd"] == ["NET_ADMIN"]
+    assert new["Config"]["Env"] == ["DEPLOYRA_LANG=pl"]
+    assert f"{gw_repo}:3.2.9" in engine.images  # tego samego obrazu nie usuwamy
+    assert read_kv(config.data_dir / "update" / "peers" / "deployra-gateway" / "status")["state"] == "done"

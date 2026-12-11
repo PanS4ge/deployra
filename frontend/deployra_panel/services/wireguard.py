@@ -677,8 +677,31 @@ async def gateway_host(panel: Any, srv: dict) -> tuple[dict, dict] | None:
     return None
 
 
+async def _wait_gateway_ready(panel: Any, srv: dict, job: Job, wait: float, client: Any = None, peer_name: str | None = None,
+                              container_name: str = "") -> dict | None:  # fmt: skip
+    """Czeka na powrót bramki i gotowość serwera WireGuard; przy odtwarzaniu kontenera przerywa od razu na błąd pomocnika."""
+    job.log(t("wg.fix_log_wait"))
+    deadline, status = time.monotonic() + wait, None
+    while time.monotonic() < deadline:
+        await asyncio.sleep(min(5.0, wait / 4))
+        if client and peer_name:
+            try:
+                peers = (await client.get("/api/update/peers", timeout=8)).get("peers") or []
+                peer = next((p for p in peers if p.get("name") == peer_name), None)
+                if peer and peer.get("state") == "error":
+                    raise JobFailed(peer.get("message") or t("wg.fix_recreate_failed", container=container_name))
+            except JobFailed:
+                raise
+            except Exception:  # noqa: BLE001 — starszy węzeł albo chwilowa przerwa
+                pass
+        status = await live_status(panel, srv)
+        if status and status.get("available"):
+            break
+    return status
+
+
 async def fix_gateway(panel: Any, job: Job, sid: int, wait: float = GATEWAY_WAIT) -> None:
-    """Dopisuje bramce NET_ADMIN (i nowszy obraz) w jej stacku na węźle, czeka na powrót i sprawdza, czy serwer może ruszyć."""
+    """Dopisuje bramce NET_ADMIN (i nowszy obraz) w jej stacku na węźle albo odtwarza kontener przez pomocnika."""
     from .. import __version__
     from .relay import start_and_follow
 
@@ -695,30 +718,38 @@ async def fix_gateway(panel: Any, job: Job, sid: int, wait: float = GATEWAY_WAIT
         place = await placement(panel, srv) or {"node": panel.node(origin["node_id"]) or {"name": "?"}, "candidates": []}
         raise JobFailed(wrong_gateway_text(panel, srv, place, gateway_node=node["name"]))
     stack, service = container.get("stack"), container.get("service")
-    if not stack or not service:
-        raise JobFailed(t("wg.fix_not_stack", container=container["name"], node=node["name"]))
     client = panel.node_client(node)
-    try:
-        current = await client.get(f"/api/stacks/{stack}", timeout=15)
-    except Exception as exc:  # noqa: BLE001 — stack spoza Deployry (docker compose z konsoli)
-        raise JobFailed(t("wg.fix_unmanaged", stack=stack, node=node["name"])) from exc
-    try:
-        compose = gateway_compose(current["compose"], service, __version__)
-    except ValueError as exc:
-        raise JobFailed(str(exc)) from exc
-    job.log(t("wg.fix_log_stack", stack=stack, node=node["name"]))
-    await start_and_follow(client, f"/api/stacks/{stack}?pull=true", {"compose": compose, "env": current.get("env") or {}}, job, "  ")
-    job.log(t("wg.fix_log_wait"))
-    deadline, status = time.monotonic() + wait, None
-    while time.monotonic() < deadline:
-        await asyncio.sleep(min(5.0, wait / 4))
-        status = await live_status(panel, srv)
-        if status and status.get("available"):
-            break
-    if not status:
-        job.log(t("wg.fix_log_restore"))
-        await start_and_follow(client, f"/api/stacks/{stack}", {"compose": current["compose"], "env": current.get("env") or {}}, job, "  ")
-        raise JobFailed(t("wg.fix_gateway_lost", seconds=int(wait)))
+    current = None
+    if stack and service:
+        try:
+            current = await client.get(f"/api/stacks/{stack}", timeout=15)
+        except Exception:  # noqa: BLE001 — stack spoza Deployry (Portainer, docker compose z konsoli)
+            current = None
+
+    if current is not None:
+        try:
+            compose = gateway_compose(current["compose"], service, __version__)
+        except ValueError as exc:
+            raise JobFailed(str(exc)) from exc
+        job.log(t("wg.fix_log_stack", stack=stack, node=node["name"]))
+        await start_and_follow(client, f"/api/stacks/{stack}?pull=true", {"compose": compose, "env": current.get("env") or {}}, job, "  ")
+        status = await _wait_gateway_ready(panel, srv, job, wait)
+        if not status:
+            job.log(t("wg.fix_log_restore"))
+            await start_and_follow(client, f"/api/stacks/{stack}", {"compose": current["compose"], "env": current.get("env") or {}}, job, "  ")
+            raise JobFailed(t("wg.fix_gateway_lost", seconds=int(wait)))
+    else:
+        try:
+            res = await client.post("/api/update/peer", json={"container": container["id"], "version": __version__, "add_caps": ["NET_ADMIN"]}, timeout=15)
+        except Exception as exc:  # noqa: BLE001
+            if not stack or not service:
+                raise JobFailed(t("wg.fix_not_stack", container=container["name"], node=node["name"])) from exc
+            raise JobFailed(t("wg.fix_unmanaged", stack=stack, node=node["name"])) from exc
+        job.log(t("wg.fix_log_recreate", container=container["name"], node=node["name"]))
+        status = await _wait_gateway_ready(panel, srv, job, wait, client=client, peer_name=res.get("name"), container_name=container["name"])
+        if not status:
+            raise JobFailed(t("wg.fix_recreate_lost", seconds=int(wait)))
+
     if not status.get("available"):
         raise JobFailed(t("wg.err_gateway_unavailable", error=status.get("unavailable") or "?"))
     panel.db.update("wg_servers", sid, last_error=None)

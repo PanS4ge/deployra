@@ -334,6 +334,7 @@ def update_start(body: UpdateRequest, ctx: Context = Depends(get_ctx)) -> dict:
 class PeerUpdateRequest(BaseModel):
     container: str
     version: str
+    add_caps: list[str] = []
 
 
 @router.get("/update/peers")
@@ -372,7 +373,7 @@ def update_peer(body: PeerUpdateRequest, ctx: Context = Depends(get_ctx)) -> dic
     if not hasattr(ctx.updates, "request_peer"):
         raise HTTPException(409, tr("srv.upd.no_updater"))
     try:
-        result = ctx.updates.request_peer(body.container, body.version)
+        result = ctx.updates.request_peer(body.container, body.version, add_caps=body.add_caps)
     except LookupError as exc:
         raise HTTPException(409, str(exc)) from None
     except ValueError as exc:

@@ -476,3 +476,52 @@ def test_import_is_offered_only_when_wg_easy_is_found(admin, monkeypatch):
     monkeypatch.setattr(wireguard, "_FOUND", {})
     page = admin.get("/wireguard").text
     assert "/wireguard/import" in page and "wg-easy · Cezary" in page
+
+
+@pytest.mark.anyio
+async def test_fix_gateway_recreates_unmanaged_container(world, monkeypatch):
+    panel, _node_id, _node, _gw = world
+    gateway = FixGateway(comes_back=True)
+
+    class UnmanagedNode:
+        def __init__(self):
+            self.posts = []
+            self.peer_state = "running"
+
+        async def get(self, path, **kw):
+            if path == "/api/containers":
+                return [{"id": "abc123def456", "name": "deployra-cezary-gateway", "stack": "headscale", "service": "gateway"}]
+            if path.startswith("/api/stacks/"):
+                raise RuntimeError("404: not managed by Deployra")
+            if path == "/api/update/peers":
+                return {"peers": [{"name": "deployra-cezary-gateway", "state": self.peer_state, "message": "pull failed"}]}
+            raise AssertionError(path)
+
+        async def post(self, path, json=None, **kw):
+            self.posts.append((path, json))
+            gateway.unavailable = None
+            return {"name": "deployra-cezary-gateway", "component": "gateway", "target": json["version"]}
+
+    node = UnmanagedNode()
+    monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: gateway)
+
+    async def ready(p, s):
+        return await FakeGateway.get(gateway, "/api/wg-server")
+
+    monkeypatch.setattr(wireguard, "live_status", ready)
+    sid = panel.db.insert("wg_servers", name="cezary", gateway_id=1, iface="wgsrv0", private_key=panel.sealer.seal(SERVER_PRIV),
+                          public_key=SERVER_PUB, port=51820, host="cezary.example.pl", ipv4_cidr="10.8.0.0/24", nat=1,
+                          status="draft", origin={"kind": "new"}, last_error="no NET_ADMIN", created_at="x")  # fmt: skip
+    await wireguard.fix_gateway(panel, Job("wireguard", "t"), sid, wait=1)
+    assert len(node.posts) == 1
+    assert node.posts[0][0] == "/api/update/peer"
+    assert node.posts[0][1]["container"] == "abc123def456"
+    assert node.posts[0][1]["add_caps"] == ["NET_ADMIN"]
+    assert panel.db.get("wg_servers", sid)["last_error"] is None
+
+    # gdy pomocnik na węźle zgłosi błąd — przerywamy od razu z jego komunikatem
+    node.peer_state = "error"
+    gateway.unavailable = "no NET_ADMIN"
+    with pytest.raises(JobFailed, match="pull failed"):
+        await wireguard.fix_gateway(panel, Job("wireguard", "t"), sid, wait=1)

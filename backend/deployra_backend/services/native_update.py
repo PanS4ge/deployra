@@ -41,8 +41,8 @@ class BackendUpdates:
     def peer_log(self, name: str, lines: int = 30) -> list[str]:
         return self.updater.peer_log(name, lines)
 
-    def request_peer(self, container: str, version: str) -> dict[str, Any]:
-        return self.updater.launch_peer(container, version)
+    def request_peer(self, container: str, version: str, add_caps: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+        return self.updater.launch_peer(container, version, add_caps=add_caps)
 
 
 def update_agent(config: Config, docker: Callable[[], Any] | None = None) -> UpdateAgent | BackendUpdates:
