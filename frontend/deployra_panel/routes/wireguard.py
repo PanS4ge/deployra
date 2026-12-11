@@ -59,14 +59,16 @@ async def index(request: Request, panel: Panel = Depends(get_panel)):
     rows = wireguard.servers(panel)
     if len(rows) == 1 and not request.query_params.get("all"):
         return redirect(request, f"/wireguard/{rows[0]['id']}")
-    nodes = [n for n in panel.db.all("nodes") if n["status"] == "paired"]
-    return render(request, "wireguard/index.html", title="WireGuard", servers=rows, nodes=nodes, gateways=panel.gateways(),
+    return render(request, "wireguard/index.html", title="WireGuard", servers=rows, found=await wireguard.find_wg_easy(panel), gateways=panel.gateways(),
                   counts={s["id"]: len(wireguard.clients(panel, s["id"])) for s in rows})  # fmt: skip
 
 
 @router.post("/wireguard/import")
-async def import_wg_easy(request: Request, node_id: int = Form(...), container: str = Form("wg-easy"), gateway_id: int = Form(...),
-                         name: str = Form(""), panel: Panel = Depends(get_panel)):  # fmt: skip
+async def import_wg_easy(request: Request, node_id: int = Form(0), container: str = Form("wg-easy"), gateway_id: int = Form(...),
+                         name: str = Form(""), target: str = Form(""), panel: Panel = Depends(get_panel)):  # fmt: skip
+    if target:  # „węzeł:kontener” z listy wykrytych wg-easy
+        node_part, _, container = target.partition(":")
+        node_id = int(node_part) if node_part.isdigit() else 0
     try:
         sid, warnings = await wireguard.import_wg_easy(panel, node_id, container.strip() or "wg-easy", gateway_id, name)
     except Exception as exc:  # noqa: BLE001 — komunikat dla użytkownika (zły kontener, brak pliku, węzeł offline)

@@ -3091,7 +3091,9 @@
     "use_gateway": "Użyj bramki {name}",
     "open_tunnel": "Otwórz Tunel",
     "gateway_changed": "Serwer używa teraz bramki {name}.",
-    "gateway_change_active": "Najpierw zatrzymaj serwer, potem zmień bramkę."
+    "gateway_change_active": "Najpierw zatrzymaj serwer, potem zmień bramkę.",
+    "import_found": "Wykryty wg-easy",
+    "empty_text_new": "Utwórz serwer na bramce i dodawaj klientów — telefony, laptopy, serwery w domu. Każdy dostaje plik konfiguracji i kod QR."
   },
   "ai": {
     "title": "Asystent AI",

@@ -12,16 +12,16 @@
   {% endfor %}
 </div>
 {% else %}
-<div class="card" style="margin-bottom: 18px">{{ empty("shield-lock", t("wg.empty_title"), t("wg.empty_text")) }}</div>
+<div class="card" style="margin-bottom: 18px">{{ empty("shield-lock", t("wg.empty_title"), t("wg.empty_text") if found else t("wg.empty_text_new")) }}</div>
 {% endif %}
-<div class="grid grid-2">
+<div class="grid {{ 'grid-2' if found else '' }}"{% if not found %} style="max-width: 640px"{% endif %}>
+  {% if found %}
   <div class="card">
     <div class="card-head"><h3><i class="bi bi-box-arrow-in-down"></i> {{ t("wg.import_title") }}</h3></div>
     <form class="card-body stack" hx-post="/wireguard/import" hx-swap="none" hx-disabled-elt="find button">
       <div class="small">{{ t("wg.import_text") }}</div>
-      <div class="field"><label>{{ t("wg.import_node") }}</label>
-        <select class="select" name="node_id" required>{% for n in nodes %}<option value="{{ n.id }}">{{ n.name }}</option>{% endfor %}</select></div>
-      <div class="field"><label>{{ t("wg.import_container") }}</label><input class="input mono" name="container" value="wg-easy" required></div>
+      <div class="field"><label>{{ t("wg.import_found") }}</label>
+        <select class="select" name="target" required>{% for f in found %}<option value="{{ f.node_id }}:{{ f.container }}">{{ f.container }} · {{ f.node }}{% if f.state and f.state != "running" %} ({{ f.state }}){% endif %}</option>{% endfor %}</select></div>
       <div class="field"><label>{{ t("wg.gateway") }}</label>
         <select class="select" name="gateway_id" required>{% for g in gateways %}<option value="{{ g.id }}">{{ g.name }} ({{ g.public_host or g.api_url }})</option>{% endfor %}</select>
         <div class="hint">{{ t("wg.gateway_hint") }}</div></div>
@@ -30,6 +30,7 @@
       <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-box-arrow-in-down"></i> {{ t("wg.import_button") }}</button></div>
     </form>
   </div>
+  {% endif %}
   <div class="card">
     <div class="card-head"><h3><i class="bi bi-plus-lg"></i> {{ t("wg.new_title") }}</h3></div>
     <form class="card-body stack" hx-post="/wireguard/new" hx-swap="none">

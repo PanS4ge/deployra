@@ -456,3 +456,23 @@ def test_page_offers_the_right_gateway(admin, monkeypatch):
     assert admin.post(f"/wireguard/{sid}/use-gateway", data={"gateway_id": cezary}).status_code == 204
     assert wireguard.server(panel, sid)["gateway_id"] == cezary
     assert 'id="wrong-gateway"' not in admin.get(f"/wireguard/{sid}").text
+
+
+def test_import_is_offered_only_when_wg_easy_is_found(admin, monkeypatch):
+    panel = admin.app.state.panel
+    containers = [{"id": "x1", "name": "nginx", "image": "nginx:alpine", "state": "running"}]
+
+    class Lister:
+        async def get(self, path, **kw):
+            assert path == "/api/containers"
+            return containers
+
+    panel.db.insert("nodes", name="Cezary", transport="direct", status="paired", api_url="http://cezary:2750", secret=panel.sealer.seal(b"n" * 32))
+    monkeypatch.setattr(Panel, "node_client", lambda self, n: Lister())
+    monkeypatch.setattr(wireguard, "_FOUND", {})
+    page = admin.get("/wireguard").text
+    assert "/wireguard/import" not in page and "/wireguard/new" in page
+    containers.append({"id": "x2", "name": "wg-easy", "image": "ghcr.io/wg-easy/wg-easy:15", "state": "running"})
+    monkeypatch.setattr(wireguard, "_FOUND", {})
+    page = admin.get("/wireguard").text
+    assert "/wireguard/import" in page and "wg-easy · Cezary" in page

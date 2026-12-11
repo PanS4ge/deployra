@@ -3091,7 +3091,9 @@
     "use_gateway": "Use gateway {name}",
     "open_tunnel": "Open Tunnel",
     "gateway_changed": "The server now uses gateway {name}.",
-    "gateway_change_active": "Stop the server first, then change the gateway."
+    "gateway_change_active": "Stop the server first, then change the gateway.",
+    "import_found": "Detected wg-easy",
+    "empty_text_new": "Create a server on a gateway and add clients — phones, laptops, home servers. Each gets a config file and a QR code."
   },
   "ai": {
     "title": "AI assistant",

@@ -417,6 +417,30 @@ async def read_wg_easy(panel: Any, node: dict, container: str) -> tuple[dict, di
     return parsed, db
 
 
+_FOUND: dict[str, Any] = {}
+FIND_TTL = 120
+
+
+async def find_wg_easy(panel: Any, fresh: bool = False) -> list[dict[str, Any]]:
+    """Kontenery wg-easy na węzłach, jeszcze nie zaimportowane — import pokazujemy tylko wtedy, gdy jest co importować."""
+    if not fresh and _FOUND.get("at", 0) > time.monotonic() - FIND_TTL and _FOUND.get("panel") is panel:
+        found = _FOUND["items"]
+    else:
+        async def scan(node: dict) -> list[dict[str, Any]]:
+            try:
+                containers = await panel.node_client(node).get("/api/containers", timeout=5)
+            except Exception:  # noqa: BLE001 — węzeł offline: pomijamy
+                return []
+            return [{"node_id": node["id"], "node": node["name"], "container": c["name"], "state": c.get("state")}
+                    for c in containers if "wg-easy" in str(c.get("image") or "")]  # fmt: skip
+
+        nodes = [n for n in panel.db.all("nodes") if n["status"] == "paired"]
+        found = [item for items in await asyncio.gather(*(scan(n) for n in nodes)) for item in items]
+        _FOUND.update(at=time.monotonic(), panel=panel, items=found)
+    done = {((s.get("origin") or {}).get("node_id"), (s.get("origin") or {}).get("container")) for s in servers(panel)}
+    return [f for f in found if (f["node_id"], f["container"]) not in done]
+
+
 async def import_wg_easy(panel: Any, node_id: int, container: str, gateway_id: int, name: str = "") -> tuple[int, list[str]]:
     node = panel.node(node_id)
     if not node:
