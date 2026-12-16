@@ -260,6 +260,7 @@ class AppSpec(BaseModel):
     refresh_image: bool = False  # jednorazowo (naprawa podatności): obraz środowiska i bazowy Dockerfile'a pobrane od nowa
     verify: bool = False  # jednorazowo: po starcie test HTTP (kod < 500), inaczej powrót do poprzedniej wersji
     network: str | None = Field(default=None, pattern=r"^deployra-u\d{1,9}$")  # własna sieć konta z przydziałem zamiast wspólnej
+    internal: bool = False  # bez portu na hoście: widzą ją tylko inne aplikacje z tej samej sieci (np. baza)
     cleanup: bool = False  # jednorazowo: po udanym wdrożeniu usuń stary obraz (gdy nieużywany) i kopię przejętego kontenera
 
     @field_validator("slug")

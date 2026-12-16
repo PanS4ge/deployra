@@ -588,13 +588,17 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         cid = replace_container(ctx, job, spec, image, None)
         return _record(ctx, spec.slug, **base, host_port=None, image=image, runtime=spec.source.runtime, container=cid)
 
+    internal = spec.internal and bool(spec.network)  # bez portu hosta dosięgnie jej tylko własna sieć konta
+    if internal:
+        spec = spec.model_copy(update={"zero_downtime": False, "host_port": None})
+        ports.release(ctx.state, spec.slug)
     if spec.zero_downtime and kind in ("image", "git", "runtime"):  # z portem (bez portu — wyżej)
         return _handover_deploy(ctx, job, spec, base, previous)
 
     wanted = spec.host_port or previous.get("host_port")
-    host_port = ports.allocate(ctx.state, client, spec.slug, cfg.port_pool, wanted, check_host=endpoint.kind == "host",
-                               fallback=not spec.host_port)  # fmt: skip
-    if wanted and host_port != wanted:  # zapamiętany port ktoś zajął — aplikacja dostaje inny, panel przepnie bramkę
+    host_port = None if internal else ports.allocate(ctx.state, client, spec.slug, cfg.port_pool, wanted, check_host=endpoint.kind == "host",
+                                                     fallback=not spec.host_port)  # fmt: skip
+    if wanted and host_port and host_port != wanted:  # zapamiętany port ktoś zajął — aplikacja dostaje inny, panel przepnie bramkę
         job.log(tr("node.port_moved", old=wanted, port=host_port))
 
     report: dict = {}

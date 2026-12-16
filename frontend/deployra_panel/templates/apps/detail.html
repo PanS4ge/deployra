@@ -46,6 +46,7 @@
   </div>
 </div>
 
+{% if app.own_domain %}<div hx-get="/apps/{{ app.id }}/own-domain" hx-trigger="load" hx-swap="outerHTML" hx-disinherit="*"></div>{% endif %}
 {% if spec.endpoint == "local" %}
 <div class="card" hx-get="/apps/{{ app.id }}/resources" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">
   <div class="card-body muted small">{{ t("common.loading") }}</div>

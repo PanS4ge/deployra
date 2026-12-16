@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from deployra_backend.services import apps, docker_svc, static_sites
+from deployra_backend.services import apps, compose, docker_svc, static_sites
 from deployra_common.jobs import Job
 from deployra_common.schemas import AppSpec
 
@@ -33,6 +33,14 @@ def test_normal_app_stays_in_shared_network(ctx):
     config = docker_svc.find_container(ctx.docker, "app-bot-u5")
     assert config["HostConfig"]["NetworkMode"] == "deployra"
     assert "pids_limit" not in next(c for c in ctx.docker.api.containers_.values() if c["name"] == "app-bot-u5")["host_config"]
+
+
+def test_internal_app_has_no_host_port(ctx):
+    spec, record = run(ctx, internal=True)
+    config = next(c for c in ctx.docker.api.containers_.values() if c["name"] == "app-bot-u5")["host_config"]
+    assert record["host_port"] is None and not config.get("port_bindings")
+    assert "ports" not in compose.expose_override("db", None, 3306, "baza-u5")["services"]["db"]
+    assert run(ctx, internal=True, network=None)[1]["host_port"]  # bez własnej sieci nikt by jej nie dosięgnął
 
 
 def test_network_name_is_fixed_and_exact():

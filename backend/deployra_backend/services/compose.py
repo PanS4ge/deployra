@@ -70,15 +70,12 @@ def write_stack(
     return stack_dir
 
 
-def expose_override(service: str, host_port: int, container_port: int, slug: str) -> dict:
-    return {
-        "services": {
-            service: {
-                "ports": [f"{host_port}:{container_port}"],
-                "labels": {"deployra.app": slug},
-            }
-        }
-    }
+def expose_override(service: str, host_port: int | None, container_port: int, slug: str) -> dict:
+    """Port hosta i etykieta aplikacji; bez portu hosta (aplikacja wewnętrzna) zostaje sama etykieta."""
+    extra: dict = {"labels": {"deployra.app": slug}}
+    if host_port:
+        extra = {"ports": [f"{host_port}:{container_port}"], **extra}
+    return {"services": {service: extra}}
 
 
 def compose_cmd(stack_dir: Path, name: str, *args: str) -> list[str]:

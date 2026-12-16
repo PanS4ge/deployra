@@ -23,11 +23,12 @@ import yaml
 from deployra_common import envfile
 from deployra_common.client import RemoteError
 from deployra_common.jobs import Job
+from deployra_common.runtimes import RUNTIMES
 from deployra_common.schemas import AppSource, AppSpec, VolumeMount
 
 from ..db import now
 from ..i18n import t
-from . import access, deploy, dns, docker_run, node_join, resources
+from . import access, deploy, dns, docker_run, node_ingress, node_join, resources
 
 STACK_KINDS = ("template", "image", "docker", "compose")
 KINDS = (*STACK_KINDS, "static", "runtime", "git")
@@ -74,7 +75,7 @@ def quota_from_form(panel: Any, form: Any) -> dict[str, Any]:
     nodes = [int(n) for n in form.getlist("quota_node") if str(n).isdigit() and panel.node(int(n))]
     return {"servers": None if form.get("quota_servers_free") else int(number("quota_servers", 1, 1, MAX_SERVERS)),
             "memory_mb": None if form.get("quota_memory_free") else int(number("quota_memory", 2048, MIN_MB, 1048576)),
-            "cpus": number("quota_cpus", 0, 0, 256) or None, "domains": sorted(domains), "nodes": nodes,
+            "cpus": number("quota_cpus", 0, 0, 256) or None, "domains": sorted(domains), "own_domain": bool(form.get("quota_own_domain")), "nodes": nodes,
             "pick_node": bool(form.get("quota_pick_node"))}  # fmt: skip
 
 
@@ -109,9 +110,10 @@ def offers(panel: Any) -> list[dict[str, Any]]:
     out = []
     minecraft = panel.plugins.app_template("apps-catalog:minecraft")
     if minecraft:
-        out.append({"key": minecraft["key"], "name": minecraft["name"], "description": minecraft["description"], "icon": minecraft["icon"], "game": True})
+        out.append({"key": minecraft["key"], "name": minecraft["name"], "description": minecraft["description"], "icon": minecraft["icon"], "game": True, "db": False})
     for tpl in panel.plugins.app_templates():
-        out.append({"key": tpl["key"], "name": tpl["name"], "description": tpl["description"], "icon": tpl["icon"], "game": tpl["category"] == "games"})
+        out.append({"key": tpl["key"], "name": tpl["name"], "description": tpl["description"], "icon": tpl["icon"], "game": tpl["category"] == "games",
+                    "db": tpl["category"] == "database"})  # fmt: skip
     return out
 
 
@@ -151,7 +153,7 @@ def _ports(entries: Any, service: str) -> list[tuple[int, int, str]]:
 
 
 def build(text: str, quota: dict[str, Any], main_port: int, expose: str | None, busy: set[int], trusted: bool,
-          open_ports: list[int] | None = None, direct: bool = True) -> tuple[str, str, int, int]:  # fmt: skip
+          open_ports: list[int] | None = None, direct: bool = True, internal: bool = False) -> tuple[str, str, int, int]:  # fmt: skip
     """(compose, główna usługa, port hosta, który publikuje Deployra, port do wpisania w grze).
     ValueError, gdy plik chce czegoś spoza listy dozwolonych."""
     if not trusted and "DEPLOYRA_" in text:  # zmienne samego węzła — także przez ${…}
@@ -206,7 +208,7 @@ def build(text: str, quota: dict[str, Any], main_port: int, expose: str | None, 
                 raise ValueError(t("guest.bad_volume", volume=volume if isinstance(volume, str) else "volumes"))
             names.add(match[1])
         ports = []
-        for host, target, proto in _ports(service.get("ports"), name):
+        for host, target, proto in [] if internal else _ports(service.get("ports"), name):
             port = free_port(host, proto, name == main and target == main_port)
             if name == main and target == main_port:
                 play_port = play_port or port
@@ -214,7 +216,7 @@ def build(text: str, quota: dict[str, Any], main_port: int, expose: str | None, 
                 host_port = port  # ten port publikuje Deployra
             else:
                 ports.append(f"{port}:{target}/{proto}")
-        if ports:
+        if ports and not internal:
             out["ports"] = ports
         out.update(restart="unless-stopped", pids_limit=1024, security_opt=["no-new-privileges:true"])
         out.pop("mem_limit", None)
@@ -227,7 +229,7 @@ def build(text: str, quota: dict[str, Any], main_port: int, expose: str | None, 
     result: dict[str, Any] = {"services": clean}
     if names:
         result["volumes"] = {n: {} for n in sorted(names)}
-    host_port = host_port or free_port(main_port, "tcp", True)
+    host_port = 0 if internal else host_port or free_port(main_port, "tcp", True)
     return yaml.safe_dump(result, sort_keys=False, allow_unicode=True, width=1000), main, host_port, play_port or host_port
 
 
@@ -245,13 +247,13 @@ def public_host(node: dict[str, Any]) -> str | None:
         return host if "." in host and not host.endswith((".local", ".internal", ".lan")) else None
 
 
-async def choose_node(panel: Any, quota: dict[str, Any], need_mb: int, wanted: int | None, game: bool, isolated: bool = False) -> dict[str, Any]:
+async def choose_node(panel: Any, quota: dict[str, Any], need_mb: int, wanted: int | None, game: bool, since: tuple[int, int, int] | None = None) -> dict[str, Any]:
     """Wskazany węzeł (gdy konto może wybierać) albo najluźniejszy (wolny RAM i liczba kontenerów); do gry najpierw widoczne z internetu."""
     nodes = allowed_nodes(panel, quota)
     if wanted and quota.get("pick_node"):
         nodes = [n for n in nodes if n["id"] == wanted]
-    if isolated and not (nodes := [n for n in nodes if deploy.isolates(n)]):
-        raise ValueError(t("guest.old_node"))
+    if since and not (nodes := [n for n in nodes if deploy.node_since(n, since)]):
+        raise ValueError(t("guest.old_node", version=".".join(map(str, since))))
     usages = await asyncio.gather(*(resources.current(panel, n) for n in nodes))
     fits = []
     for node, usage in zip(nodes, usages):
@@ -283,8 +285,10 @@ def _planned_port(panel: Any, app: dict[str, Any]) -> int | None:
         return None
 
 
-def pick_domain(panel: Any, quota: dict[str, Any], label: str, zone: str) -> str | None:
+def pick_domain(panel: Any, quota: dict[str, Any], label: str, zone: str, app_id: int | None = None) -> str | None:
     """`nazwa` + domena z przydziału; zajętej przez inną aplikację, host proxy albo panel nie oddajemy."""
+    from .own_domain import _taken
+
     label, zone = label.strip().lower(), zone.strip().lower()
     if not label or not zone:
         return None
@@ -293,15 +297,25 @@ def pick_domain(panel: Any, quota: dict[str, Any], label: str, zone: str) -> str
     if not LABEL.match(label):
         raise ValueError(t("guest.bad_label"))
     domain = f"{label}.{zone}"
-    used = {str(panel.db.setting("panel_domain") or "").lower()}
-    for table in ("sites", "apps"):
-        for row in panel.db.fetchall(f"SELECT domains FROM {table}"):
-            used |= {str(d).lower() for d in row["domains"] or []}
-    used |= {str(r["play_address"]).split(":")[0] for r in panel.db.fetchall("SELECT play_address FROM apps WHERE play_address IS NOT NULL")}
-    used |= {r["domain"] for r in panel.db.fetchall("SELECT domain FROM dns_records")}
-    if domain in used:
+    if domain in _taken(panel, app_id):
         raise ValueError(t("guest.domain_taken", domain=domain))
     return domain
+
+
+def may_own_domain(quota: dict[str, Any]) -> bool:
+    return bool(quota.get("own_domain", True))  # konta sprzed tej opcji też mogą
+
+
+def pick_address(panel: Any, quota: dict[str, Any], form: Any, app_id: int | None = None) -> tuple[str | None, bool]:
+    """Wybór z kroku „Adres” → (domena albo None, czy to własna domena użytkownika)."""
+    from . import own_domain
+
+    kind = _text(form, "addr") or ("own" if _text(form, "own_domain") else "sub")
+    if kind == "own":
+        if not may_own_domain(quota):
+            raise ValueError(t("own.not_allowed"))
+        return own_domain.check_name(panel, _text(form, "own_domain"), app_id), True
+    return (pick_domain(panel, quota, _text(form, "label"), _text(form, "zone"), app_id) if kind == "sub" else None), False
 
 
 # --- utworzenie ------------------------------------------------------------------------------------
@@ -398,7 +412,9 @@ async def create(panel: Any, user: dict[str, Any], form: Any, panel_url: str, up
     kind = _text(form, "kind") or ("docker" if key == "docker" else "template")
     if kind not in KINDS:
         raise ValueError(t("guest.not_allowed", what=kind))
-    domain = pick_domain(panel, quota, _text(form, "label"), _text(form, "zone"))
+    domain, own = pick_address(panel, quota, form)
+    internal = _text(form, "addr") == "internal"
+    worker = False
     stack = _stack_source(panel, form, kind, key) if kind in STACK_KINDS else None
     own_env, own_scopes = envfile.parse(_text(form, "env"))
     check_env(own_env)
@@ -418,36 +434,42 @@ async def create(panel: Any, user: dict[str, Any], form: Any, panel_url: str, up
     else:
         game, source, env, scopes = False, _app_source(form, kind), own_env, own_scopes
         port = _number(form, "container_port", "port")
+        worker = kind == "runtime" and not port and not RUNTIMES[source.runtime or ""].port
+        if worker:  # bot albo skrypt nie ma czego wystawiać
+            domain, own, internal = None, False, False
         if (kind == "static" or source.git_static_dir) and not domain:
             raise ValueError(t("guest.static_needs_domain"))
+    if not domain and not internal and not game and not worker:  # strony idą przez reverse proxy, żeby nie zjadać portów
+        raise ValueError(t("guest.needs_domain"))
 
     async with LOCK:
         if not can_create(panel, user):
             raise ValueError(t("guest.limit", count=quota["servers"]))
-        node = await choose_node(panel, quota, quota.get("memory_mb") or resources.DEFAULT_NEED, _number(form, "node_id"), game, isolated=kind in ("runtime", "git"))
+        node = await choose_node(panel, quota, quota.get("memory_mb") or resources.DEFAULT_NEED, _number(form, "node_id"), game,
+                                 deploy.INTERNAL_SINCE if internal else deploy.ISOLATED_SINCE if kind in ("runtime", "git") else None)  # fmt: skip
+        if own and game and not public_host(node):
+            raise ValueError(t("own.game_no_ip"))
         slug = _slug(panel, name, user["id"])
         play_port = None
-        open_ports, web = node_join.free_for_apps(node), bool(domain and not game)
+        open_ports, web = node_join.free_for_apps(node), bool(domain and not game) and node_ingress.reachable(node)
         busy = await busy_ports(panel, node) if stack or open_ports is not None else set()
         if stack:
             text, service, host_port, play_port = build(stack["source"]["compose"], quota, port, stack["source"].get("expose_service") or None,
-                                                        busy, trusted, open_ports, not web)  # fmt: skip
-            spec = AppSpec(slug=slug, source=AppSource(kind="compose", compose=text, expose_service=service), container_port=port, host_port=host_port,
+                                                        busy, trusted, open_ports, not web, internal)  # fmt: skip
+            spec = AppSpec(slug=slug, source=AppSource(kind="compose", compose=text, expose_service=service), container_port=port, host_port=host_port or None,
                            env=env, env_scopes=scopes, domains=[domain] if domain and not game else [],
-                           network=network(user["id"]) if deploy.isolates(node) else None)  # fmt: skip
+                           internal=internal, network=network(user["id"]) if deploy.isolates(node) else None)  # fmt: skip
         else:
-            spec = AppSpec(slug=slug, source=source, container_port=port or None, env=env, env_scopes=scopes, domains=[domain] if domain else [],
+            spec = AppSpec(slug=slug, source=source, internal=internal, container_port=port or None, env=env, env_scopes=scopes, domains=[domain] if domain else [],
                            memory_mb=quota.get("memory_mb"), cpus=quota.get("cpus"), network=network(user["id"]),
                            volumes=_data_volume(form, user["id"], slug) if kind == "git" and not source.git_static_dir else [])  # fmt: skip
-            if kind == "runtime" and not spec.container_port:  # bot albo skrypt nie ma czego wystawiać pod domeną
-                spec.domains = []
-            if open_ports is not None and spec.container_port and not web and not source.git_static_dir:
+            if open_ports is not None and spec.container_port and not web and not internal and not source.git_static_dir:
                 spec.host_port = _open_port(open_ports, busy)
         if upload and kind in ("static", "runtime"):  # pliki trafiają na węzeł przed pierwszym wdrożeniem
             await panel.node_client(node).upload_file(f"/api/apps/{slug}/upload", upload)
-        options = {"https": True, "force_ssl": True, "dns": bool(panel.db.setting("cloudflare_token"))}
+        options = {"https": True, "force_ssl": True, "dns": bool(panel.db.setting("cloudflare_token")) and not own}
         app_id = deploy.create_app_row(panel, name, node["id"], spec, options)
-        panel.db.update("apps", app_id, owner_id=user["id"], ram_cap_mb=quota.get("memory_mb"))
+        panel.db.update("apps", app_id, owner_id=user["id"], ram_cap_mb=quota.get("memory_mb"), own_domain=domain if own else None)
         files_only = kind == "static" or (kind == "git" and spec.source.git_static_dir)  # strona nie ma własnego kontenera
         perms = "".join(access.ALL) if not files_only else access.DEPLOY + (access.FILES if kind == "static" else "")
         grant_id = access.add(panel, user["id"], "app", perms, app_id=app_id)
@@ -493,7 +515,7 @@ def change_source(panel: Any, app: dict[str, Any], form: Any) -> None:
 
 def address(node: dict[str, Any] | None, app: dict[str, Any]) -> str | None:
     """Adres z portem dla aplikacji bez domeny (baza, API, strona na próbę)."""
-    if not node or app.get("domains") or not app.get("host_port") or app["kind"] == "static":
+    if not node or app.get("domains") or app.get("own_domain") or not app.get("host_port") or app["kind"] == "static":
         return None
     return f"{public_host(node) or node['name']}:{app['host_port']}"
 
@@ -510,7 +532,8 @@ async def after_move(panel: Any, job: Job, app_id: int) -> None:
     if not app or not app.get("play_address"):
         return
     records = panel.db.fetchall("SELECT domain FROM dns_records WHERE site_id = ? ORDER BY id", [-app_id])
-    domain = next((r["domain"] for r in records if not r["domain"].startswith("_")), None)
+    domain = next((r["domain"] for r in records if not r["domain"].startswith("_")), None) or app.get("own_domain")
+    panel.db.update("apps", app_id, dns_check=None)  # nowy węzeł = inny adres do wpisania w DNS
     port = app["play_address"].rpartition(":")[2] if app["kind"] == "compose" else str(app["host_port"] or "")
     await dns.remove_records(panel, -app_id)
     await set_play_address(panel, job, app_id, int(port) if port.isdigit() else app["host_port"], domain, any(r["domain"].startswith("_minecraft") for r in records))
@@ -523,8 +546,12 @@ async def set_play_address(panel: Any, job: Job, app_id: int, port: int, domain:
     address = f"{host or node['name']}:{port}"
     if not host:
         job.log(t("guest.not_public", node=node["name"]))
-    cf = dns.client(panel) if domain and host else None
-    if cf:
+    own = bool(domain) and panel.db.get("apps", app_id).get("own_domain") == domain
+    cf = dns.client(panel) if domain and host and not own else None
+    if own:  # DNS ustawia właściciel domeny — co wpisać, pokazuje strona aplikacji
+        address = f"{domain}:{port}"
+        job.log(t("own.set_dns", domain=domain))
+    elif cf:
         try:
             infos = await asyncio.get_running_loop().getaddrinfo(host, None)
             ip = min((i[4][0] for i in infos), key=lambda a: ipaddress.ip_address(a).version)

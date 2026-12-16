@@ -188,6 +188,7 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
         host_port=_host_port(form, existing),
         zero_downtime=zero_downtime,
         health_path=get("health_path") if with_container else None,
+        internal=bool(existing and existing.internal and not domains),  # domena dodana przez administratora wymaga portu
         network=existing.network if existing else None,  # aplikacja z konta na węzeł zostaje w sieci tego konta
     )
     if spec.source.kind == "runtime" and not spec.container_port:  # proces w tle nie ma czego wystawiać pod domeną
@@ -757,6 +758,13 @@ async def adopt(request: Request, cid: str, node_id: int, panel: Panel = Depends
     return redirect(request, f"/apps/{app_id}?job={job.id}")
 
 
+@router.get("/apps/{app_id}/own-domain")
+async def app_own_domain(request: Request, now: str = "", app: dict = Depends(_app), panel: Panel = Depends(get_panel)):
+    from .servers import render_own_domain
+
+    return await render_own_domain(request, panel, app, f"/apps/{app['id']}", bool(now))
+
+
 @router.get("/apps/{app_id}/resources")
 def app_resources(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel)):
     from .nodes import history_labels
@@ -950,6 +958,8 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
         return response
     panel.db.update("apps", app["id"], name=str(form.get("name") or app["name"])[:60], spec=deploy.store(panel, spec, options),
                     domains=spec.domains, **deploy.strategy_columns(spec))  # fmt: skip
+    if app.get("own_domain") and not app.get("play_address") and app["own_domain"] not in spec.domains:
+        panel.db.update("apps", app["id"], own_domain=None, dns_check=None)  # administrator zmienił domenę — nie ma czego śledzić
     env_groups.set_attached(panel, app["id"], group_ids)  # zestawy wchodzą przy następnym wdrożeniu, bez automatycznego
     if changes:
         if decision == "deploy":

@@ -27,15 +27,19 @@ def store(panel: Any, spec: AppSpec, options: dict) -> str:
     return panel.sealer.seal(json.dumps({"spec": spec.model_dump(mode="json"), "options": options}, ensure_ascii=False))
 
 
-ISOLATED_SINCE = (4, 0, 4)
+ISOLATED_SINCE, INTERNAL_SINCE = (4, 0, 4), (4, 1, 0)
+
+
+def node_since(node: dict[str, Any], since: tuple[int, int, int]) -> bool:
+    from deployra_common.updates import parse_version
+
+    version = parse_version((node.get("info") or {}).get("version"))
+    return bool(version and tuple(version[:3]) >= since)
 
 
 def isolates(node: dict[str, Any]) -> bool:
     """Czy węzeł umie trzymać aplikację w sieci jednego konta (starszy włożyłby ją do wspólnej, obok cudzych baz)."""
-    from deployra_common.updates import parse_version
-
-    version = parse_version((node.get("info") or {}).get("version"))
-    return bool(version and tuple(version[:3]) >= ISOLATED_SINCE)
+    return node_since(node, ISOLATED_SINCE)
 
 
 def strategy_columns(spec: AppSpec) -> dict:
@@ -114,7 +118,9 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
     spec = env_groups.effective(panel, app_id, spec)  # zmienne współdzielone wchodzą przy każdym wdrożeniu
     spec = spec.model_copy(update={"refresh_image": refresh, "verify": verify and bool(spec.domains), "cleanup": cleanup})
     if spec.network and spec.source.kind in ("image", "runtime", "git") and not spec.source.git_static_dir and not isolates(node):
-        raise JobFailed(t("guest.old_node"))
+        raise JobFailed(t("guest.old_node", version="4.0.4"))
+    if spec.internal and not node_since(node, INTERNAL_SINCE):  # starszy węzeł wystawiłby bazę na port
+        raise JobFailed(t("guest.old_node", version="4.1.0"))
     first = app["status"] == "new"
     panel.db.update("apps", app_id, status="deploying", last_job=job.id, last_error=None)
     inplace = None
@@ -382,18 +388,57 @@ async def _expose(panel: Any, job: Job, app: dict, node: dict, host_port: int | 
         job.log(t("deploy.dns_failed", error=exc))
 
     if options.get("https"):
-        cert = certs.find_covering(panel, app["domains"])
-        if cert:
-            job.log(t("deploy.cert_reuse", id=cert["id"], domains=", ".join(cert["domains"])))
+        if app.get("own_domain") in app["domains"]:
+            await _own_https(panel, job, app, site, options)
         else:
-            cert_id = certs.create(panel, app["domains"])
-            await certs.issue(panel, job, cert_id)
-            cert = panel.db.get("certificates", cert_id)
-        panel.db.update("sites", site["id"], cert_id=cert["id"], ssl_forced=int(bool(options.get("force_ssl", True))))
-        panel.db.update("apps", app["id"], cert_id=cert["id"])
-        await _push(panel, job)
+            await _https(panel, job, app, site, options)
 
     await _check(panel, job, node, host_port, app["domains"][0], upstream_host)
+
+
+async def _https(panel: Any, job: Job, app: dict, site: dict, options: dict) -> None:
+    cert = certs.find_covering(panel, app["domains"])
+    if cert:
+        job.log(t("deploy.cert_reuse", id=cert["id"], domains=", ".join(cert["domains"])))
+    else:
+        cert_id = certs.create(panel, app["domains"])
+        await certs.issue(panel, job, cert_id)
+        cert = panel.db.get("certificates", cert_id)
+    panel.db.update("sites", site["id"], cert_id=cert["id"], ssl_forced=int(bool(options.get("force_ssl", True))))
+    panel.db.update("apps", app["id"], cert_id=cert["id"])
+    await _push(panel, job)
+
+
+async def _own_https(panel: Any, job: Job, app: dict, site: dict, options: dict) -> None:
+    """Domena, której DNS ustawia ktoś inny: bez gotowego DNS-u strona działa po HTTP, a certyfikat wyda own_domain.check."""
+    from . import own_domain
+
+    old = panel.db.get("certificates", site["cert_id"]) if site.get("cert_id") else None
+    if old and not certs.covers_all(old["domains"], app["domains"]):  # certyfikat poprzedniej domeny
+        old = None
+    if not certs.find_covering(panel, app["domains"]) and not await own_domain.ready(panel, app):
+        panel.db.update("sites", site["id"], cert_id=None, ssl_forced=0)
+        panel.db.update("apps", app["id"], cert_id=None)
+        await _push(panel, job)
+        job.log(t("own.set_dns", domain=app["own_domain"]))
+        return
+    if not certs.find_covering(panel, app["domains"]):
+        cert_id = old["id"] if old else certs.create(panel, app["domains"])
+        panel.db.update("sites", site["id"], cert_id=cert_id, ssl_forced=0)  # nieudane wydanie ponowi certs.auto_issue
+        try:
+            await certs.issue(panel, job, cert_id)
+        except JobFailed as exc:  # aplikacja działa, tylko jeszcze bez HTTPS
+            job.log(f"⚠ {exc}")
+            return
+    await _https(panel, job, app, panel.db.get("sites", site["id"]), options)
+
+
+async def secure(panel: Any, job: Job, app_id: int) -> None:
+    """HTTPS dla działającej strony, której właściciel właśnie skończył ustawiać DNS."""
+    app = panel.db.get("apps", app_id)
+    site = panel.db.get("sites", app["site_id"]) if app and app.get("site_id") else None
+    if site and app.get("own_domain") in app["domains"]:
+        await _own_https(panel, job, app, site, load(panel, app)[1])
 
 
 def _routed(ip: str, subnets: list[str]) -> bool:

@@ -28,8 +28,9 @@
   <div class="card stat">
     <div class="label"><i class="bi bi-globe2"></i> {{ t("common.address") }}</div>
     {% if row.app and row.app.play_address %}<div class="mono trunc">{{ row.app.play_address }}</div><div class="small muted">{{ t("guest.play_hint") }}</div>
+    {% elif spec and spec.internal %}<span class="badge info"><i class="bi bi-lock"></i> {{ t("own.internal") }}</span>
     {% elif address %}<div class="mono trunc">{{ address }}</div><div class="small muted">{{ t("guest.direct_hint") }}</div>
-    {% else %}{% for d in (row.app.domains if row.app else []) or [] %}<a class="mono trunc" href="https://{{ d }}" target="_blank" rel="noopener">{{ d }}</a>{% else %}<span class="muted">—</span>{% endfor %}{% endif %}
+    {% else %}{% for d in (row.app.domains if row.app else []) or [] %}<a class="mono trunc" href="{{ 'http' if own and not own.https else 'https' }}://{{ d }}" target="_blank" rel="noopener">{{ d }}</a>{% else %}<span class="muted">—</span>{% endfor %}{% endif %}
     {% if spec and spec.network and spec.container_port and not site_only %}<div class="small muted" style="overflow-wrap: anywhere">{{ t("guest.inside") }} <code>app-{{ spec.slug }}:{{ spec.container_port }}</code></div>{% endif %}
   </div>
   <div class="card stat">
@@ -38,6 +39,8 @@
     {% if row.app %}<div class="small">{{ status_badge(row.app.status) }}</div>{% endif %}
   </div>
 </div>
+
+{% if own %}{% set base = "/servers/" ~ row.id %}{% include "partials/own_domain.html" %}{% endif %}
 
 <div class="card" hx-get="/servers/{{ row.id }}/resources" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">
   <div class="card-body muted small">{{ t("common.loading") }}</div>
@@ -71,6 +74,19 @@
     <form class="card-body stack" hx-post="/servers/{{ row.id }}/upload" hx-encoding="multipart/form-data" hx-swap="none">
       <div class="row"><input class="input" type="file" name="file" accept=".zip" required style="flex: 1"><button class="btn primary"><span class="spin"></span><i class="bi bi-upload"></i> {{ t("apps.publish_zip") }}</button></div>
       <div class="small muted">{{ t("apps.zip_hint_runtime") if row.app.kind == "runtime" else t("apps.zip_hint") }}</div>
+    </form>
+  </div>
+  {% endif %}
+  {% if readdress and "D" in perms %}
+  <div class="card" x-data="{ addr: '{{ 'own' if row.app.own_domain and may_own or not quota.domains else 'sub' }}' }">
+    <div class="card-head"><h3><i class="bi bi-signpost"></i> {{ t("own.change") }}</h3></div>
+    <form class="card-body stack" hx-post="/servers/{{ row.id }}/domain" hx-swap="none">
+      {% if quota.domains and may_own %}<div class="seg sm"><label :class="addr === 'sub' && 'on'" @click="addr = 'sub'">{{ t("own.sub") }}</label><label :class="addr === 'own' && 'on'" @click="addr = 'own'">{{ t("own.title") }}</label></div>{% endif %}
+      <input type="hidden" name="addr" :value="addr">
+      {% if quota.domains %}<div class="row" x-show="addr === 'sub'" style="gap: 8px; flex-wrap: nowrap"><input class="input mono" name="label" maxlength="42" style="flex: 1; min-width: 0" placeholder="{{ t('guest.domain_placeholder') }}" autocapitalize="none" :required="addr === 'sub'" :disabled="addr !== 'sub'"><span class="muted">.</span>
+        <select class="select mono" name="zone" style="flex: 1; min-width: 0" :disabled="addr !== 'sub'">{% for z in quota.domains %}<option>{{ z }}</option>{% endfor %}</select></div>{% endif %}
+      {% if may_own %}<input class="input mono" name="own_domain" x-show="addr === 'own'" maxlength="200" placeholder="sklep.twojadomena.pl" value="{{ row.app.own_domain or '' }}" autocapitalize="none" :required="addr === 'own'" :disabled="addr !== 'own'">{% endif %}
+      <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span> {{ t("common.save") }}</button></div>
     </form>
   </div>
   {% endif %}

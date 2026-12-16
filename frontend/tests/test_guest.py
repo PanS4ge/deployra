@@ -8,9 +8,9 @@ import yaml
 from fastapi.testclient import TestClient
 from test_resources import host, nodes  # noqa: F401 — fixture `nodes`
 
-from deployra_panel.services import deploy, dns, guest, node_ingress, resources
+from deployra_panel.services import certs, deploy, dns, guest, node_ingress, own_domain, resources, site_doctor
 
-QUOTA = {"servers": 1, "memory_mb": 1024, "cpus": 2, "domains": ["example.com"], "nodes": [], "pick_node": False}
+QUOTA = {"servers": 1, "memory_mb": 1024, "cpus": 2, "domains": ["example.com"], "own_domain": True, "nodes": [], "pick_node": False}
 
 
 def build(compose, port=7777, busy=(), trusted=False, **quota):
@@ -66,7 +66,7 @@ def friend(admin, nodes, monkeypatch):
     assert admin.post("/settings/users/save", data={**form, "quota_domains": "nie domena!"}).status_code == 400
     assert admin.post("/settings/users/save", data=form).status_code == 204
     user = panel.db.fetchone("SELECT * FROM users WHERE email = 'kolega@example.com'")
-    assert user["scoped"] == 1 and user["quota"] == {"servers": 1, "memory_mb": 1024, "cpus": None, "domains": ["example.com"], "nodes": [], "pick_node": False}
+    assert user["scoped"] == 1 and user["quota"] == {"servers": 1, "memory_mb": 1024, "cpus": None, "domains": ["example.com"], "own_domain": False, "nodes": [], "pick_node": False}
     client = TestClient(admin.app, follow_redirects=False)
     assert client.post("/login", data={"email": "kolega@example.com", "password": "haslo-kolegi-1"}, headers={"HX-Request": "true"}).status_code == 204
     csrf = re.search(r'name="csrf-token" content="([^"]+)"', client.get("/servers").text).group(1)
@@ -86,7 +86,7 @@ def finish(panel, app):
 def unlimited(panel, user, **over):
     panel.db.update("users", user["id"], quota={**QUOTA, "servers": None, "memory_mb": None, "cpus": None, **over})
     for node in panel.db.all("nodes"):
-        panel.db.update("nodes", node["id"], info={**(node["info"] or {}), "version": "4.0.4"})
+        panel.db.update("nodes", node["id"], info={**(node["info"] or {}), "version": "4.1.0"})
 
 
 def newest(panel):
@@ -103,7 +103,7 @@ def test_limits_can_be_a_number_or_none(friend, panel, admin, nodes):
     assert quota["servers"] is None and quota["memory_mb"] is None and quota["cpus"] is None
     assert "Bez limitu" in client.get("/servers/new").text
     for i in range(3):
-        assert client.post("/servers/new", data={"name": f"baza{i}", "kind": "image", "image": "mysql:8", "container_port": "3306", "env": "MYSQL_ROOT_PASSWORD=x"}).status_code == 204
+        assert client.post("/servers/new", data={"name": f"baza{i}", "kind": "image", "image": "mysql:8", "container_port": "3306", "env": "MYSQL_ROOT_PASSWORD=x", "label": f"b{i}", "zone": "example.com"}).status_code == 204
     app, spec = newest(panel)
     service = yaml.safe_load(spec.source.compose)["services"]
     main = next(iter(service.values()))
@@ -113,7 +113,7 @@ def test_limits_can_be_a_number_or_none(friend, panel, admin, nodes):
     page = admin.get("/settings/users").text  # formularz pamięta „bez limitu”
     assert "quota_servers_free" in page and "free: true" in page
     assert admin.post("/settings/users/save", data={**form, "quota_servers_free": "", "quota_servers": "3"}).status_code == 204
-    assert client.post("/servers/new", data={"name": "x", "kind": "image", "image": "redis", "container_port": "6379"}).status_code == 400
+    assert client.post("/servers/new", data={"name": "x", "kind": "image", "image": "redis", "container_port": "6379", "label": "b9", "zone": "example.com"}).status_code == 400
 
 
 def test_every_source_from_the_admin_wizard(friend, panel, admin, nodes):
@@ -122,7 +122,7 @@ def test_every_source_from_the_admin_wizard(friend, panel, admin, nodes):
     assert client.post("/servers/new", data=git).status_code == 400  # węzeł w starej wersji nie odizoluje aplikacji
     unlimited(panel, user, memory_mb=512, servers=None)
     page = client.get("/servers/new").text
-    for text in ("docker-compose", "Strona statyczna", "Repozytorium Git", "Flask", "Bun", "Wklej polecenie", "Minecraft"):
+    for text in ("Moja własna domena", "docker-compose", "Strona statyczna", "Repozytorium Git", "Flask", "Bun", "Wklej polecenie", "Minecraft"):
         assert text in page, text
     for bad in ({"git_url": "file:///etc"}, {"git_url": "git@github.com:a/b.git"}, {"git_branch": "--upload-pack=x"}, {"data_path": "/a/../../etc"}, {"data_path": "dane"}):
         assert client.post("/servers/new", data={**git, **bad}).status_code == 400, bad
@@ -164,7 +164,7 @@ def test_every_source_from_the_admin_wizard(friend, panel, admin, nodes):
     assert spec.container_port is None and spec.domains == [] and spec.network == net
     assert client.post("/servers/new", data={"name": "X", "kind": "runtime", "runtime": "cobol"}).status_code == 400
     compose = "services:\n  web:\n    image: nginx\n    environment: {A: '${A}'}\n"
-    assert client.post("/servers/new", data={"name": "S", "kind": "compose", "compose": compose, "container_port": "80", "env": "A=1"}).status_code == 204
+    assert client.post("/servers/new", data={"name": "S", "kind": "compose", "compose": compose, "container_port": "80", "env": "A=1", "label": "stos", "zone": "example.com"}).status_code == 204
     assert client.post("/servers/new", data={"name": "S", "kind": "compose", "compose": compose + "    privileged: true\n", "container_port": "80"}).status_code == 400
 
 
@@ -174,19 +174,21 @@ def test_only_open_ports_of_the_node(friend, panel, admin, nodes):
     unlimited(panel, user, nodes=[1])
     assert admin.post("/nodes/1/open-ports", data={"ports": "abc"}).status_code == 400
     assert admin.post("/nodes/1/open-ports", data={"ports": "20101, 30101-30103"}).status_code == 204
-    panel.db.update("nodes", 1, api_url="http://127.0.0.1:20101", ingress_port=30101)
+    panel.db.update("nodes", 1, api_url="http://127.0.0.1:20101", ingress_port=30101, ingress_secret=panel.sealer.seal("s"))
     redis = {"name": "Baza", "kind": "image", "image": "redis", "container_port": "6379"}
     assert client.post("/servers/new", data={**redis, "label": "www3", "zone": "example.com"}).status_code == 204
     app, spec = newest(panel)
     assert spec.host_port not in (20101, 30101, 30102, 30103) and spec.network == f"deployra-u{user['id']}"
     assert node_ingress.routes_for(panel, 1) == [{"domains": ["www3.example.com"], "upstream": f"app-{spec.slug}:6379"}]  # strona idzie wspólnym wejściem
-    assert client.post("/servers/new", data=redis).status_code == 204
-    assert newest(panel)[1].host_port == 30102
-    assert client.post("/servers/new", data={"name": "API", "kind": "runtime", "runtime": "python-flask"}).status_code == 204
+    assert client.post("/servers/new", data=redis).status_code == 400  # strona musi mieć domenę, żeby nie zjadała portów
+    assert client.post("/servers/new", data={**redis, "addr": "internal"}).status_code == 204
     app, spec = newest(panel)
-    assert spec.host_port == 30103
-    assert f":{app['host_port']}" in client.get("/servers").text
-    assert client.post("/servers/new", data=redis).status_code == 400 and len(panel.db.all("apps")) == 3  # porty się skończyły
+    assert spec.internal and spec.host_port is None and "ports" not in next(iter(yaml.safe_load(spec.source.compose)["services"].values()))
+    game = {"name": "Gra", "template": "docker", "command": "docker run -p 7777:7777 ryshe/terraria", "game": "1", "addr": "port"}
+    for port in (30102, 30103):  # otwarte porty zostają dla gier
+        assert client.post("/servers/new", data=game).status_code == 204
+        assert newest(panel)[1].host_port == port
+    assert client.post("/servers/new", data=game).status_code == 400 and len(panel.db.all("apps")) == 4
     text, _, port, play = guest.build(service(ports=["7777:7777", "7777:7777/udp"]), QUOTA, 7777, None, {30102}, False, [30102, 30103], True)
     assert port == play == 30103 and yaml.safe_load(text)["services"]["gra"]["ports"] == ["30103:7777/udp"]
 
@@ -291,3 +293,92 @@ def test_game_domain_points_to_the_node(panel, admin, nodes, monkeypatch):
     assert panel.db.get("apps", app_id)["play_address"] == "mc.example.com"
     asyncio.run(dns.remove_records(panel, -app_id))
     assert calls[-2:] == [("del", "r1"), ("del", "r2")] and panel.db.all("dns_records") == []
+
+
+def test_own_domain_names(panel, admin, nodes):
+    assert [own_domain.zone(d) for d in ("sklep.firma.com.pl", "firma.pl", "a.b.firma.pl", "ja.duckdns.org")] == ["firma.com.pl", "firma.pl", "firma.pl", "ja.duckdns.org"]
+    assert own_domain.record("firma.pl", "1.2.3.4")["name"] == "@" and own_domain.record("a.b.firma.pl", "1.2.3.4") == {
+        "type": "A", "name": "a.b", "full": "a.b.firma.pl", "value": "1.2.3.4"}  # fmt: skip
+    assert own_domain.check_name(panel, " https://Sklep.Firma.pl/oferta ") == "sklep.firma.pl"
+    panel.db.set_setting("base_domain", "moje.example.com")
+    for bad in ("", "firma", "10.0.0.1", "gra.local", "*.firma.pl", "cokolwiek.example.com", "example.com"):  # strefa administratora tylko z przydziału
+        with pytest.raises(ValueError):
+            own_domain.check_name(panel, bad)
+
+
+def test_friend_brings_own_domain(friend, panel, admin, nodes, monkeypatch):
+    """Strona pod domeną kolegi: instrukcja DNS, działa bez HTTPS, a gdy rekord zacznie działać, dostaje certyfikat."""
+    client, user = friend
+    where, issued = {}, []
+
+    async def resolve(name):
+        return {name} if re.fullmatch(r"[0-9.]+", name or "") else where.get(name, set())
+
+    async def issue(panel, job, cert_id):
+        issued.append(panel.db.get("certificates", cert_id)["domains"])
+        panel.db.update("certificates", cert_id, status="valid")
+
+    monkeypatch.setattr(site_doctor, "resolve", resolve)
+    monkeypatch.setattr(own_domain, "resolve", resolve)
+    monkeypatch.setattr(certs, "issue", issue)
+
+    class Gateway:
+        async def put(self, path, **_):
+            return {"ok": True, "status": "applied"}
+
+        async def post(self, path, **_):
+            return {"status": 200, "ms": 5}
+
+        async def get(self, path, **_):
+            return {}
+
+    monkeypatch.setattr(panel, "gateway_client", lambda: Gateway())
+    panel.db.set_setting("public_ip", "203.0.113.9")
+    form = {"name": "Sklep", "kind": "runtime", "runtime": "python-flask", "addr": "own", "own_domain": "sklep.kolega.pl"}
+    unlimited(panel, user, own_domain=False)
+    assert client.post("/servers/new", data=form).status_code == 400
+    assert "Moja własna domena" not in client.get("/servers/new").text
+    unlimited(panel, user, domains=[])  # bez żadnej domeny administratora
+    assert "203.0.113.9" in client.get("/servers/new").text
+    assert client.post("/servers/new", data={**form, "own_domain": "x.example.com"}).status_code == 400
+    assert client.post("/servers/new", data=form).status_code == 204
+    app, spec = newest(panel)
+    site = panel.db.get("sites", app["site_id"])
+    assert app["status"] == "running" and app["own_domain"] == "sklep.kolega.pl" and spec.domains == ["sklep.kolega.pl"] and not site["cert_id"] and not issued
+    grant = panel.db.fetchone("SELECT * FROM grants ORDER BY id DESC")
+    page = client.get(f"/servers/{grant['id']}").text
+    assert "203.0.113.9" in page and 'data-copy="sklep"' in page and "kolega.pl" in page
+
+    where["sklep.kolega.pl"] = {"198.51.100.1"}
+    assert "198.51.100.1" in client.get(f"/servers/{grant['id']}/own-domain?now=1").text and not issued
+    where["sklep.kolega.pl"] = {"203.0.113.9", "198.51.100.1"}  # dobry rekord, ale stary też został
+    panel.db.update("apps", app["id"], dns_check=None)
+    assert "198.51.100.1" in client.get(f"/servers/{grant['id']}/own-domain").text
+    app, _ = newest(panel)
+    site = panel.db.get("sites", app["site_id"])
+    assert issued == [["sklep.kolega.pl"]] and site["cert_id"] and site["ssl_forced"]
+    assert admin.get(f"/apps/{app['id']}/own-domain").status_code == 200
+
+    with pytest.raises(ValueError):  # zajęta
+        own_domain.check_name(panel, "sklep.kolega.pl")
+    assert client.post(f"/servers/{grant['id']}/domain", data={"addr": "own", "own_domain": "nowy.kolega.pl"}).status_code == 204
+    app, spec = newest(panel)
+    site = panel.db.get("sites", app["site_id"])
+    assert spec.domains == ["nowy.kolega.pl"] == site["domains"] and app["own_domain"] == "nowy.kolega.pl" and not site["cert_id"] and len(issued) == 1
+    admin_form = {"kind": "runtime", "name": "Sklep", "runtime": "python-flask", "container_port": str(spec.container_port), "domains": "inna.example.com"}
+    assert admin.post(f"/apps/{app['id']}/edit", data=admin_form).status_code in (200, 204, 303)
+    assert newest(panel)[0]["own_domain"] is None
+
+
+def test_game_on_own_domain(friend, panel, nodes):
+    client, user = friend
+    unlimited(panel, user)
+    form = {"name": "MC", "template": "apps-catalog:minecraft", "addr": "own", "own_domain": "gra.kolega.pl"}
+    assert client.post("/servers/new", data=form).status_code == 400  # żaden węzeł nie ma publicznego adresu
+    for node_id in nodes:
+        panel.db.update("nodes", node_id, api_url="https://8.8.8.8:2750")
+    assert client.post("/servers/new", data=form).status_code == 204
+    app, spec = newest(panel)
+    assert app["play_address"] == f"gra.kolega.pl:{spec.host_port}" and spec.domains == []
+    page = client.get(f"/servers/{panel.db.fetchone('SELECT id FROM grants')['id']}").text
+    assert "8.8.8.8" in page and "_minecraft._tcp.gra" in page

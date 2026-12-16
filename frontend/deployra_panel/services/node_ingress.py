@@ -8,6 +8,7 @@ Panel przelicza trasy przy każdej wysyłce stanu proxy (wdrożenie, zmiana dome
 
 from __future__ import annotations
 
+import ipaddress
 import secrets
 from typing import Any
 
@@ -17,6 +18,7 @@ from loguru import logger
 from deployra_common.client import RemoteError
 from deployra_common.schemas import Upstream
 
+from ..context import LOCAL_UPSTREAM
 from ..i18n import t
 
 HEADER = "X-Deployra-Ingress"
@@ -54,6 +56,16 @@ def routes_for(panel: Any, node_id: int) -> list[dict[str, Any]]:
         if route:
             routes.append(route)
     return routes
+
+
+def reachable(node: dict) -> bool:
+    """Czy bramka dosięgnie strony na tym węźle bez osobnego otwartego portu: tunel, VPN, sieć lokalna albo wspólne wejście."""
+    address = str(node.get("proxy_address") or "")
+    try:
+        local = ipaddress.ip_address(address).is_private
+    except ValueError:
+        local = address == LOCAL_UPSTREAM
+    return node.get("transport") != "direct" or bool(node.get("external_wg")) or local or enabled(node)
 
 
 def enabled(node: dict | None) -> bool:

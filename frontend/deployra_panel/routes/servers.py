@@ -25,7 +25,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user
 from ..i18n import t
 from ..security import SESSION_COOKIE
-from ..services import access, deploy, guest, relay, resources
+from ..services import access, deploy, dns, guest, own_domain, relay, resources
 from ..web import redirect, render, templates, toast
 from .jobs import job_sse, line_html
 
@@ -82,13 +82,18 @@ async def servers(request: Request, panel: Panel = Depends(get_panel), user: dic
 
 
 @router.get("/servers/new")
-def new_server(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
+async def new_server(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
     """Konto z przydziałem stawia własny serwer (administrator ma zwykły kreator aplikacji)."""
     if not guest.can_create(panel, user):
         return redirect(request, "/servers", t("guest.limit", count=user["quota"]["servers"]), "warn")
+    try:
+        web_ip = await dns.public_ip(panel)
+    except (dns.DnsError, OSError, ValueError):
+        web_ip = None
     offers, nodes = guest.offers(panel), guest.allowed_nodes(panel, user["quota"])
     return render(request, "servers/new.html", title=t("guest.new"), quota=user["quota"], allowance=guest.allowance(panel, user), offers=offers,
-                  offer_names={o["key"]: o["name"] for o in offers}, nodes=nodes, picks=resources.suggest(nodes, user["quota"].get("memory_mb")))  # fmt: skip
+                  offer_names={o["key"]: o["name"] for o in offers}, nodes=nodes, picks=resources.suggest(nodes, user["quota"].get("memory_mb")),
+                  may_own=guest.may_own_domain(user["quota"]), web_ip=web_ip)  # fmt: skip
 
 
 @router.post("/servers/new")
@@ -119,8 +124,13 @@ async def server(request: Request, row: dict = Depends(_grant), panel: Panel = D
     spec = deploy.load(panel, row["app"])[0] if row["app"] else None
     job = panel.jobs.get(row["app"].get("last_job") or "") if row["app"] else None
     envtext = envfile.dump(spec.env, spec.env_scopes) if spec else ""
+    app, quota = row["app"], user.get("quota")
+    mine = bool(app and quota and app.get("owner_id") == user["id"])
     return render(request, "servers/detail.html", title=row["label"], row=row, target=target, state=state, spec=spec, envtext=envtext,
                   editable=guest.editable(row["app"], user), address=guest.address(target.node, row["app"]) if row["app"] else None,
+                  own=await own_domain.view(panel, app) if app and app.get("own_domain") else None, quota=quota,
+                  may_own=bool(quota) and guest.may_own_domain(quota),
+                  readdress=mine and bool(app["domains"] or app.get("play_address")) and (guest.may_own_domain(quota) or bool(quota["domains"])),
                   site_only=bool(spec and (spec.source.kind == "static" or spec.source.git_static_dir)),
                   job=job if job and not job.done else None, runtime=RUNTIMES.get((spec.source.runtime if spec else None) or ""))  # fmt: skip
 
@@ -148,6 +158,35 @@ async def delete_server(request: Request, row: dict = Depends(_grant), panel: Pa
     job = panel.jobs.start("remove", t("guest.removing", name=app["name"]), lambda job: deploy.remove(panel, job, app["id"], True))
     panel.db.update("apps", app["id"], last_job=job.id)
     return redirect(request, "/servers", t("guest.removing", name=app["name"]))
+
+
+@router.get("/servers/{grant_id}/own-domain")
+async def own_domain_card(request: Request, now: str = "", row: dict = Depends(_grant), panel: Panel = Depends(get_panel)):
+    return await render_own_domain(request, panel, row["app"], f"/servers/{row['id']}", bool(now))
+
+
+async def render_own_domain(request: Request, panel: Panel, app: dict | None, base: str, now: bool):
+    """Karta „co wpisać w DNS” (także na stronie aplikacji u administratora); sama sprawdza, dokąd prowadzi domena."""
+    if not app or not app.get("own_domain"):
+        raise HTTPException(404, t("servers.not_found"))
+    await own_domain.check(panel, app, 3 if now else own_domain.FRESH)
+    return render(request, "partials/own_domain.html", own=await own_domain.view(panel, panel.db.get("apps", app["id"])), base=base)
+
+
+@router.post("/servers/{grant_id}/domain")
+async def change_domain(request: Request, row: dict = Depends(_grant), panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
+    app = row["app"]
+    if not app or app.get("owner_id") != user["id"]:
+        raise HTTPException(403, t("guest.not_yours"))
+    running = panel.jobs.get(app.get("last_job") or "")
+    if running and not running.done:
+        return toast(t("msg.deploy_running"), "warn", status=409)
+    try:
+        async with guest.LOCK:
+            await own_domain.change(panel, app, user["quota"], await request.form())
+    except (ValidationError, ValueError) as exc:
+        return toast(str(exc), "err", status=400)
+    return redirect(request, f"/servers/{row['id']}")
 
 
 @router.post("/servers/{grant_id}/source")
