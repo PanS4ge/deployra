@@ -11,6 +11,8 @@ import httpx
 
 from deployra_common.client import RemoteError
 
+from .. import clock
+
 CACHE_SECONDS = 60
 _cache: dict[tuple, tuple[float, Any]] = {}
 _locks: dict[tuple, asyncio.Lock] = {}
@@ -75,7 +77,7 @@ async def hourly(panel: Any, domains: list[str] | None) -> dict[str, Any] | None
             if row["hour"] in totals:
                 totals[row["hour"]]["requests"] += row["requests"]
                 totals[row["hour"]]["uniques"] += row["uniques"]
-    labels = [datetime.fromtimestamp(h * 3600, tz=timezone.utc).astimezone().strftime("%H:00") for h in hours]
+    labels = [clock.local(h * 3600).strftime("%H:%M") for h in hours]
     series = [totals[h] for h in hours]
     return {"labels": labels, "series": series, "summary": {k: sum(r[k] for r in series) for k in ("requests", "uniques")}}
 

@@ -9,6 +9,7 @@ Aktywne alerty leżą w tabeli `alerts` (status firing/resolved), czasy przekroc
 from __future__ import annotations
 
 import time
+import zlib
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
@@ -35,6 +36,7 @@ RULES: dict[str, Rule] = {
     "node_ram": Rule("node", 90, 5, can_auto_move=True),
     "node_disk": Rule("node", 90, 0, level="err"),
     "node_offline": Rule("node", None, 3, level="err"),
+    "node_docker": Rule("node", None, 3, level="err"),  # węzeł odpowiada, ale jego Docker nie
     "app_memory": Rule("app", 90, 5),
     "app_restarts": Rule("app", 3, 10, unit="×", level="err"),
     "app_oom": Rule("app", level="err"),
@@ -56,19 +58,23 @@ RULES: dict[str, Rule] = {
     "tunnel_peer_offline": Rule("event", level="err"),  # bramka brzegowa bez handshake'u z hubem
     "volume_backup_failed": Rule("event", level="err"),  # nowa wersja obrazu aplikacji / aktualizacja automatyczna
     "container_crash_loop": Rule("container", level="err"),  # kontener w pętli restartów / restarting
+    "wg_client_offline": Rule("wg_client", None, 10),  # klient VPN z włączonym dzwonkiem (zakładka WireGuard)
+    "container_cut_off": Rule("container", None, 1, level="err"),  # sieć właściciela (`network_mode: container:`) już nie istnieje
 }
 
 
 def settings(panel: Any) -> dict[str, dict[str, Any]]:
     stored = panel.db.setting("alerts") or {}
     out = {}
+    # reguła dodana w nowszej wersji panelu idzie tam, gdzie alert o węźle — inaczej nikt by jej nie zobaczył poza panelem
+    usual = (stored.get("node_offline") or {}).get("channels", [PANEL])
     for rule_id, rule in RULES.items():
         current = stored.get(rule_id) or {}
         out[rule_id] = {
             "enabled": bool(current.get("enabled", True)),
             "threshold": current.get("threshold", rule.threshold),
             "minutes": current.get("minutes", rule.minutes),
-            "channels": list(current.get("channels", [PANEL])),
+            "channels": list(current.get("channels", usual)),
             "auto_move": bool(current.get("auto_move", False)) and rule.can_auto_move,
         }
     return out
@@ -226,6 +232,32 @@ class Tracker:
     offline_since: dict[int, float] = field(default_factory=dict)
 
 
+async def _lasting(panel: Any, tracker: Tracker, active: dict, rule_id: str, kind: str, target_id: int, name: str, text: str, now_ts: float) -> bool:
+    """Stan bez progu: alert dopiero, gdy trwa `minutes` minut."""
+    config, key = settings_cache(panel)[rule_id], (rule_id, kind, target_id)
+    since = tracker.since.setdefault(key, now_ts)
+    if not config["enabled"] or key in active or now_ts - since < (config["minutes"] or 0) * 60:
+        return False
+    await fire(panel, rule_id, kind, target_id, name, None, text)
+    return True
+
+
+async def _cut_off(panel: Any, tracker: Tracker, active: dict, node: dict[str, Any], items: list[dict], now_ts: float) -> bool:
+    """Kontenery odcięte od sieci; rozpoznawane po nazwie, bo naprawa może zmienić ID."""
+    rule_id, kind, seen, fired = "container_cut_off", f"container:{node['id']}", set(), False
+    for item in items:
+        target = zlib.crc32(str(item["name"]).encode()) & 0x7FFFFFFF
+        seen.add(target)
+        text = t("alerts.text.container_cut_off", owner=item.get("owner") or "?")
+        fired |= await _lasting(panel, tracker, active, rule_id, kind, target, f"{node['name']} · {item['name']}", text, now_ts)
+    for key in [k for k in tracker.since if k[0] == rule_id and k[1] == kind and k[2] not in seen]:
+        tracker.since.pop(key)
+    for key, alert in active.items():
+        if key[0] == rule_id and key[1] == kind and key[2] not in seen:
+            await resolve(panel, alert, t("alerts.ok.container_cut_off"))
+    return fired
+
+
 async def _threshold(panel: Any, tracker: Tracker, active: dict, rule_id: str, kind: str, target_id: int, name: str,
                      value: float | None, now_ts: float, **text: Any) -> str | None:  # fmt: skip
     """Zwraca "fired" / "resolved" / None. `value` None = brak danych (nie zmieniamy stanu)."""
@@ -295,8 +327,21 @@ async def evaluate_node(panel: Any, tracker: Tracker, node: dict[str, Any], usag
     if key in active:
         await resolve(panel, active[key], t("alerts.ok.node_offline"))
 
+    docker, key = usage.get("docker") or {}, ("node_docker", "node", node["id"])
+    stuck = docker.get("ok") is False
+    if stuck:
+        if await _lasting(panel, tracker, active, *key, node["name"], t("alerts.text.node_docker", error=docker.get("error") or "?"), now_ts):
+            fired.append("node_docker")
+    else:
+        tracker.since.pop(key, None)
+        if key in active:
+            await resolve(panel, active[key], t("alerts.ok.node_docker"))
+        if await _cut_off(panel, tracker, active, node, usage.get("cut_off") or [], now_ts):
+            fired.append("container_cut_off")
+
     host = usage.get("host") or {}
-    for rule_id, value in (("node_cpu", host.get("cpu")), ("node_ram", host.get("ram")), ("node_disk", host.get("disk"))):
+    ram = None if stuck and node.get("ram_limit_mb") else host.get("ram")  # z ręcznym limitem RAM liczy się z kontenerów, a ich nie widać
+    for rule_id, value in (("node_cpu", host.get("cpu")), ("node_ram", ram), ("node_disk", host.get("disk"))):
         if await _threshold(panel, tracker, active, rule_id, "node", node["id"], node["name"], value, now_ts) == "fired":
             fired.append(rule_id)
 

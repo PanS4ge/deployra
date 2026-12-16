@@ -42,7 +42,7 @@ async def dashboard(request: Request, panel: Panel = Depends(get_panel)):
     ]
     return render(
         request, "dashboard.html", title=t("nav.dashboard"), stats=stats, nodes=nodes, apps=apps[-8:][::-1], gateway=gateway,
-        onboarding=onboarding, jobs=panel.jobs.list()[:9], firing=alerts.firing(panel),
+        onboarding=onboarding, jobs=panel.jobs.visible()[:9], firing=alerts.firing(panel),
     )  # fmt: skip
 
 
@@ -66,7 +66,7 @@ async def nodes_card(request: Request, panel: Panel = Depends(get_panel)):
 
     nodes = [n for n in panel.db.all("nodes") if n["status"] == "paired"]
     results = await asyncio.gather(*(vitals(n) for n in nodes))
-    rows = [{"node": n, "v": v, "error": e} for n, (v, e) in zip(nodes, results, strict=True)]
+    rows = [{"node": n, "v": v, "error": e, "stuck": resources.health(n["id"])["stuck"]} for n, (v, e) in zip(nodes, results, strict=True)]
     return render(request, "partials/dashboard_nodes.html", rows=rows)
 
 

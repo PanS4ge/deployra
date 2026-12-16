@@ -1,0 +1,38 @@
+{% from "_macros.html" import empty %}
+{% if not checked %}
+<div class="callout err"><i class="bi bi-wifi-off"></i><div>{{ t("down.no_gateway") }}</div></div>
+{% elif not groups %}
+<div class="card">{{ empty("check2-circle", t("down.none"), t("down.none_text")) }}</div>
+{% else %}
+<form x-data="{ picked: [], all: {{ groups | map(attribute='sites') | sum(start=[]) | map(attribute='id') | map('string') | list | jsonattr }} }" class="stack" style="gap: 14px">
+  <div class="row between" style="gap: 10px; flex-wrap: wrap">
+    <span class="dim">{{ t("down.summary", count=total, reasons=groups | length) }}</span>
+    <button type="button" class="btn sm ghost" @click="picked = picked.length === all.length ? [] : all.slice()"><i class="bi bi-check2-square"></i> {{ t("down.pick_all") }}</button>
+  </div>
+  {% for g in groups %}{% set ids = g.sites | map(attribute="id") | map("string") | list %}
+  <div class="card" x-data="{ mine: {{ ids | jsonattr }} }">
+    <div class="card-head" style="flex-wrap: wrap">
+      <label class="check"><input type="checkbox" :checked="mine.every(i => picked.includes(i))" @change="picked = $event.target.checked ? [...new Set([...picked, ...mine])] : picked.filter(i => !mine.includes(i))" aria-label="{{ t('down.pick_group') }}"><span class="sw"></span></label>
+      <div style="min-width: 0; flex: 1"><h3>{{ t("down." ~ g.kind, who=g.who) }}</h3>
+        <div class="small muted">{% if g.seen %}{{ t("down.last_seen", when=g.seen | dt) }} · {% endif %}{{ t("down.hint_" ~ g.kind) }}</div></div>
+      <span class="badge err">{{ g.sites | length }}</span>
+    </div>
+    <div class="table-wrap"><table class="table"><tbody>
+      {% for s in g.sites %}
+      <tr>
+        <td><input type="checkbox" name="ids" value="{{ s.id }}" x-model="picked" aria-label="{{ s.domains | first }}" style="margin-right: 8px"><a class="name mono" href="/proxy/hosts/{{ s.id }}">{{ s.domains | first }}</a>{% if s.domains | length > 1 %} <span class="small muted">+{{ s.domains | length - 1 }}</span>{% endif %}</td>
+        <td class="mono small">{{ s.address or "—" }}</td>
+        <td class="small muted">{{ s.error or "" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody></table></div>
+  </div>
+  {% endfor %}
+  <div class="pick-bar" x-show="picked.length" x-cloak>
+    <span class="small">{{ t("down.picked") }} <b x-text="picked.length"></b></span>
+    <button type="button" class="btn sm primary" hx-post="/proxy/down/disable" hx-include="closest form" hx-swap="none"><span class="spin"></span><i class="bi bi-pause"></i> {{ t("common.disable") }}</button>
+    <button type="button" class="btn sm" hx-post="/proxy/down/archive" hx-include="closest form" hx-swap="none"><i class="bi bi-archive"></i> {{ t("proxy.archive") }}</button>
+    <button type="button" class="btn sm danger" hx-post="/proxy/down/delete" hx-include="closest form" hx-swap="none" hx-confirm="{{ t('down.delete_confirm') }}" data-danger><i class="bi bi-trash"></i> {{ t("common.delete") }}</button>
+  </div>
+</form>
+{% endif %}

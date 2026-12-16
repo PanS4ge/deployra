@@ -19,6 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "static_port": None,
     "sftp_users": {},  # login -> {"hash", "slug", "keys": []}
     "apps": {},  # slug -> metadane wdrożenia
+    "net_owners": {},  # ID kontenera, z którego sieci korzystają inne -> nazwa (services/netns.py)
 }
 
 

@@ -5,7 +5,7 @@
   {% if r.error %}
   <span class="small muted trunc node-row-wide"><span class="dot err"></span> {{ r.error }}</span>
   {% else %}
-  <span class="small dim nowrap"><span class="dot ok"></span> {{ r.v.uptime | duration }}</span>
+  <span class="small dim nowrap"><span class="dot {{ 'err' if r.stuck else 'ok' }}"></span> {{ t("health.docker_short") if r.stuck else r.v.uptime | duration }}</span>
   {% for label, value in [("CPU", r.v.cpu), ("RAM", r.v.ram), (t("stats.disk"), r.v.disk)] %}
   <span class="mini-meter" title="{{ label }} {{ '%.0f' | format(value) if value is not none else '—' }}%"><span class="muted">{{ label }}</span>{{ meter(value) }}<span class="mono">{{ "%.0f" | format(value) if value is not none else "—" }}%</span></span>
   {% endfor %}

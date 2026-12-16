@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Coroutine
 
 from .. import __version__
@@ -623,6 +624,41 @@ async def _dump_database(panel: Panel, user: dict[str, Any], args: dict[str, Any
             "dump_url": f"/nodes/{node['id']}/containers/{cid}/dump",
             "message": "Use GET /nodes/{node_id}/containers/{cid}/dump in browser to download .sql.gz or set save_to_backup_storage=True.",
         }
+
+
+@registry.register(
+    name="deployra_list_wireguard",
+    description="WireGuard VPN servers run by Deployra and their clients: address, online state, last handshake, traffic, expiry. "
+    "Read-only; never returns private or preshared keys.",
+    input_schema={"type": "object", "properties": {"online": {"type": "boolean", "description": "Only clients that are online (true) or offline (false)"}}, "required": []},
+    permission=Permission.ALLOW_MODIFY_DOCKERS,
+)
+async def _list_wireguard(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> list[dict[str, Any]]:
+    from . import wireguard
+
+    def stamp(ts: Any) -> str | None:
+        return datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat(timespec="seconds") if ts else None
+
+    gateways = {g["id"]: g for g in panel.gateways()}
+    out = []
+    for srv in wireguard.servers(panel):
+        live = await wireguard.live_status(panel, srv)
+        peers = {p["public_key"]: p for p in (live or {}).get("peers") or []}
+        rows = []
+        for c in wireguard.clients(panel, srv["id"]):
+            peer = peers.get(c["public_key"]) or {}
+            rows.append({"name": c["name"], "ip": c["ipv4"], "ipv6": c.get("ipv6"), "enabled": bool(c["enabled"]), "expired": wireguard.expired(c),
+                         "expires_at": stamp(c.get("expires_at")), "online": bool(peer.get("online")) if live else None,
+                         "last_handshake": stamp(peer.get("latest_handshake")), "endpoint": peer.get("endpoint"),
+                         "received_bytes": peer.get("rx_bytes"), "sent_bytes": peer.get("tx_bytes"), "alert_when_offline": bool(c.get("watch"))})  # fmt: skip
+        count = sum(1 for r in rows if r["online"])
+        if args.get("online") is not None:
+            rows = [r for r in rows if r["online"] is not None and r["online"] == bool(args["online"])]
+        out.append({"id": srv["id"], "name": srv["name"], "status": srv["status"], "gateway": (gateways.get(srv["gateway_id"]) or {}).get("name"),
+                    "endpoint": wireguard.endpoint(srv), "subnet": srv["ipv4_cidr"], "subnet_ipv6": srv.get("ipv6_cidr"),
+                    "interface": srv["iface"], "interface_up": live.get("up") if live else None, "gateway_responding": live is not None,
+                    "last_error": srv.get("last_error"), "clients_online": count if live else None, "clients": rows})  # fmt: skip
+    return out
 
 
 @registry.register(

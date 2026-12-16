@@ -116,7 +116,7 @@ def _item(key, name, client, version="1.0.0"):
 
 
 @pytest.mark.anyio
-async def test_run_order_and_failure_keeps_panel(admin, monkeypatch):
+async def test_run_order_and_failure_does_not_block_panel(admin, monkeypatch):
     panel = admin.app.state.panel
     monkeypatch.setattr(updates, "POLL", 0)
     node, gateway = FakeRemote("1.0.0"), FakeRemote("1.0.0", fail=True)
@@ -127,12 +127,16 @@ async def test_run_order_and_failure_keeps_panel(admin, monkeypatch):
 
     monkeypatch.setattr(updates, "components", fake_components)
     job = Job("update", "test")
+    moved = []
+    monkeypatch.setattr(panel.updates, "request", lambda version: moved.append(version))
+    monkeypatch.setattr(panel.updates, "info", lambda log_lines=0: {"state": "error", "message": "x", "log": []})
     with pytest.raises(JobFailed, match="Deployra-WG"):
         await updates.run(panel, job, NEWER)
-    assert node.calls == [NEWER] and gateway.calls == [NEWER]
+    assert node.calls == [NEWER] and gateway.calls == [NEWER] and moved == [NEWER]
+    assert panel.db.setting("update_retry")["items"] == [{"key": "gateway", "name": "Deployra-WG"}]
     text = "\n".join(job.lines)
     assert "✔ dom: działa w wersji" in text and "dom: restartuje się" in text and "pobieranie nie powiodło się" in text
-    assert "Panel zostaje w obecnej wersji" in text and panel.db.setting("update_pending") is None
+    assert "Panel aktualizuje się mimo to" in text and panel.db.setting("update_pending") is None
 
     # wszystko się udaje → na końcu panel zleca aktualizację samemu sobie
     node, gateway = FakeRemote("1.0.0"), FakeRemote("1.0.0")
@@ -142,6 +146,53 @@ async def test_run_order_and_failure_keeps_panel(admin, monkeypatch):
     with pytest.raises(JobFailed, match="Panel"):
         await updates.run(panel, Job("update", "test"), NEWER)
     assert requested == [NEWER] and node.calls == gateway.calls == [NEWER]
+    assert panel.db.setting("update_retry") is None  # bramka nadrobiła
+
+
+@pytest.mark.anyio
+async def test_stuck_node_is_skipped_and_goes_to_retry_list(admin, monkeypatch):
+    from deployra_panel.services import resources
+
+    panel = admin.app.state.panel
+    monkeypatch.setattr(updates, "POLL", 0)
+    monkeypatch.setattr(resources, "LATEST", {2: {"ts": time.time(), "docker": {"ok": False, "error": "timeout"}}})
+    good, frog = FakeRemote("1.0.0"), FakeRemote("1.0.0")
+    items = [_item("node-1", "dom", good), _item("node-2", "frog02", frog), {**_item("node-3", "strych", None), "online": False, "version": None}]
+
+    async def fake_components(_panel, log_lines=0):
+        return items
+
+    monkeypatch.setattr(updates, "components", fake_components)
+    job = Job("update", "test")
+    assert (await updates.run(panel, job, NEWER))["updated"] == ["dom"]
+    assert good.calls == [NEWER] and frog.calls == [] and "frog02: Docker nie odpowiada" in "\n".join(job.lines)
+    panel.db.set_setting("update_latest", {"version": NEWER})
+    assert [r["name"] for r in updates.retry_list(panel, items)] == ["frog02", "strych"]
+    assert "node-2,node-3" in admin.get("/settings/updates/components").text
+
+    # panel wstał w nowej wersji → powiadomienie wymienia zaległych, a po nadrobieniu lista się czyści
+    panel.db.set_setting("update_pending", {"target": __version__, "job_id": job.id, "started": time.time()})
+    updates.finish_pending(panel)
+    assert panel.db.scalar("SELECT COUNT(*) FROM notifications WHERE message LIKE ?", ["%Do ponowienia: frog02, strych%"]) == 1
+    items[1]["version"], items[2]["version"] = NEWER, NEWER
+    assert updates.retry_list(panel, items) == [] and panel.db.setting("update_retry") is None
+
+
+@pytest.mark.anyio
+async def test_panel_waits_when_its_own_node_failed(admin, monkeypatch):
+    panel = admin.app.state.panel
+    monkeypatch.setattr(updates, "POLL", 0)
+    bad = FakeRemote("1.0.0", fail=True)
+    me = {**_item("panel", "Panel", None, __version__), "via": {"key": "node-1", "name": "dom", "client": bad, "component": "panel"}}
+
+    async def fake_components(_panel, log_lines=0):
+        return [me, _item("node-1", "dom", bad)]
+
+    monkeypatch.setattr(updates, "components", fake_components)
+    job = Job("update", "test")
+    with pytest.raises(JobFailed, match="Panel, dom"):
+        await updates.run(panel, job, NEWER)
+    assert "Panel zostaje w obecnej wersji" in "\n".join(job.lines)
 
 
 def test_finish_pending_after_restart(admin):

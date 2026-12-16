@@ -199,7 +199,8 @@
       "handover_commit": "Switching {name} to the new version",
       "handover_abort": "Aborting the deploy of {name}",
       "inplace": "In-place update of {name}",
-      "hostnet": "Gateway on the host network"
+      "hostnet": "Gateway on the host network",
+      "reattach": "Reconnecting {name} to the network"
     },
     "join_rejected": "the gateway rejected the join ({code}): {error}",
     "log": {
@@ -223,7 +224,8 @@
       "tunnel_down": "The tunnel didn't come up — the API listens on all interfaces (protected by signatures)",
       "tunnel_up": "Tunnel {iface} is up: {address} ↔ {hub}",
       "update_requested": "Node update to {version} requested ({mode})",
-      "waiting_pair": "The node is waiting to be paired with the Deployra panel."
+      "waiting_pair": "The node is waiting to be paired with the Deployra panel.",
+      "stack_image": "Stack file {stack}: version corrected to the running one ({image})"
     },
     "logs": {
       "bad_query": "A pattern can have at most {max} characters",
@@ -329,7 +331,8 @@
       "system": "{name} is a Deployra container — the Deployra updater updates it (Settings → Updates)",
       "no_container": "No container {name}",
       "done": "✔ {name} runs {image}",
-      "same_image": "✔ {name} already runs {image} (image unchanged)"
+      "same_image": "✔ {name} already runs {image} (image unchanged)",
+      "stack_fixed": "The stack file “{stack}” now has image {image} too"
     },
     "lan": {
       "bad_subnet": "bad subnet {subnet}: IPv4 only, at least /8, outside the tunnel network",
@@ -361,6 +364,17 @@
       "not_app": "{name} isn't a Deployra app",
       "in_use": "{name} is using {used} MB right now, so the limit can't go lower",
       "unsupported": "Docker on this node doesn't allow changing RAM limits (common in LXC)"
+    },
+    "netns": {
+      "own_network": "{name} has its own network, there is nothing to repair",
+      "is_node": "{name} is the Deployra node and cannot restart itself. Do it on the server: docker restart {name}",
+      "no_owner": "{name} used the network of container {owner}, which no longer exists. Start it under the same name or deploy the stack again",
+      "owner_stopped": "Container {owner} is not running and {name} uses its network. Start {owner} first",
+      "restarting": "Restarting {name} so that it rejoins the network of {owner}",
+      "recreating": "Container {owner} was created again, so I am recreating {name} in its network",
+      "restoring": "It did not work. Restoring the previous container {name} (stopped)",
+      "failed": "{name} did not start",
+      "done": "{name} uses the network of {owner} again"
     }
   },
   "srv": {

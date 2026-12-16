@@ -383,3 +383,86 @@ def test_failed_start_does_not_stay_enabled(admin, monkeypatch):
     assert [p["enabled"] for p in gateway.puts] == [True, False]
     srv = wireguard.server(panel, sid)
     assert srv["status"] == "draft" and "Address already in use" in srv["last_error"]
+
+
+def test_imported_never_expires(admin, monkeypatch):
+    from datetime import datetime, timezone
+
+    from deployra_panel.migrations import MIGRATIONS
+
+    panel = admin.app.state.panel
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: FakeGateway())
+    sid = make_server(panel, "active")
+    cid = wireguard.clients(panel, sid)[0]["id"]
+    far = datetime(9999, 12, 31, tzinfo=timezone.utc).timestamp()
+    panel.db.update("wg_clients", cid, expires_at=far)
+    page = admin.get(f"/wireguard/{sid}").text
+    assert "9999" not in page and ">nigdy</button>" in page
+    panel.db.execute(next(sql for sql in dict(MIGRATIONS)[43]("sqlite") if sql.startswith("UPDATE")))
+    assert panel.db.get("wg_clients", cid)["expires_at"] is None
+    admin.post(f"/wireguard/{sid}/clients/{cid}/expires", data={"expires": "9998-12-31"})
+    assert panel.db.get("wg_clients", cid)["expires_at"] is None
+    admin.post(f"/wireguard/{sid}/clients/{cid}/expires", data={"expires": "2090-01-02"})
+    assert 'value="2090-01-02"' in admin.get(f"/wireguard/{sid}").text
+
+
+class LiveGateway(FakeGateway):
+    peer: dict = {}
+    up = True
+
+    async def get(self, path, **kw):
+        return {"up": self.up, "peers": [{"public_key": A_PUB, **self.peer}]}
+
+
+def test_client_alert_only_when_switched_on(admin, monkeypatch):
+    import asyncio
+
+    panel, gateway = admin.app.state.panel, LiveGateway()
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: gateway)
+    sid = make_server(panel, "active")
+    cid = wireguard.clients(panel, sid)[0]["id"]
+    tick = lambda: asyncio.run(wireguard.watch_tick(panel))  # noqa: E731
+    firing = lambda: panel.db.fetchall("SELECT message FROM alerts WHERE status = 'firing' AND rule = 'wg_client_offline'")  # noqa: E731
+
+    gateway.peer = {"online": False, "latest_handshake": time.time() - 3600}
+    tick()
+    assert firing() == []  # bez dzwonka cisza
+    assert admin.post(f"/wireguard/{sid}/clients/{cid}/watch").status_code == 204
+    assert "60 min" in firing()[0]["message"] and "10.8.0.2" in firing()[0]["message"]
+    tick()
+    assert len(firing()) == 1
+    gateway.up = False
+    tick()
+    assert len(firing()) == 1  # bramka milczy — nic nie wiadomo
+    gateway.up, gateway.peer = True, {"online": True, "latest_handshake": time.time()}
+    tick()
+    assert firing() == []
+
+    gateway.peer = {"online": False, "latest_handshake": None}  # po restarcie bramki handshake'i są wyzerowane
+    tick()
+    assert firing() == []
+    wireguard._SINCE[cid] -= 700
+    tick()
+    assert len(firing()) == 1
+    admin.post(f"/wireguard/{sid}/clients/{cid}/watch")  # wyłączenie dzwonka zamyka alert
+    assert firing() == []
+
+
+def test_mcp_lists_wireguard_without_keys(admin, monkeypatch):
+    import asyncio
+    import json
+
+    from deployra_panel.services import mcp_server
+
+    panel, gateway = admin.app.state.panel, LiveGateway()
+    gateway.peer = {"online": True, "latest_handshake": time.time(), "endpoint": "1.1.1.1:5", "rx_bytes": 5, "tx_bytes": 7}
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: gateway)
+    make_server(panel, "active")
+    tool = mcp_server.registry._tools["deployra_list_wireguard"]
+    out = asyncio.run(tool.handler(panel, {}, {}))
+    assert out[0]["clients_online"] == 1 and out[0]["clients"][0]["ip"] == "10.8.0.2" and out[0]["endpoint"] == "vpn.example.pl:30178"
+    text = json.dumps(out)
+    for secret in (SERVER_PRIV, A_PRIV, PSK_A, "private", "psk"):
+        assert secret not in text
+    assert asyncio.run(tool.handler(panel, {}, {"online": False}))[0]["clients"] == []
+    assert tool.permission is not None

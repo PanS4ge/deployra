@@ -21,6 +21,7 @@ from ..deps import current_user, require
 from ..permissions import GROUPS, LABELS, RISKY, Permission, encode, grantable, has, parse
 from ..security import SESSION_COOKIE
 from ..services import cloudflared, db_backups, dns, guest
+from ..services.persistent_jobs import ARCHIVE_CHOICES
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -33,7 +34,7 @@ def general(request: Request, panel: Panel = Depends(get_panel), user: dict = De
     return render(
         request, "settings/general.html", title=t("nav.settings"), tab="general",
         s=panel.db.settings(), db=panel.db.dialect,
-        apps=panel.db.all("apps"), sites=panel.db.all("sites"),
+        apps=panel.db.all("apps"), sites=panel.db.all("sites"), archive_days=panel.jobs.archive_days(), archive_choices=ARCHIVE_CHOICES,
     )
 
 
@@ -49,6 +50,10 @@ async def save_general(request: Request, panel: Panel = Depends(get_panel), user
             panel.default_language = value or panel.config.language or None
         panel.db.set_setting(key, value)
     panel.db.set_setting("acme_staging", bool(form.get("acme_staging")))
+    days = str(form.get("jobs_archive_days") or "")
+    if days.isdigit() and int(days) in ARCHIVE_CHOICES:
+        panel.db.set_setting("jobs_archive_days", int(days))
+        panel.jobs.auto_archive()
     from ..services import proxy_state
 
     await proxy_state.push(panel)

@@ -206,7 +206,7 @@
         <form class="row" method="post" action="/settings/backup/db/{{ s.id }}" style="gap: 8px; flex-wrap: wrap; align-items: flex-end">
           <div>
             <label class="label">{{ t("backup.db_cron") }}</label>
-            <input class="input" type="text" name="cron" value="{{ s.cron }}" required style="width: 180px">
+            <input class="input" type="text" name="cron" value="{{ s.cron }}" required style="width: 180px" title="{{ t('time.cron_clock', now=server_now()) }}">
           </div>
           <div>
             <label class="label">{{ t("backup.db_retention") }}</label>

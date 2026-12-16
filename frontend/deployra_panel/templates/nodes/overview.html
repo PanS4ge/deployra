@@ -120,6 +120,7 @@
 <div class="grid grid-2 align-start" style="grid-template-columns: repeat(auto-fit, minmax(360px, 1fr))">
   <!-- Lewa kolumna: Zasoby i Wykres użycia kontenerów -->
   <div class="stack" style="gap: 16px">
+    {% include "nodes/_health.html" %}
     <div hx-get="/nodes/{{ node.id }}/vitals" hx-trigger="load, every 3s [!document.hidden]" hx-swap="innerHTML" hx-disinherit="*">
       <div class="card card-body muted">{{ t("nodes.loading_vitals") }}</div>
     </div>

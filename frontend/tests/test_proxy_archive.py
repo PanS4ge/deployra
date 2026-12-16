@@ -33,7 +33,7 @@ def test_passthrough_badge_hide_and_archive_unresponsive(admin, monkeypatch):
     assert page.count("przez Cezary") == 2 and "Ukryj nieodpowiadające" in page  # 10.8.0.x idzie przez bramkę Cezary
     assert "health-down" in admin.get("/proxy/health", params={"ids": f"{alive},{dead},{public}"}).text
 
-    response = admin.post("/proxy/unresponsive/archive")
+    response = admin.post("/proxy/down/archive", data={"ids": [dead]})
     assert response.status_code == 204
     assert panel.db.get("sites", dead)["archived"] == 1 and panel.db.get("sites", dead)["enabled"] == 0
     assert panel.db.get("sites", alive)["archived"] == 0
@@ -44,7 +44,7 @@ def test_passthrough_badge_hide_and_archive_unresponsive(admin, monkeypatch):
     admin.post(f"/proxy/hosts/{dead}/archive?restore=1")
     assert panel.db.get("sites", dead)["archived"] == 0 and panel.db.get("sites", dead)["enabled"] == 1
     proxy_health._cache.clear()
-    admin.post("/proxy/unresponsive/delete")
+    admin.post("/proxy/down/delete", data={"ids": [dead]})
     assert panel.db.get("sites", dead) is None and panel.db.get("sites", alive)
 
 

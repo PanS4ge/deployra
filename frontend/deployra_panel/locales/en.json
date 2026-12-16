@@ -92,7 +92,10 @@
       "cert_expiring": "Certificate renewed",
       "gateway_offline": "The gateway responds again",
       "tunnel_peer_offline": "The edge gateway is connected again",
-      "container_crash_loop": "Container stabilized / stopped restarting"
+      "container_crash_loop": "Container stabilized / stopped restarting",
+      "node_docker": "Docker responds again",
+      "container_cut_off": "The container has its network again",
+      "wg_client_offline": "The client is connected again"
     },
     "resolved": "resolved",
     "resolved_title": "{name}: back to normal",
@@ -121,7 +124,10 @@
       "gateway_offline": "Gateway not responding",
       "tunnel_peer_offline": "Edge gateway not connected to the hub",
       "volume_backup_failed": "Volume backup failed",
-      "container_crash_loop": "Container: crash loop (Restarting)"
+      "container_crash_loop": "Container: crash loop (Restarting)",
+      "node_docker": "Docker on a node is not responding",
+      "container_cut_off": "Container cut off from the network",
+      "wg_client_offline": "WireGuard client gone (turn it on with the bell next to a client)"
     },
     "rule_column": "Rule",
     "rules": "Rules",
@@ -140,7 +146,10 @@
       "task_failed": "Status: {status}\n{output}",
       "gateway_offline": "The gateway API hasn't responded for over {minutes} min.",
       "tunnel_peer_offline": "The edge gateway hasn't completed a WireGuard handshake with the hub for over {minutes} min — sites through it may be down.",
-      "container_crash_loop": "Container {name} is stuck in a crash loop (state restarting). Check container logs."
+      "container_crash_loop": "Container {name} is stuck in a crash loop (state restarting). Check container logs.",
+      "node_docker": "The node works, but its Docker is silent ({error}). Restart Docker on the server.",
+      "container_cut_off": "The container runs but has lost its network, because container {owner}, whose network it shares, restarted. Click “Repair” on the container list.",
+      "wg_client_offline": "Offline for {minutes} min (server {server}, address {ip})"
     },
     "threshold": "Threshold",
     "title": {
@@ -167,7 +176,10 @@
       "gateway_offline": "{name}: gateway not responding",
       "tunnel_peer_offline": "{name}: no connection to the hub",
       "volume_backup_failed": "{name}: volume backup failed",
-      "container_crash_loop": "{name}: crash loop (Restarting)"
+      "container_crash_loop": "{name}: crash loop (Restarting)",
+      "node_docker": "{name}: Docker is not responding",
+      "container_cut_off": "{name}: cut off from the network",
+      "wg_client_offline": "{name}: disconnected from the VPN"
     }
   },
   "analytics": {
@@ -869,7 +881,17 @@
     "title_pull": "Pulling {image} on {node}",
     "title_remove": "Removing {name}",
     "title_stack": "Stack {name} on {node}",
-    "title_stack_remove": "Removing stack {name}"
+    "title_stack_remove": "Removing stack {name}",
+    "archive": "Archive",
+    "archive_failed": "Archive all failed",
+    "restore": "Restore all",
+    "archive_empty": "The archive is empty",
+    "archived_count": "Archived jobs: {count}",
+    "restored_count": "Restored jobs: {count}",
+    "auto_archive": "Archive old errors",
+    "auto_archive_hint": "Failed jobs leave the list by themselves. The log stays in the job archive.",
+    "auto_archive_after": "after {days} d",
+    "auto_archive_never": "never"
   },
   "js": {
     "app_name_required": "Enter the app name",
@@ -1454,24 +1476,21 @@
     "target": "Target",
     "visitors_30d": "Visitors (30 days)",
     "hide_down": "Hide unresponsive",
-    "down_label": "Unresponsive:",
     "archive": "Archive",
     "restore": "Restore from archive",
-    "archive_down_confirm": "Archive every host whose target doesn't respond? They'll be disabled and hidden — you can restore them from the archive.",
-    "delete_down_confirm": "Delete every host whose target doesn't respond? App hosts stay (they go away together with the app).",
     "back_active": "Active",
     "archive_view": "Archive ({count})",
     "passthrough_hint": "Traffic goes from the gateway on through a tunnel to another server",
     "via": "via {name}",
     "via_tunnel": "tunnel",
-    "none_down": "Every host responds",
     "all_gateways": "All gateways (default)",
     "select_gateway": "Ingress gateway (proxy)",
     "select_gateway_hint": "Select a specific proxy gateway or keep all.",
     "archived_n": "Archived hosts: {count}.",
     "deleted_n": "Deleted hosts: {count}.",
     "archived_one": "Archived {name}.",
-    "restored": "Restored {name}."
+    "restored": "Restored {name}.",
+    "tab_down": "Not working"
   },
   "res": {
     "app_usage": "Resource usage",
@@ -1489,7 +1508,8 @@
     "node_room": "{mb} MB of RAM free, running containers: {count}",
     "node_unknown": "no recent data",
     "best": "Suggested",
-    "best_hint": "The most room: free RAM and number of containers"
+    "best_hint": "The most room: free RAM and number of containers",
+    "docker_stuck": "Docker on node {node} is not responding."
   },
   "rps": {
     "draw": "draw",
@@ -1810,7 +1830,8 @@
   "time": {
     "ago": "{value} ago",
     "in": "in {value}",
-    "never": "never"
+    "never": "never",
+    "cron_clock": "Hours follow the server clock, now {now}"
   },
   "traffic": {
     "all_clear": "All clear — nothing suspicious in the last minutes.",
@@ -1933,7 +1954,7 @@
     "offline": "can't reach the release source",
     "panel_not_replaced": "✖ Panel: the updater finished, but the panel still runs {version}",
     "panel_requested": "Panel: {current} → {version}. At the end the panel container gets replaced — reload the page in a minute.",
-    "panel_stays": "The panel stays on its current version because not everything succeeded.",
+    "panel_stays": "The panel stays on its current version, because node {node} was meant to replace it and that node failed.",
     "rate_limited": "GitHub rate-limited the requests — will try later",
     "restarting": "{name}: restarting…",
     "running_version": "✔ {name}: running {version}",
@@ -1960,7 +1981,11 @@
     "comp_ingress": "Ingress · {node}",
     "comp_static": "Static sites · {node}",
     "service_current": "{name}: image {image} is current — container unchanged",
-    "service_refreshed": "{name}: pulled a newer {image}, container recreated"
+    "service_refreshed": "{name}: pulled a newer {image}, container recreated",
+    "panel_goes_on": "The panel updates anyway. To retry later: {names}",
+    "skip_stuck": "⚠ {name}: Docker is not responding, skipping. Restart it on the server and try again",
+    "notify_partial": "Panel updated to {version}. To retry: {names}",
+    "retry_note": "⚠ To retry in Settings → Updates: {names}"
   },
   "updater": {
     "bad_version": "invalid version number",
@@ -2021,7 +2046,7 @@
     "no_updater_hint": "Update once by hand; since 1.3.0 the Deployra node on the same machine replaces the panel and gateway",
     "none": "none",
     "older": "outdated",
-    "order_hint": "The update runs in the background: nodes first, then the gateway, the panel last.",
+    "order_hint": "The update runs in the background: nodes first, then the gateway, the panel last. A node that fails goes on the retry list.",
     "preview": "View",
     "release": "Release",
     "released": "released {date}",
@@ -2056,7 +2081,10 @@
     "refresh": "Refresh image",
     "confirm_refresh": "Refresh image {image} for “{name}”? The container is recreated only if the image changed (a brief interruption).",
     "newer_local": "newer image pulled",
-    "newer_local_hint": "The node already has a newer image with this tag — refresh to use it."
+    "newer_local_hint": "The node already has a newer image with this tag — refresh to use it.",
+    "retry_title": "To retry: {count}",
+    "retry": "Retry",
+    "retry_hint": "They stayed on the old version because they did not respond or the update failed."
   },
   "uptime": {
     "changed": "changed {ago}",
@@ -3078,7 +3106,14 @@
     "net_log_done": "✔ The WireGuard server runs in Deployra. {owner} is stopped — remove it once you've checked everything.",
     "net_failed": "The gateway didn't report a running server. The node restores the previous state on its own when clients don't return — see the deployra-backend log on that node.",
     "node_text": "A server without internet access or a public IP can be a Deployra node: it connects through this VPN and domains reach it through the gateway.",
-    "node_button": "Add such a node"
+    "node_button": "Add such a node",
+    "set_expiry": "Set an expiry date",
+    "never_expires": "Never expires",
+    "watch_on": "Alert on: you get a notification when the client disappears",
+    "watch_off": "Turn on an alert for when the client disappears",
+    "watch_hint": "The bell turns on an alert for when the client is gone for longer. Use it for servers and computers that stay connected; a phone disconnects by itself. Time and channels:",
+    "watch_enabled": "Alert for {name} is on",
+    "watch_disabled": "Alert for {name} is off"
   },
   "ai": {
     "title": "AI assistant",
@@ -3427,5 +3462,51 @@
     "not_yours": "You can only delete a server you set up yourself",
     "removing": "Deleting server {name}",
     "delete_confirm": "Delete server {name} with all its data? This can't be undone."
+  },
+  "health": {
+    "docker_title": "Docker is not responding",
+    "docker_short": "Docker is stuck",
+    "docker_text": "The node works, but its Docker is silent, so containers are not visible and nothing can be deployed. Sites may keep working. Restarting Docker on the server usually helps:",
+    "cut_title": "{name}: cut off from the network",
+    "cut_badge": "no network",
+    "cut_restarted": "It uses the network of container {owner}, which restarted later. The container runs, but nothing reaches it.",
+    "cut_gone": "It used the network of container {owner}, which no longer exists. The repair recreates it in the network of the new container with the same name.",
+    "cut_stopped": "It uses the network of container {owner}, which is stopped. Start {owner} first.",
+    "repair": "Repair",
+    "job": "Network repair: {name} ({node})",
+    "node_too_old": "This node is older than 4.0.2. Update it or restart the container by hand",
+    "open": "Show"
+  },
+  "down": {
+    "checking": "The gateway is checking all sites, this takes a moment…",
+    "no_gateway": "The gateway is not responding, so it is not known which sites work.",
+    "none": "All sites respond",
+    "none_text": "When one stops, you will see it here together with the reason.",
+    "summary": "Sites without a response: {count}, reasons: {reasons}",
+    "pick_all": "Select all",
+    "pick_group": "Select the group",
+    "picked": "Selected:",
+    "last_seen": "last seen {when}",
+    "vpn_offline": "{who} is offline in the VPN",
+    "hint_vpn_offline": "Turn on this machine or its WireGuard and the sites come back by themselves.",
+    "vpn_off": "{who}: VPN client disabled",
+    "hint_vpn_off": "Enable the client on the WireGuard tab.",
+    "vpn_service": "{who} is in the VPN, but the service does not respond",
+    "hint_vpn_service": "Check that the program runs and listens on this port.",
+    "vpn_unknown": "Address {who} does not belong to any VPN client",
+    "hint_vpn_unknown": "The client was deleted or got a different address.",
+    "node_offline": "Node {who} is not responding",
+    "hint_node_offline": "Check that the server is running.",
+    "node_docker": "Docker is stuck on node {who}",
+    "hint_node_docker": "Restart Docker on that server.",
+    "node_app": "Node {who} works, but the app does not respond",
+    "hint_node_app": "Check that the container runs and publishes this port.",
+    "host": "{who} is not responding",
+    "hint_host": "The machine is off or the gateway cannot reach it.",
+    "no_target": "The target no longer exists",
+    "hint_no_target": "The node these sites pointed to was deleted.",
+    "disabled_n": "Sites disabled: {count}.",
+    "nothing_done": "Nothing selected",
+    "delete_confirm": "Delete the selected sites together with their DNS records? This cannot be undone. App sites stay."
   }
 }

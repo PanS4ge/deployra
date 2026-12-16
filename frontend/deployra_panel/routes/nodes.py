@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 
 from deployra_common.client import RemoteError
 
+from .. import clock
 from ..context import LOCAL_UPSTREAM, Panel, get_panel
 from ..deps import current_user, node_or_404, require
 from ..i18n import t
@@ -255,7 +256,8 @@ async def node_page(request: Request, node: dict = Depends(node_or_404), panel: 
                 except Exception:
                     pass
     return render(request, "nodes/overview.html", title=node["name"], node=node, tab="overview",
-                  gateway=gateway, has_wg=has_wg, target=target, snippets=snippets, token=token)
+                  gateway=gateway, has_wg=has_wg, target=target, snippets=snippets, token=token,
+                  **resources.health(node["id"]))  # fmt: skip
 
 
 @router.post("/nodes/{node_id}/reinvite")
@@ -286,12 +288,13 @@ async def vitals(request: Request, node: dict = Depends(node_or_404), panel: Pan
             error = getattr(exc, "detail", None) or t("msg.node_not_responding")
     compact = request.query_params.get("compact") == "1"
     counts = resources.container_counts(node["id"]) if data else None
-    return render(request, "partials/vitals.html", node=node, v=data, error=error, compact=compact, counts=counts)
+    return render(request, "partials/vitals.html", node=node, v=data, error=error, compact=compact, counts=counts,
+                  stuck=resources.health(node["id"])["stuck"])  # fmt: skip
 
 
 def history_labels(starts: list[float], step: float) -> list[str]:
     fmt = "%H:%M" if step < 3600 else "%d.%m %H:00" if step == 3600 else "%d.%m"
-    return [time.strftime(fmt, time.localtime(ts)) for ts in starts]
+    return [clock.local(ts).strftime(fmt) for ts in starts]
 
 
 @router.get("/nodes/{node_id}/resources")

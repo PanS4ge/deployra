@@ -219,6 +219,42 @@ async def expire_tick(panel: Any) -> None:
             await sync_if_active(panel, srv)
 
 
+_SINCE: dict[int, float] = {}  # klient bez handshake'u (np. po restarcie bramki) → od kiedy go nie widać
+
+
+async def watch_tick(panel: Any) -> None:
+    """Co minutę (watch.tick): alert o kliencie, który zniknął — tylko dla klientów z włączonym dzwonkiem."""
+    from . import alerts
+
+    rule, at = alerts.settings(panel)["wg_client_offline"], time.time()
+    active = {key[2]: alert for key, alert in alerts._active(panel).items() if key[0] == "wg_client_offline"}
+    minutes, wanted = int(rule["minutes"] or 0), set()
+    for srv in servers(panel):
+        watched = [c for c in clients(panel, srv["id"]) if c.get("watch") and c["enabled"] and not expired(c)]
+        if not watched or not rule["enabled"]:
+            continue
+        wanted |= {c["id"] for c in watched}
+        live = await live_status(panel, srv)
+        if not live or not live.get("up"):  # nie wiadomo, co z klientami; o samej bramce mówi alert gateway_offline
+            continue
+        peers = {p["public_key"]: p for p in live.get("peers") or []}
+        for c in watched:
+            peer = peers.get(c["public_key"]) or {}
+            if peer.get("online"):
+                _SINCE.pop(c["id"], None)
+                if c["id"] in active:
+                    await alerts.resolve(panel, active[c["id"]], t("alerts.ok.wg_client_offline"))
+                continue
+            since = float(peer.get("latest_handshake") or 0) or _SINCE.setdefault(c["id"], at)
+            if c["id"] not in active and at - since >= minutes * 60:
+                await alerts.fire(panel, "wg_client_offline", "wg_client", c["id"], c["name"], None,
+                                  t("alerts.text.wg_client_offline", minutes=max(1, round((at - since) / 60)), server=srv["name"], ip=c["ipv4"]))  # fmt: skip
+    for cid in active.keys() - wanted:  # dzwonek wyłączony, klient usunięty, wyłączony albo wygasł
+        await alerts.resolve(panel, active[cid], t("alerts.disabled"))
+    for cid in _SINCE.keys() - wanted:
+        _SINCE.pop(cid)
+
+
 # --- bramka bez uprawnień do WireGuarda (czysta bramka, DEPLOYRA_ROLE=proxy) ----------------------
 
 GATEWAY_WAIT = 180

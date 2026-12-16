@@ -1,5 +1,6 @@
 {% from "_macros.html" import state_badge %}
 {% set epa = "" if ep == "local" else "?ep=" ~ ep %}
+{% if stuck or cut_off %}<div class="card-body stack" style="gap: 8px">{% include "nodes/_health.html" %}</div>{% endif %}
 <div class="table-wrap">
 <table class="table">
   <thead><tr><th>{{ t("common.name") }}</th><th>{{ t("containers.image") }}</th><th>{{ t("common.state") }}</th><th>{{ t("containers.ports_short") }}</th><th>Uptime</th><th></th></tr></thead>
@@ -16,7 +17,7 @@
         </div>
       </td>
       <td class="mono small trunc" style="max-width: 260px" title="{{ c.image }}">{{ c.image }}</td>
-      <td>{{ state_badge(c.state) }}</td>
+      <td>{{ state_badge(c.state) }}{% if c.cut_off %} <span class="badge err">{{ t("health.cut_badge") }}</span>{% endif %}</td>
       <td class="mono small">
         {% for p in c.ports if p.host %}
           {{ p.host }}→{{ p.container }}{{ "/udp" if p.proto == "udp" }}
@@ -75,7 +76,7 @@
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="6" class="muted">{{ t("containers.empty") }}</td></tr>
+    <tr><td colspan="6" class="muted">{{ t("health.docker_title") if stuck else t("containers.empty") }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

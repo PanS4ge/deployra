@@ -76,6 +76,18 @@
   </div>
 
   <div class="card set-section">
+    <div class="card-head"><h3><i class="bi bi-activity"></i> {{ t("nav.jobs") }}</h3></div>
+    <div class="set-row">
+      <div class="set-label"><b>{{ t("jobs.auto_archive") }}</b><div class="hint">{{ t("jobs.auto_archive_hint") }}</div></div>
+      <div class="set-control">
+        <select class="select" name="jobs_archive_days">
+          {% for days in archive_choices %}<option value="{{ days }}" {{ "selected" if days == archive_days }}>{{ t("jobs.auto_archive_after", days=days) if days else t("jobs.auto_archive_never") }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="card set-section">
     <div class="card-head"><h3><i class="bi bi-wrench-adjustable"></i> {{ t("settings.section_advanced") }}</h3></div>
     <div class="set-row">
       <div class="set-label"><b>{{ t("settings.image_prefix") }}</b><div class="hint">{{ t("settings.image_prefix_hint") }}</div></div>

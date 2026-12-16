@@ -11,13 +11,6 @@
     <label class="check small"><input type="checkbox" x-model="hideDown"><span class="sw"></span><span>{{ t("proxy.hide_down") }}</span></label>
     {% endif %}
     <span class="spacer"></span>
-    {% if kind == "proxy" and not archived and has(user, P.ALLOW_PROXY) %}
-    <div class="row" style="gap: 6px">
-      <span class="small muted">{{ t("proxy.down_label") }}</span>
-      <button class="btn sm" hx-post="/proxy/unresponsive/archive" hx-swap="none" hx-confirm="{{ t('proxy.archive_down_confirm') }}"><i class="bi bi-archive"></i> {{ t("proxy.archive") }}</button>
-      <button class="btn sm danger" hx-post="/proxy/unresponsive/delete" hx-swap="none" hx-confirm="{{ t('proxy.delete_down_confirm') }}" data-danger><i class="bi bi-trash"></i> {{ t("common.delete") }}</button>
-    </div>
-    {% endif %}
     {% if archived %}<a class="btn sm ghost" href="/proxy/{{ tab }}"><i class="bi bi-arrow-left"></i> {{ t("proxy.back_active") }}</a>
     {% elif archived_count %}<a class="btn sm ghost" href="/proxy/{{ tab }}?archived=1"><i class="bi bi-archive"></i> {{ t("proxy.archive_view", count=archived_count) }}</a>{% endif %}
   </div>

@@ -55,17 +55,7 @@ def handshakes(client: Any, cid: str, iface: str) -> dict[str, int] | None:
 
 def host_config(client: Any, info: dict, net_admin: bool) -> dict:
     """Ten sam kontener w sieci hosta. Opcje sieciowe z trybu `container:` (porty, nazwa hosta) nie mają tu sensu."""
-    ref, image_id = info["Config"]["Image"], info["Image"]
-    try:
-        if client.api.inspect_image(ref)["Id"] != image_id:  # tag wskazuje już nowszy obraz — nie aktualizujemy przy okazji
-            ref = image_id
-    except Exception:  # noqa: BLE001 — tag usunięty, obraz nadal jest
-        ref = image_id
-    try:
-        base = client.api.inspect_image(image_id).get("Config")
-    except Exception:  # noqa: BLE001
-        base = None
-    config, _ = inplace.new_config(info, base, ref)
+    config = inplace.pinned_config(client, info)
     for key in ("Hostname", "Domainname", "ExposedPorts"):
         config.pop(key, None)
     host = {**config["HostConfig"], "NetworkMode": "host"}

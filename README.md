@@ -32,7 +32,7 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app · **step-by-step diagnostics** of a domain (DNS, certificate, route to the app, HTTPS from outside — each problem with a fix) and **self-healing HTTPS** (domains without a certificate get one automatically) |
 | **Import from NPM** | from `database.sqlite` (including access list passwords) or through the API; map old targets to nodes; move certificates or reissue them |
 | **Tunnel** | WireGuard hub, join nodes with a token, LAN subnet routing (NAS, Home Assistant…), nodes can reach each other · several gateways, including plain nginx without WireGuard · nodes behind an **external WireGuard** (wg-easy) |
-| **WireGuard server** (instead of wg-easy) | VPN clients for people and devices in the gateway: configs and QR codes, enable/disable, expiry dates, traffic · runs on the gateway, no extra container |
+| **WireGuard server** (instead of wg-easy) | VPN clients for people and devices in the gateway: configs and QR codes, enable/disable, expiry dates, traffic, an alert when a chosen client drops · runs on the gateway, no extra container |
 | **Cloudflare** | per-host A/AAAA records (no wildcard needed), wildcard certificates (DNS-01), **Cloudflare Tunnel** (cloudflared — no public IP, no open ports) |
 | **Visits** | unique and returning visitors per domain, Cloudflare-style charts — no cookies, no bots, counted on the gateway from nginx logs |
 | **Vulnerabilities (CVE)** | scans the software in containers (PHP, Node, Python, nginx, databases… from image metadata) and app dependencies (composer.lock, package-lock.json, poetry.lock…) against OSV.dev, flags ones exploited in the wild (CISA KEV), alerts and a one-click fix (redeploy with a fresh image), hide the ones you don't care about — no API key |
@@ -377,10 +377,16 @@ Every minute the panel collects CPU, RAM and disk of each node and CPU/RAM of ev
 - **channels**: panel, webhook (JSON, optional HMAC signature in `X-Deployra-Signature`), Discord, Slack, Telegram, ntfy, Gotify,
   Pushover, email (SMTP); every channel has a **Test** button;
 - **rules**: node CPU / RAM / disk above a threshold for N minutes, node not responding, app RAM near its limit, app killed by OOM,
-  restart loop, uptime monitor down, failed deployment, app moved, new version — each rule has its own threshold, duration and channels.
+  restart loop, Docker not responding, container cut off from the network, VPN client offline (the bell next to a client), uptime monitor down, failed deployment, app moved, new version — each rule has its own threshold, duration and channels.
 
 Protection against overflow: the first deploy checks that the node has enough free RAM (the app's limit or 64 MB) and disk, and suggests
 a node with more room. The wizard shows free RAM next to every node; runtimes come with a default memory limit.
+
+A container that shares another container's network (a VPN with a torrent client, for example) loses it when that other one is
+recreated. The node notices this, and the **Fix** button on the node page attaches it again.
+
+**Proxy → Not working** lists the sites whose target does not respond, grouped by the reason ("nas is offline in the VPN"), so you can
+disable, archive or delete several at once.
 
 ## Minecraft
 

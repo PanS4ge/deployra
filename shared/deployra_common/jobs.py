@@ -37,6 +37,7 @@ class Job:
         self.code: str | None = None  # kod błędu (DPL-…, zob. errors.py)
         self.created = time.time()
         self.finished: float | None = None
+        self.archived = False  # schowane z listy zadań (log zostaje)
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._cond: asyncio.Condition | None = None

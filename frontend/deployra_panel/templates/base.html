@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/static/vendor/bootstrap-icons.min.css">
   <link rel="stylesheet" href="{{ asset("css/cosmos.css") }}">
   {% block head %}{% endblock %}
+  {% include "_timezone.html" %}
   <script>window.I18N = {{ JS_I18N() | tojson }};</script>
   <script src="/static/vendor/htmx.min.js"></script>
   <script src="/static/vendor/htmx-sse.min.js"></script>

@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "proxy/_tabs.html" %}
+<div id="down" hx-get="/proxy/down/list" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">
+  <div class="card card-body muted"><span class="row" style="gap: 8px"><span class="spin"></span>{{ t("down.checking") }}</span></div>
+</div>
+{% endblock %}

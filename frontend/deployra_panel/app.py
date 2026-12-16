@@ -19,7 +19,7 @@ from deployra_common.client import RemoteError
 from .config import Config
 from deployra_common import i18n as i18n_core
 
-from . import i18n
+from . import clock, i18n
 from .context import Panel
 from .deps import Forbidden, LoginRequired
 from .security import SESSION_COOKIE
@@ -102,6 +102,7 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
         path = request.url.path
         cookie_lang, accept = request.cookies.get(i18n.LANG_COOKIE), request.headers.get("accept-language")
         i18n_core.current.set(i18n.resolve(None, cookie_lang, panel.default_language, accept))
+        clock.current.set(clock.zone(request.cookies.get(clock.COOKIE)))
         if path.startswith("/static/") or path.startswith("/hooks/") or path == "/healthz" or path == "/favicon.ico":
             return await call_next(request)
 

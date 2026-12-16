@@ -133,6 +133,11 @@ class FakeAPI:
         self._files: dict[str, bytes] = {}
         self._exec_commands: dict[str, Any] = {}
         if demo:
+            vpn = self.create_container("qmcgaw/gluetun:v3", name="vpn", host_config={})["Id"]
+            self.start(vpn)
+            torrent = self.create_container("linuxserver/qbittorrent:latest", name="torrent", host_config={"network_mode": f"container:{vpn}"})["Id"]
+            self.start(torrent)
+            self.containers_[vpn]["started_at"] = "2026-10-11T08:00:00Z"  # właściciel sieci zrestartowany później — torrent jest odcięty
             for name, image, ports, labels in (
                 ("app-blog", "ghost:5-alpine", {"2368/tcp": 20001}, {"deployra.app": "blog"}),
                 ("nextcloud-app-1", "nextcloud:29-apache", {"80/tcp": 20002}, {"com.docker.compose.project": "nextcloud", "com.docker.compose.service": "app"}),
@@ -169,6 +174,7 @@ class FakeAPI:
                               for k, v in c["ports"].items()] if c["state"] == "running" else [],
                     "Labels": c["labels"], "Mounts": [],
                     "NetworkSettings": {"Networks": {"deployra": {"NetworkID": "net1"}}},
+                    "HostConfig": {"NetworkMode": c["host_config"].get("network_mode") or "default"},
                 }
             )  # fmt: skip
         return out
@@ -196,7 +202,7 @@ class FakeAPI:
         env = dict(item.split("=", 1) for item in config.get("Env") or [] if "=" in item)
         bindings = {k: int(v[0]["HostPort"]) for k, v in (host.get("PortBindings") or {}).items() if v and v[0].get("HostPort")}
         cid = self.create_container(config["Image"], command=config.get("Cmd"), name=name, environment=env, labels=config.get("Labels"),
-                                    host_config={"restart_policy": host.get("RestartPolicy")})["Id"]  # fmt: skip
+                                    host_config={"restart_policy": host.get("RestartPolicy"), "network_mode": host.get("NetworkMode")})["Id"]  # fmt: skip
         self.containers_[cid].update(ports=bindings, raw=config, networks=list(((config.get("NetworkingConfig") or {}).get("EndpointsConfig") or {})))
         return {"Id": cid}
 
@@ -240,6 +246,7 @@ class FakeAPI:
 
     def restart(self, cid: str) -> None:
         self.start(cid)
+        self._find(cid)["started_at"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() % 10**9:09d}Z"
 
     kill = stop
 
@@ -258,9 +265,10 @@ class FakeAPI:
                        "Cmd": c.get("command") or ["nginx", "-g", "daemon off;"], "Entrypoint": None,
                        "ExposedPorts": {k: {} for k in c["ports"]}},
             "RestartCount": c.get("restarts", 0),
-            "State": {"Status": c["state"], "Running": running, "Restarting": False, "StartedAt": "2026-10-10T08:00:00Z",
+            "State": {"Status": c["state"], "Running": running, "Restarting": False, "StartedAt": c.get("started_at") or "2026-10-10T08:00:00Z",
                       "OOMKilled": c.get("oom", False), "FinishedAt": "2026-10-10T09:00:00Z" if c.get("oom") else "0001-01-01T00:00:00Z"},
-            "HostConfig": {"RestartPolicy": c["host_config"].get("restart_policy") or {"Name": "unless-stopped"},
+            "HostConfig": {"NetworkMode": c["host_config"].get("network_mode") or "default",
+                           "RestartPolicy": c["host_config"].get("restart_policy") or {"Name": "unless-stopped"},
                            "Memory": _bytes(c["host_config"].get("mem_limit")),
                            "PortBindings": {k: [{"HostIp": "", "HostPort": str(v)}] for k, v in c["ports"].items()}},
             "NetworkSettings": {"Networks": {"deployra": {"IPAddress": "172.30.0.5"}},

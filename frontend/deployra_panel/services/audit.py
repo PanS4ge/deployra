@@ -14,6 +14,8 @@ import secrets
 import time
 from typing import Any
 
+from .. import clock
+
 SKIP_PREFIXES = ("/auth/forward", "/hooks/", "/minecraft/bridge/", "/static/", "/language", "/notifications")
 DEFAULT_DAYS = 90
 
@@ -75,7 +77,7 @@ def to_csv(rows: list[dict]) -> str:
     writer = csv.writer(out)
     writer.writerow(["time", "user", "ip", "action", "target", "ok", "method", "path", "status", "details"])
     for r in rows:
-        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["at"]))
+        stamp = clock.local(r["at"]).strftime("%Y-%m-%d %H:%M:%S")
         writer.writerow([stamp, r["user_email"], r["ip"], r["action"], r["target"], r["ok"], r.get("method") or "", r.get("path") or "",
                          r.get("status") or "", r.get("details") or ""])  # fmt: skip
     return out.getvalue()

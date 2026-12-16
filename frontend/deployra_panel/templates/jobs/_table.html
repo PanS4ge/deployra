@@ -1,5 +1,5 @@
 {% set running = jobs | rejectattr("done") | list %}
-<div id="jobs-table" {% if running %}hx-get="/jobs/table" hx-trigger="every 3s [!document.hidden]" hx-swap="outerHTML"{% endif %}>
+<div id="jobs-table" {% if running %}hx-get="/jobs/table{{ '?archived=1' if archived }}" hx-trigger="every 3s [!document.hidden]" hx-swap="outerHTML"{% endif %}>
   <div class="table-wrap">
   <table class="table">
     <thead><tr><th>{{ t("jobs.col_job") }}</th><th>{{ t("jobs.col_kind") }}</th><th>{{ t("common.state") }}</th><th>{{ t("jobs.col_start") }}</th><th>{{ t("jobs.col_time") }}</th></tr></thead>

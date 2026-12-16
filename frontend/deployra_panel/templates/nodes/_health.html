@@ -1,0 +1,13 @@
+{# Kłopoty węzła z ostatniego odczytu: zacięty Docker i kontenery odcięte od sieci. Wymaga: node, stuck, cut_off #}
+{% if stuck %}
+<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div><b>{{ t("health.docker_title") }}</b><div class="small">{{ t("health.docker_text") }} <code>systemctl restart docker</code></div></div></div>
+{% endif %}
+{% for c in cut_off or [] %}
+<div class="callout err">
+  <i class="bi bi-plug"></i>
+  <div style="flex: 1; min-width: 0"><b>{{ t("health.cut_title", name=c.name) }}</b><div class="small">{{ t("health.cut_" ~ c.reason, owner=c.owner or "?") }}</div></div>
+  {% if c.reason != "stopped" and has(user, P.ALLOW_MODIFY_DOCKERS) %}
+  <button class="btn sm primary" hx-post="/nodes/{{ node.id }}/containers/{{ c.name }}/reattach" hx-swap="none"><span class="spin"></span><i class="bi bi-wrench-adjustable"></i> {{ t("health.repair") }}</button>
+  {% endif %}
+</div>
+{% endfor %}

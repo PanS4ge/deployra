@@ -157,7 +157,7 @@ def test_crash_loop_detection(admin):
 
     # 1. Kontener w stanie restarting
     panel.node_client = lambda n: MockClient([
-        {"Id": "c1234567890ab", "Names": ["/broken-app"], "State": "restarting"}
+        {"id": "c1234567890ab", "name": "broken-app", "state": "restarting"}
     ])
     asyncio.run(watch.crash_loops(panel))
     assert len(_firing(panel, "container_crash_loop")) == 1

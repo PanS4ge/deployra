@@ -199,7 +199,8 @@
       "handover_commit": "Przełączenie {name} na nową wersję",
       "handover_abort": "Wycofanie wdrożenia {name}",
       "inplace": "Aktualizacja {name} w miejscu",
-      "hostnet": "Bramka na sieci hosta"
+      "hostnet": "Bramka na sieci hosta",
+      "reattach": "Podłączenie {name} do sieci"
     },
     "join_rejected": "bramka odrzuciła dołączenie ({code}): {error}",
     "log": {
@@ -223,7 +224,8 @@
       "tunnel_down": "Tunel nie wstał — API słucha na wszystkich interfejsach (chronione podpisem)",
       "tunnel_up": "Tunel {iface} działa: {address} ↔ {hub}",
       "update_requested": "Zlecono aktualizację węzła do {version} ({mode})",
-      "waiting_pair": "Węzeł czeka na sparowanie z panelem Deployry."
+      "waiting_pair": "Węzeł czeka na sparowanie z panelem Deployry.",
+      "stack_image": "Plik stacka {stack}: wersja poprawiona na działającą ({image})"
     },
     "logs": {
       "bad_query": "Wzorzec może mieć najwyżej {max} znaków",
@@ -329,7 +331,8 @@
       "system": "{name} to kontener Deployry — aktualizuje go aktualizator Deployry (Ustawienia → Aktualizacje)",
       "no_container": "Nie ma kontenera {name}",
       "done": "✔ {name} działa na {image}",
-      "same_image": "✔ {name} już działa na {image} (obraz bez zmian)"
+      "same_image": "✔ {name} już działa na {image} (obraz bez zmian)",
+      "stack_fixed": "W pliku stacka „{stack}” też jest już obraz {image}"
     },
     "lan": {
       "bad_subnet": "zła podsieć {subnet}: tylko IPv4, co najmniej /8, poza siecią tunelu",
@@ -361,6 +364,17 @@
       "not_app": "{name} nie jest aplikacją Deployry",
       "in_use": "{name} używa teraz {used} MB, więc limit nie może być niższy",
       "unsupported": "Docker na tym węźle nie pozwala zmieniać limitu RAM (częste w LXC)"
+    },
+    "netns": {
+      "own_network": "{name} ma własną sieć, nie ma czego naprawiać",
+      "is_node": "{name} to węzeł Deployry, nie może zrestartować sam siebie. Zrób to na serwerze: docker restart {name}",
+      "no_owner": "{name} korzystał z sieci kontenera {owner}, którego już nie ma. Uruchom go pod tą samą nazwą albo wdróż stack ponownie",
+      "owner_stopped": "Kontener {owner} nie działa, a {name} korzysta z jego sieci. Uruchom najpierw {owner}",
+      "restarting": "Restartuję {name}, żeby wrócił do sieci kontenera {owner}",
+      "recreating": "Kontener {owner} powstał na nowo, więc odtwarzam {name} w jego sieci",
+      "restoring": "Nie udało się. Przywracam poprzedni kontener {name} (zatrzymany)",
+      "failed": "{name} nie wstał",
+      "done": "{name} znów korzysta z sieci kontenera {owner}"
     }
   },
   "srv": {

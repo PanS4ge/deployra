@@ -1,3 +1,10 @@
+{% if retry %}
+<div class="card-body"><div class="callout warn">
+  <i class="bi bi-arrow-counterclockwise"></i>
+  <div style="flex: 1; min-width: 0"><b>{{ t("updates.retry_title", count=retry | length) }}</b><div class="small">{{ retry | map(attribute="name") | join(", ") }}. {{ t("updates.retry_hint") }}</div></div>
+  {% if not pending %}<button class="btn sm primary" hx-post="/settings/updates/start" hx-vals="{{ {'target': target, 'only': retry | map(attribute='key') | join(',')} | jsonattr }}" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-counterclockwise"></i> {{ t("updates.retry") }}</button>{% endif %}
+</div></div>
+{% endif %}
 <div class="table-wrap">
   <table class="table">
     <thead><tr><th>{{ t("updates.col_component") }}</th><th>{{ t("upd.comp_address") }}</th><th>{{ t("updates.col_version") }}</th><th>{{ t("updates.col_updater") }}</th><th>{{ t("common.state") }}</th><th></th></tr></thead>

@@ -9,6 +9,7 @@
     <div>
       <label class="label">{{ t("backup.db_cron") }}</label>
       <input class="input" type="text" name="cron" value="0 3 * * *" placeholder="0 3 * * *" required>
+      <div class="hint">{{ t("time.cron_clock", now=server_now()) }}</div>
     </div>
   </div>
   <div class="grid grid-2">

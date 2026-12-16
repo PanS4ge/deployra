@@ -10,9 +10,10 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from deployra_common.jobs import Job
 
 from ..context import Panel, get_panel
-from ..deps import current_user
+from ..deps import current_user, require
 from ..i18n import t
-from ..web import render
+from ..permissions import Permission
+from ..web import redirect, render
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
@@ -50,14 +51,31 @@ def _job(job_id: str, panel: Panel = Depends(get_panel)) -> Job:
     return job
 
 
+def _listing(panel: Panel, archived: bool) -> dict:
+    """Lista zadań albo archiwum + liczby do przycisków."""
+    everything = panel.jobs.list()
+    return {"jobs": [j for j in everything if j.archived == archived], "archived": archived,
+            "failed": sum(j.status == "error" and not j.archived for j in everything), "in_archive": sum(j.archived for j in everything)}  # fmt: skip
+
+
 @router.get("/jobs")
-def jobs(request: Request, panel: Panel = Depends(get_panel)):
-    return render(request, "jobs/list.html", title=t("nav.jobs"), jobs=panel.jobs.list())
+def jobs(request: Request, archived: bool = False, panel: Panel = Depends(get_panel)):
+    return render(request, "jobs/list.html", title=t("jobs.archive") if archived else t("nav.jobs"), **_listing(panel, archived))
 
 
 @router.get("/jobs/table")
-def jobs_table(request: Request, panel: Panel = Depends(get_panel)):
-    return render(request, "jobs/_table.html", jobs=panel.jobs.list())
+def jobs_table(request: Request, archived: bool = False, panel: Panel = Depends(get_panel)):
+    return render(request, "jobs/_table.html", **_listing(panel, archived))
+
+
+@router.post("/jobs/archive-failed", dependencies=[Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))])
+def archive_failed(request: Request, panel: Panel = Depends(get_panel)):
+    return redirect(request, "/jobs", t("jobs.archived_count", count=panel.jobs.archive_failed()))
+
+
+@router.post("/jobs/restore-archived", dependencies=[Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))])
+def restore_archived(request: Request, panel: Panel = Depends(get_panel)):
+    return redirect(request, "/jobs", t("jobs.restored_count", count=panel.jobs.restore_archived()))
 
 
 @router.get("/jobs/{job_id}")

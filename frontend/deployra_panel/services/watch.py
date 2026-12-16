@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import zlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -208,13 +209,13 @@ async def crash_loops(panel: Any) -> None:
             continue
 
         for c in containers or []:
-            cid = str(c.get("Id", ""))[:12]
+            cid = str(c.get("id") or c.get("Id") or "")[:12]
             if not cid:
                 continue
-            name = (c.get("Names") or [""])[0].lstrip("/") or cid
-            target_id = abs(hash(f"{node['id']}:{cid}")) % 100000000
+            name = c.get("name") or (c.get("Names") or [""])[0].lstrip("/") or cid
+            target_id = zlib.crc32(f"{node['id']}:{name}".encode()) & 0x7FFFFFFF  # stałe między restartami panelu, inaczej niż hash()
             full_name = f"{node['name']} · {name}"
-            state = c.get("State") or ""
+            state = c.get("state") or c.get("State") or ""
             is_restarting = False
             if isinstance(state, str):
                 is_restarting = state.lower() == "restarting"
@@ -242,11 +243,17 @@ async def auto_certificates(panel: Any) -> None:
         logger.info(f"certyfikaty (auto): {line}")
 
 
+async def archive_jobs(panel: Any) -> None:
+    count = panel.jobs.auto_archive()
+    if count:
+        logger.info(f"zadania: {count} starych błędów przeniesiono do archiwum")
+
+
 async def tick(panel: Any, hourly: bool) -> None:
     from .migrate import sweep_leftovers
-    from .wireguard import expire_tick as wireguard_expiry
+    from .wireguard import expire_tick as wireguard_expiry, watch_tick as wireguard_clients
 
-    for check in ([gateways, panel_backup, crash_loops, wireguard_expiry] + ([certificates, auto_certificates, sweep_leftovers] if hourly else [])):
+    for check in ([gateways, panel_backup, crash_loops, wireguard_expiry, wireguard_clients] + ([archive_jobs, certificates, auto_certificates, sweep_leftovers] if hourly else [])):
         try:
             await check(panel)
         except Exception as exc:  # noqa: BLE001 — jedna kontrola nie zatrzymuje pozostałych

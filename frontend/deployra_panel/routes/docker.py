@@ -19,14 +19,14 @@ from pydantic import ValidationError
 
 from deployra_common import container_profiles
 from deployra_common.client import RemoteError, SignedClient
-from deployra_common.jobs import Job
+from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import ContainerSpec, NetworkSpec, PortMap, StackSpec, VolumeMount, VolumeSpec
 
 from ..context import Panel, get_panel
 from ..deps import current_user, node_or_404, require, require_any
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import ram_balance, relay
+from ..services import ram_balance, relay, resources
 from ..web import host_access_denied, redirect, render, templates, toast, toast_headers
 from .jobs import line_html
 
@@ -80,8 +80,12 @@ def _errors(exc: ValidationError) -> str:
 
 @router.get("/nodes/{node_id}/containers")
 async def containers(request: Request, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel)):
-    items = await _client(panel, node).get(_p("/api/containers", ep))
+    health = resources.health(node["id"]) if ep == "local" else {"stuck": False, "cut_off": []}
+    # zacięty Docker: lista i tak by nie przyszła, a strona czekałaby na nią do limitu czasu
+    items = [] if health["stuck"] else await _client(panel, node).get(_p("/api/containers", ep))
+    cut = {str(c["id"])[:12] for c in health["cut_off"]}
     for c in items or []:
+        c["cut_off"] = c.get("short_id") in cut
         c["profile"] = container_profiles.detect_profile(c.get("image", ""), ports=c.get("ports"))
     from ..services import uptime
 
@@ -96,7 +100,8 @@ async def containers(request: Request, node: dict = Depends(node_or_404), ep: st
             except (ValueError, TypeError):
                 pass
     template = "nodes/_containers_table.html" if request.headers.get("HX-Target") == "containers" else "nodes/containers.html"
-    return render(request, template, title=f"{node['name']} · {t('containers.crumb')}", node=node, tab="containers", items=items, monitors=monitors, proxy_map=proxy_map)
+    return render(request, template, title=f"{node['name']} · {t('containers.crumb')}", node=node, tab="containers", items=items, monitors=monitors, proxy_map=proxy_map,
+                  **health)  # fmt: skip
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/action/{action}")
@@ -139,6 +144,28 @@ async def container_action(request: Request, cid: str, action: str, node: dict =
                     panel.db.update("monitors", monitor["id"], status="unknown")
 
     return toast(t("msg.container_" + action) if action in known else action, extra={"containers-changed": True})
+
+
+@router.post("/nodes/{node_id}/containers/{cid}/reattach")
+async def container_reattach(request: Request, cid: str, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                             user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
+    """„Napraw” przy kontenerze odciętym od sieci: węzeł restartuje go albo odtwarza w sieci nowego właściciela."""
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", cid):
+        raise HTTPException(404, cid)
+    client = _client(panel, node)
+
+    async def work(job: Job) -> Any:
+        try:
+            started = await client.post(f"/api/containers/{cid}/reattach", json={})
+        except RemoteError as exc:
+            old = exc.status == 404 and exc.detail == "Not Found"  # brak ścieżki; nieznany kontener ma własny opis
+            raise JobFailed(t("health.node_too_old") if old else str(exc.detail)) from exc
+        result = await relay.follow_remote_job(client, started["job"]["id"], job)
+        resources.forget_cut_off(node["id"], cid)
+        return result
+
+    job = panel.jobs.start("container", t("health.job", name=cid, node=node["name"]), work)
+    return redirect(request, f"/jobs/{job.id}")
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/remove")

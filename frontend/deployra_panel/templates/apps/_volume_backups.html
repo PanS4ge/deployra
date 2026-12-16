@@ -6,7 +6,7 @@
   {% endif %}
 </div>
 <form class="card-body form-grid" hx-post="/apps/{{ app.id }}/volume-backups" hx-swap="none">
-  <div class="field"><label>{{ t("vbackup.cron") }}</label><input class="input mono" name="cron" value="{{ sched.cron if sched else '0 3 * * *' }}" required></div>
+  <div class="field"><label>{{ t("vbackup.cron") }}</label><input class="input mono" name="cron" value="{{ sched.cron if sched else '0 3 * * *' }}" required><div class="hint">{{ t("time.cron_clock", now=server_now()) }}</div></div>
   <div class="field"><label>{{ t("vbackup.retention") }}</label><input class="input" name="retention" type="number" min="1" max="365" value="{{ sched.retention if sched else 7 }}"></div>
   <label class="check"><input type="checkbox" name="stop_app" value="1" {{ "checked" if sched and sched.stop_app }}><span class="sw"></span><span>{{ t("vbackup.stop_app") }}</span></label>
   <label class="check"><input type="checkbox" name="enabled" value="1" {{ "checked" if not sched or sched.enabled }}><span class="sw"></span><span>{{ t("vbackup.enabled") }}</span></label>

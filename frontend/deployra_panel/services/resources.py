@@ -62,21 +62,47 @@ def apply_limits(node: dict[str, Any], host: dict[str, Any] | None, containers: 
 
 async def fetch(panel: Any, node: dict[str, Any]) -> dict[str, Any] | None:
     client = panel.node_client(node)
-    usage = None
+    usage, docker = None, {"ok": True}
     try:
         usage = await asyncio.wait_for(client.get("/api/usage"), timeout=20)
     except RemoteError as exc:
-        if exc.status != 404:
+        if exc.status >= 500:  # węzeł sprzed 4.0.2: Docker nie działa → błąd całej odpowiedzi
+            docker = {"ok": False, "error": str(exc.detail)[:300]}
+        elif exc.status != 404:
             return None
-    except (httpx.HTTPError, asyncio.TimeoutError, OSError):
+    except (httpx.TimeoutException, asyncio.TimeoutError):  # węzeł sprzed 4.0.2 wisi razem z Dockerem, a sam działa
+        docker = {"ok": False, "error": "timeout"}
+    except (httpx.HTTPError, OSError):
         return None
     if usage is None:
-        try:  # starszy węzeł bez /api/usage — same zasoby hosta
-            usage = {"host": await asyncio.wait_for(client.get("/api/vitals"), timeout=10), "apps": {}, "containers": []}
+        try:  # same zasoby hosta: starszy węzeł bez /api/usage albo Docker, który nie odpowiada
+            usage = {"host": await asyncio.wait_for(client.get("/api/vitals"), timeout=10), "apps": {}, "containers": [], "docker": docker}
         except (RemoteError, httpx.HTTPError, asyncio.TimeoutError, OSError):
             return None
     usage["host"] = apply_limits(node, usage.get("host"), usage.get("containers") or [])
     return usage
+
+
+def docker_stuck(usage: dict[str, Any] | None) -> bool:
+    return bool(usage) and (usage.get("docker") or {}).get("ok") is False
+
+
+def recent(node_id: int, max_age: float = 180) -> dict[str, Any]:
+    cached = LATEST.get(node_id) or {}
+    return cached if time.time() - cached.get("ts", 0) <= max_age else {}
+
+
+def health(node_id: int) -> dict[str, Any]:
+    """Kłopoty z ostatniego odczytu: `stuck` (Docker nie odpowiada) i `cut_off` (kontenery odcięte od sieci)."""
+    latest = recent(node_id)
+    return {"stuck": docker_stuck(latest), "cut_off": latest.get("cut_off") or []}
+
+
+def forget_cut_off(node_id: int, name: str) -> None:
+    """Po udanej naprawie — zanim przyjdzie następny odczyt."""
+    latest = LATEST.get(node_id)
+    if latest and latest.get("cut_off"):
+        latest["cut_off"] = [c for c in latest["cut_off"] if name not in (c.get("name"), c.get("id"), str(c.get("id"))[:12])]
 
 
 def app_usage(app: dict[str, Any]) -> dict[str, Any] | None:
@@ -153,7 +179,8 @@ async def tick(panel: Any, tracker: alerts.Tracker) -> None:
             from . import ram_balance
 
             try:
-                await ram_balance.tick(panel, node, usage, apps, ts)
+                if not docker_stuck(usage):  # pusta lista kontenerów to brak danych, a nie puste miejsce do podziału
+                    await ram_balance.tick(panel, node, usage, apps, ts)
             except Exception as exc:  # noqa: BLE001 — podział RAM-u nie może zatrzymać alertów
                 logger.error(f"RAM {node['name']}: {type(exc).__name__}: {exc}")
         fired = await alerts.evaluate_node(panel, tracker, node, usage, apps, ts)
@@ -201,7 +228,7 @@ async def current(panel: Any, node: dict[str, Any], max_age: float = 90) -> dict
 def container_counts(node_id: int, max_age: float = 180) -> dict[str, int] | None:
     """Kontenery węzła z ostatniego odczytu /api/usage: {running, total} albo None, gdy brak świeżych danych."""
     cached = LATEST.get(node_id)
-    if not cached or time.time() - cached.get("ts", 0) > max_age or "containers" not in cached:
+    if not cached or time.time() - cached.get("ts", 0) > max_age or "containers" not in cached or docker_stuck(cached):
         return None
     containers = cached.get("containers") or []
     return {"running": sum(c.get("state") == "running" for c in containers), "total": len(containers)}
@@ -235,6 +262,8 @@ async def better_nodes(panel: Any, exclude: int, need_mb: int) -> list[tuple[dic
     out = []
     for node in panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired' AND id != ?", [exclude]):
         usage = await current(panel, node)
+        if docker_stuck(usage):
+            continue
         free = free_mb((usage or {}).get("host") or {})
         disk = ((usage or {}).get("host") or {}).get("disk") or 0
         if free is not None and free - need_mb >= MIN_FREE_MB and disk < DISK_FULL:
@@ -247,11 +276,14 @@ async def capacity_problem(panel: Any, node: dict[str, Any], memory_mb: int | No
     usage = await current(panel, node, max_age=30)
     host = (usage or {}).get("host") or {}
     free = free_mb(host)
-    if free is None:
+    stuck = docker_stuck(usage)
+    if free is None and not stuck:
         return None  # nie wiemy — nie blokujemy
     need = memory_mb or MIN_FREE_MB
     problem = None
-    if (host.get("disk") or 0) >= DISK_FULL:
+    if stuck:
+        problem = t("res.docker_stuck", node=node["name"])
+    elif (host.get("disk") or 0) >= DISK_FULL:
         problem = t("res.disk_full", node=node["name"], disk=round(host["disk"]))
     elif free < need:
         problem = t("res.no_memory", node=node["name"], free=free, need=need)

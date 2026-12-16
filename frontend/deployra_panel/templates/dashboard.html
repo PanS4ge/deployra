@@ -11,6 +11,7 @@
       <span><b>{{ t("alerts.title." ~ a.rule, name=a.target_name) }}</b> <span class="muted">{{ a.message }}</span></span>
       <span class="row" style="gap: 6px">
         <span class="muted nowrap">{{ a.started_at | ago }}</span>
+        {% if a.target_kind.startswith("container:") %}<a class="btn xs" href="/nodes/{{ a.target_kind.split(':')[1] }}/containers">{{ t("health.open") }}</a>{% endif %}
         <button class="btn xs ghost" hx-post="/alerts/{{ a.id }}/ignore" hx-swap="none" title="{{ t('alerts.ignore') }}"><i class="bi bi-bell-slash"></i></button>
       </span>
     </div>

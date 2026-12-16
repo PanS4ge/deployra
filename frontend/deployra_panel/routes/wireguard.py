@@ -11,6 +11,7 @@ from fastapi.responses import PlainTextResponse, Response
 
 from deployra_common import wg
 
+from .. import clock
 from ..context import Panel, get_panel
 from ..db import now
 from ..deps import current_user, require
@@ -46,7 +47,8 @@ def _date(value: str) -> float | None:
         day = datetime.strptime(value[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
     except ValueError:
         raise ValueError(t("wg.bad_date")) from None
-    return day.timestamp() + 86399
+    at = day.timestamp() + 86399
+    return at if at < clock.FOREVER else None
 
 
 def _list(value: str) -> list[str] | None:
@@ -88,7 +90,7 @@ async def show(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     peers = {p["public_key"]: p for p in (live or {}).get("peers", [])}
     rows = wireguard.clients(panel, sid)
     return render(request, "wireguard/server.html", title=f"WireGuard · {srv['name']}", srv=srv, live=live, peers=peers,
-                  clients=rows, gateways=panel.gateways(), shared=shared, now=time.time(),
+                  clients=rows, gateways=panel.gateways(), shared=shared, now=time.time(), forever=clock.FOREVER,
                   day=lambda ts: datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d"),
                   online=sum(1 for p in peers.values() if p.get("online")))  # fmt: skip
 
@@ -202,6 +204,15 @@ async def toggle_client(request: Request, sid: int, cid: int, panel: Panel = Dep
     error = await wireguard.sync_if_active(panel, srv)
     return redirect(request, f"/wireguard/{sid}", (t("wg.client_disabled") if c["enabled"] else t("wg.client_enabled"))
                     if not error else t("wg.sync_failed", error=error))  # fmt: skip
+
+
+@router.post("/wireguard/{sid}/clients/{cid}/watch")
+async def watch_client(request: Request, sid: int, cid: int, panel: Panel = Depends(get_panel)):
+    """Alert, gdy ten klient zniknie — osobno dla każdego, bo telefony rozłączają się same."""
+    c = _client(panel, _server(panel, sid), cid)
+    panel.db.update("wg_clients", cid, watch=0 if c["watch"] else 1)
+    await wireguard.watch_tick(panel)  # wyłączenie od razu zamyka trwający alert
+    return redirect(request, f"/wireguard/{sid}", t("wg.watch_disabled" if c["watch"] else "wg.watch_enabled", name=c["name"]))
 
 
 @router.post("/wireguard/{sid}/clients/{cid}/expires")

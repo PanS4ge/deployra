@@ -92,7 +92,10 @@
       "cert_expiring": "Certyfikat odnowiony",
       "gateway_offline": "Bramka znów odpowiada",
       "tunnel_peer_offline": "Bramka brzegowa znów połączona",
-      "container_crash_loop": "Kontener ustabilizowany / przestał restartować"
+      "container_crash_loop": "Kontener ustabilizowany / przestał restartować",
+      "node_docker": "Docker znów odpowiada",
+      "container_cut_off": "Kontener znów ma sieć",
+      "wg_client_offline": "Klient znów połączony"
     },
     "resolved": "minął",
     "resolved_title": "{name}: wróciło do normy",
@@ -121,7 +124,10 @@
       "gateway_offline": "Bramka nie odpowiada",
       "tunnel_peer_offline": "Bramka brzegowa bez połączenia z hubem",
       "volume_backup_failed": "Kopia wolumenów nie wyszła",
-      "container_crash_loop": "Kontener: pętla awarii (CrashLoop)"
+      "container_crash_loop": "Kontener: pętla awarii (CrashLoop)",
+      "node_docker": "Docker na węźle nie odpowiada",
+      "container_cut_off": "Kontener odcięty od sieci",
+      "wg_client_offline": "Klient WireGuard zniknął (włączasz dzwonkiem przy kliencie)"
     },
     "rule_column": "Reguła",
     "rules": "Reguły",
@@ -140,7 +146,10 @@
       "task_failed": "Status: {status}\n{output}",
       "gateway_offline": "API bramki nie odpowiada od ponad {minutes} min.",
       "tunnel_peer_offline": "Bramka brzegowa nie zrobiła handshake'u WireGuard z hubem od ponad {minutes} min — strony przez nią mogą nie działać.",
-      "container_crash_loop": "Kontener {name} znajduje się w pętli awarii (stan restarting). Sprawdź logi kontenera."
+      "container_crash_loop": "Kontener {name} znajduje się w pętli awarii (stan restarting). Sprawdź logi kontenera.",
+      "node_docker": "Węzeł działa, ale jego Docker milczy ({error}). Zrestartuj Dockera na serwerze.",
+      "container_cut_off": "Kontener działa, ale stracił sieć, bo kontener {owner}, z którym ją dzieli, zrestartował się. Kliknij „Napraw” na liście kontenerów.",
+      "wg_client_offline": "Offline od {minutes} min (serwer {server}, adres {ip})"
     },
     "threshold": "Próg",
     "title": {
@@ -167,7 +176,10 @@
       "gateway_offline": "{name}: bramka nie odpowiada",
       "tunnel_peer_offline": "{name}: brak połączenia z hubem",
       "volume_backup_failed": "{name}: kopia wolumenów nie wyszła",
-      "container_crash_loop": "{name}: pętla awarii (CrashLoop)"
+      "container_crash_loop": "{name}: pętla awarii (CrashLoop)",
+      "node_docker": "{name}: Docker nie odpowiada",
+      "container_cut_off": "{name}: odcięty od sieci",
+      "wg_client_offline": "{name}: rozłączony z VPN"
     }
   },
   "analytics": {
@@ -869,7 +881,17 @@
     "title_pull": "Pobieranie {image} na {node}",
     "title_remove": "Usuwanie {name}",
     "title_stack": "Stack {name} na {node}",
-    "title_stack_remove": "Usuwanie stacka {name}"
+    "title_stack_remove": "Usuwanie stacka {name}",
+    "archive": "Archiwum",
+    "archive_failed": "Archiwizuj wszystkie z błędem",
+    "restore": "Przywróć wszystkie",
+    "archive_empty": "Archiwum jest puste",
+    "archived_count": "Zarchiwizowane zadania: {count}",
+    "restored_count": "Przywrócone zadania: {count}",
+    "auto_archive": "Archiwizuj stare błędy",
+    "auto_archive_hint": "Zadania z błędem same znikają z listy. Log zostaje w archiwum zadań.",
+    "auto_archive_after": "po {days} dn.",
+    "auto_archive_never": "nigdy"
   },
   "js": {
     "app_name_required": "Podaj nazwę aplikacji",
@@ -1454,24 +1476,21 @@
     "target": "Cel",
     "visitors_30d": "Odwiedzający (30 dni)",
     "hide_down": "Ukryj nieodpowiadające",
-    "down_label": "Nieodpowiadające:",
     "archive": "Archiwizuj",
     "restore": "Przywróć z archiwum",
-    "archive_down_confirm": "Zarchiwizować wszystkie hosty, których cel nie odpowiada? Zostaną wyłączone i schowane — przywrócisz je z archiwum.",
-    "delete_down_confirm": "Usunąć wszystkie hosty, których cel nie odpowiada? Hosty aplikacji zostają (usuwa się je razem z aplikacją).",
     "back_active": "Aktywne",
     "archive_view": "Archiwum ({count})",
     "passthrough_hint": "Ruch idzie z bramki dalej przez tunel do innego serwera",
     "via": "przez {name}",
     "via_tunnel": "tunel",
-    "none_down": "Wszystkie hosty odpowiadają",
     "all_gateways": "Wszystkie bramki (domyślnie)",
     "select_gateway": "Bramka wejściowa (proxy)",
     "select_gateway_hint": "Wybierz konkretną bramkę proxy lub pozostaw wszystkie.",
     "archived_n": "Zarchiwizowano hostów: {count}.",
     "deleted_n": "Usunięto hostów: {count}.",
     "archived_one": "Zarchiwizowano {name}.",
-    "restored": "Przywrócono {name}."
+    "restored": "Przywrócono {name}.",
+    "tab_down": "Nie działają"
   },
   "res": {
     "app_usage": "Zużycie zasobów",
@@ -1489,7 +1508,8 @@
     "node_room": "{mb} MB wolnego RAM-u, działające kontenery: {count}",
     "node_unknown": "brak świeżych danych",
     "best": "Polecany",
-    "best_hint": "Najwięcej miejsca: wolny RAM i liczba kontenerów"
+    "best_hint": "Najwięcej miejsca: wolny RAM i liczba kontenerów",
+    "docker_stuck": "Docker na węźle {node} nie odpowiada."
   },
   "rps": {
     "draw": "remis",
@@ -1810,7 +1830,8 @@
   "time": {
     "ago": "{value} temu",
     "in": "za {value}",
-    "never": "nigdy"
+    "never": "nigdy",
+    "cron_clock": "Godziny według zegara serwera, teraz {now}"
   },
   "traffic": {
     "all_clear": "Spokój — nic podejrzanego w ostatnich minutach.",
@@ -1933,7 +1954,7 @@
     "offline": "brak połączenia ze źródłem wydań",
     "panel_not_replaced": "✖ Panel: aktualizator skończył, ale panel nadal działa w wersji {version}",
     "panel_requested": "Panel: {current} → {version}. Na końcu kontener panelu zostanie podmieniony — odśwież stronę za minutę.",
-    "panel_stays": "Panel zostaje w obecnej wersji, bo nie wszystko się udało.",
+    "panel_stays": "Panel zostaje w obecnej wersji, bo miał go podmienić węzeł {node}, a z nim się nie udało.",
     "rate_limited": "GitHub ograniczył liczbę zapytań — spróbuję później",
     "restarting": "{name}: restartuje się…",
     "running_version": "✔ {name}: działa w wersji {version}",
@@ -1960,7 +1981,11 @@
     "comp_ingress": "Wejście · {node}",
     "comp_static": "Strony statyczne · {node}",
     "service_current": "{name}: obraz {image} jest aktualny — kontener bez zmian",
-    "service_refreshed": "{name}: pobrano nowszy obraz {image}, kontener odtworzony"
+    "service_refreshed": "{name}: pobrano nowszy obraz {image}, kontener odtworzony",
+    "panel_goes_on": "Panel aktualizuje się mimo to. Do ponowienia później: {names}",
+    "skip_stuck": "⚠ {name}: Docker nie odpowiada, pomijam. Zrestartuj go na serwerze i ponów",
+    "notify_partial": "Panel zaktualizowany do {version}. Do ponowienia: {names}",
+    "retry_note": "⚠ Do ponowienia w Ustawienia → Aktualizacje: {names}"
   },
   "updater": {
     "bad_version": "nieprawidłowy numer wersji",
@@ -2021,7 +2046,7 @@
     "no_updater_hint": "Zaktualizuj raz ręcznie; od 1.3.0 panel i bramkę podmienia węzeł Deployry z tej samej maszyny",
     "none": "brak",
     "older": "starsza",
-    "order_hint": "Aktualizacja idzie w tle: najpierw węzły, potem bramka, na końcu panel.",
+    "order_hint": "Aktualizacja idzie w tle: najpierw węzły, potem bramka, na końcu panel. Węzeł, z którym się nie uda, trafi na listę do ponowienia.",
     "preview": "Podgląd",
     "release": "Wydanie",
     "released": "wydana {date}",
@@ -2056,7 +2081,10 @@
     "refresh": "Odśwież obraz",
     "confirm_refresh": "Odświeżyć obraz {image} dla „{name}”? Kontener powstanie od nowa tylko, gdy obraz się zmienił (chwila przerwy).",
     "newer_local": "nowszy obraz pobrany",
-    "newer_local_hint": "Na węźle jest już nowszy obraz z tym tagiem — odśwież, aby go użyć."
+    "newer_local_hint": "Na węźle jest już nowszy obraz z tym tagiem — odśwież, aby go użyć.",
+    "retry_title": "Do ponowienia: {count}",
+    "retry": "Ponów",
+    "retry_hint": "Zostały w starej wersji, bo nie odpowiadały albo aktualizacja się nie udała."
   },
   "uptime": {
     "changed": "zmiana {ago}",
@@ -3078,7 +3106,14 @@
     "net_log_done": "✔ Serwer WireGuard działa w Deployrze. {owner} jest zatrzymany — usuń go, gdy wszystko sprawdzisz.",
     "net_failed": "Bramka nie zgłosiła działającego serwera. Węzeł sam przywraca poprzedni stan, gdy klienci nie wrócą — szczegóły są w logu deployra-backend na tym węźle.",
     "node_text": "Serwer bez internetu albo bez publicznego IP może być węzłem Deployry: łączy się tym VPN-em, a domeny trafiają do niego przez bramkę.",
-    "node_button": "Dodaj taki węzeł"
+    "node_button": "Dodaj taki węzeł",
+    "set_expiry": "Ustaw datę wygaśnięcia",
+    "never_expires": "Nie wygasa",
+    "watch_on": "Alert włączony: dostaniesz powiadomienie, gdy klient zniknie",
+    "watch_off": "Włącz alert, gdy klient zniknie",
+    "watch_hint": "Dzwonek włącza alert, gdy klient zniknie na dłużej. Sprawdza się przy serwerach i komputerach połączonych na stałe; telefon rozłącza się sam. Czas i kanały:",
+    "watch_enabled": "Alert dla {name} włączony",
+    "watch_disabled": "Alert dla {name} wyłączony"
   },
   "ai": {
     "title": "Asystent AI",
@@ -3427,5 +3462,51 @@
     "not_yours": "Możesz usunąć tylko serwer, który postawisz sam",
     "removing": "Usuwanie serwera {name}",
     "delete_confirm": "Usunąć serwer {name} razem z jego danymi? Nie da się tego cofnąć."
+  },
+  "health": {
+    "docker_title": "Docker nie odpowiada",
+    "docker_short": "Docker stoi",
+    "docker_text": "Węzeł działa, ale jego Docker milczy, więc nie widać kontenerów i nie da się nic wdrożyć. Strony mogą działać dalej. Zwykle pomaga restart Dockera na serwerze:",
+    "cut_title": "{name}: odcięty od sieci",
+    "cut_badge": "bez sieci",
+    "cut_restarted": "Korzysta z sieci kontenera {owner}, który zrestartował się później. Kontener działa, ale nic do niego nie dociera.",
+    "cut_gone": "Korzystał z sieci kontenera {owner}, którego już nie ma. Naprawa odtworzy go w sieci nowego kontenera o tej samej nazwie.",
+    "cut_stopped": "Korzysta z sieci kontenera {owner}, który jest zatrzymany. Uruchom najpierw {owner}.",
+    "repair": "Napraw",
+    "job": "Naprawa sieci: {name} ({node})",
+    "node_too_old": "Ten węzeł jest starszy niż 4.0.2. Zaktualizuj go albo zrestartuj kontener ręcznie",
+    "open": "Pokaż"
+  },
+  "down": {
+    "checking": "Bramka sprawdza wszystkie strony, to chwilę potrwa…",
+    "no_gateway": "Bramka nie odpowiada, więc nie wiadomo, które strony działają.",
+    "none": "Wszystkie strony odpowiadają",
+    "none_text": "Gdy któraś przestanie, zobaczysz ją tu razem z przyczyną.",
+    "summary": "Stron bez odpowiedzi: {count}, przyczyn: {reasons}",
+    "pick_all": "Zaznacz wszystkie",
+    "pick_group": "Zaznacz grupę",
+    "picked": "Zaznaczono:",
+    "last_seen": "ostatnio {when}",
+    "vpn_offline": "{who} jest offline w VPN",
+    "hint_vpn_offline": "Włącz tę maszynę albo jej WireGuarda, strony wrócą same.",
+    "vpn_off": "{who}: klient VPN wyłączony",
+    "hint_vpn_off": "Włącz klienta w zakładce WireGuard.",
+    "vpn_service": "{who} jest w VPN, ale usługa nie odpowiada",
+    "hint_vpn_service": "Sprawdź, czy program działa i słucha na tym porcie.",
+    "vpn_unknown": "Adres {who} nie należy do żadnego klienta VPN",
+    "hint_vpn_unknown": "Klient został usunięty albo dostał inny adres.",
+    "node_offline": "Węzeł {who} nie odpowiada",
+    "hint_node_offline": "Sprawdź, czy serwer działa.",
+    "node_docker": "Na węźle {who} stoi Docker",
+    "hint_node_docker": "Zrestartuj Dockera na tym serwerze.",
+    "node_app": "Węzeł {who} działa, ale aplikacja nie odpowiada",
+    "hint_node_app": "Sprawdź, czy kontener działa i ma wystawiony ten port.",
+    "host": "{who} nie odpowiada",
+    "hint_host": "Maszyna jest wyłączona albo bramka do niej nie dochodzi.",
+    "no_target": "Cel już nie istnieje",
+    "hint_no_target": "Węzeł, do którego prowadziły te strony, został usunięty.",
+    "disabled_n": "Wyłączono strony: {count}.",
+    "nothing_done": "Nic nie zaznaczono",
+    "delete_confirm": "Usunąć zaznaczone strony razem z ich rekordami DNS? Tego nie da się cofnąć. Strony aplikacji zostają."
   }
 }

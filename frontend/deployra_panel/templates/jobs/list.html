@@ -1,9 +1,18 @@
 {% extends "base.html" %}
 {% from "_macros.html" import empty %}
+{% block crumbs %}{% if archived %}<div class="crumbs"><a href="/jobs">{{ t("nav.jobs") }}</a> /</div>{% endif %}{% endblock %}
+{% block actions %}
+{% if archived %}
+{% if jobs and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}<button class="btn" hx-post="/jobs/restore-archived" hx-swap="none"><i class="bi bi-arrow-counterclockwise"></i> {{ t("jobs.restore") }}</button>{% endif %}
+{% else %}
+{% if in_archive %}<a class="btn ghost" href="/jobs?archived=1"><i class="bi bi-archive"></i> {{ t("jobs.archive") }} ({{ in_archive }})</a>{% endif %}
+{% if failed and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}<button class="btn" hx-post="/jobs/archive-failed" hx-swap="none"><i class="bi bi-archive"></i> {{ t("jobs.archive_failed") }} ({{ failed }})</button>{% endif %}
+{% endif %}
+{% endblock %}
 {% block content %}
 <div class="card">
   {% if jobs %}
   {% include "jobs/_table.html" %}
-  {% else %}{{ empty("activity", t("jobs.empty_title"), t("jobs.empty_text")) }}{% endif %}
+  {% else %}{% if archived %}{{ empty("archive", t("jobs.archive_empty"), "") }}{% else %}{{ empty("activity", t("jobs.empty_title"), t("jobs.empty_text")) }}{% endif %}{% endif %}
 </div>
 {% endblock %}

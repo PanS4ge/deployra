@@ -61,10 +61,14 @@
       <td class="small">{{ (p.latest_handshake | dt) if p.latest_handshake else "—" }}</td>
       <td class="small mono">{% if p.rx_bytes or p.tx_bytes %}↓ {{ p.tx_bytes | bytes }} · ↑ {{ p.rx_bytes | bytes }}{% else %}—{% endif %}</td>
       <td>
-        <form class="row" style="gap: 4px" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/expires" hx-swap="none" hx-trigger="change">
-          <input class="input sm" type="date" name="expires" value="{{ day(c.expires_at) if c.expires_at else '' }}">
+        {% set ends = c.expires_at and c.expires_at < forever %}
+        <form class="row nowrap" style="gap: 4px" x-data="{ edit: {{ 'true' if ends else 'false' }} }" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/expires" hx-swap="none" hx-trigger="change">
+          <button type="button" class="btn sm ghost" x-show="!edit" {% if ends %}x-cloak{% endif %} @click="edit = true; $nextTick(() => $refs.day.focus())" title="{{ t('wg.set_expiry') }}">{{ t("time.never") }}</button>
+          <input class="input sm" type="date" name="expires" x-ref="day" x-show="edit" {% if not ends %}x-cloak{% endif %} value="{{ day(c.expires_at) if ends else '' }}">
+          {% if ends %}<button type="button" class="btn icon sm ghost" title="{{ t('wg.never_expires') }}" @click="$refs.day.value = ''; $refs.day.dispatchEvent(new Event('change', { bubbles: true }))"><i class="bi bi-x-lg"></i></button>{% endif %}
         </form></td>
       <td class="row" style="gap: 4px; justify-content: flex-end">
+        <button class="btn sm{{ ' primary' if c.watch }}" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/watch" hx-swap="none" title="{{ t('wg.watch_on') if c.watch else t('wg.watch_off') }}"><i class="bi bi-bell{{ '-fill' if c.watch else '' }}"></i></button>
         <button class="btn sm" hx-get="/wireguard/{{ srv.id }}/clients/{{ c.id }}/show" hx-target="#wg-modal" hx-swap="innerHTML" title="{{ t('wg.show_config') }}"><i class="bi bi-qr-code"></i></button>
         <button class="btn sm" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/toggle" hx-swap="none" title="{{ t('wg.toggle') }}"><i class="bi bi-{{ 'pause' if c.enabled else 'play' }}-circle"></i></button>
         <button class="btn sm danger" hx-post="/wireguard/{{ srv.id }}/clients/{{ c.id }}/delete" hx-swap="none" hx-confirm="{{ t('wg.delete_client_confirm', name=c.name) }}" title="{{ t('common.delete') }}"><i class="bi bi-trash"></i></button>
@@ -73,6 +77,7 @@
     {% endfor %}
     </tbody>
   </table></div>
+  <div class="card-body hint" style="padding-top: 0"><i class="bi bi-bell"></i> {{ t("wg.watch_hint") }} <a href="/settings/alerts">{{ t("settings.tab_alerts") }}</a></div>
   {% else %}{{ empty("people", t("wg.no_clients")) }}{% endif %}
 </div>
 {% if srv.status == "active" %}

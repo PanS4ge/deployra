@@ -34,7 +34,7 @@ def page(request: Request, panel: Panel = Depends(get_panel), user: dict = SETTI
 async def components(request: Request, panel: Panel = Depends(get_panel), user: dict = SETTINGS):
     items = await updates.components(panel)
     return render(request, "partials/update_components.html", items=items, target=updates.target_version(panel),
-                  pending=updates.pending(panel), describe=updates.describe)  # fmt: skip
+                  pending=updates.pending(panel), describe=updates.describe, retry=updates.retry_list(panel, items))  # fmt: skip
 
 
 @router.post("/settings/updates")

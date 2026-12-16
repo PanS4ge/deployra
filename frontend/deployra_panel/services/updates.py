@@ -35,6 +35,7 @@ TICK = 600
 FIRST_CHECK = 90
 POLL = 4.0
 REMOTE_TIMEOUT = 25 * 60  # budowanie ze źródeł na słabym serwerze potrafi trwać
+IMAGE_TIMEOUT = 12 * 60  # gotowy obraz pobiera się krócej, a za tym węzłem czeka panel
 DONE_GRACE = 120  # tyle czekamy po „zaktualizowano”, aż komponent zgłosi nową wersję
 SNOOZE = 24 * 3600
 PEER_SINCE = "1.3.0"  # od tej wersji węzeł umie podmienić panel i bramkę z tego samego hosta
@@ -418,21 +419,30 @@ def start(panel: Any, target: str | None = None, only: set[str] | None = None, a
 
 
 async def run(panel: Any, job: Job, target: str, only: set[str] | None = None) -> dict[str, Any]:
+    from . import resources
+
     items = [c for c in await components(panel) if only is None or c["key"] in only]
-    todo, services = [], []
+    todo, services, later = [], [], []  # later — do ponowienia: nie odpowiadają, mają zacięty Docker albo się nie udało
+    stuck = {f"node-{n}" for n in list(resources.LATEST) if resources.health(n)["stuck"]}
     for item in items:
         if item.get("service"):
-            services.append(item)
+            if f"node-{item['service']['node_id']}" not in stuck:
+                services.append(item)
         elif not item["online"]:
             job.log(t("upd.skip_offline", name=item["name"], error=item.get("error") or "offline"))
+            later.append(item)
         elif not is_newer(target, item["version"]):
             job.log(t("upd.already_at", name=item["name"], version=item["version"]))
         elif not (item["update"] or {}).get("available"):
             job.log(t("upd.no_updater", name=item["name"]))
+        elif stuck & {item["key"], (item.get("via") or {}).get("key")}:  # bez Dockera nie ma jak podmienić kontenera
+            job.log(t("upd.skip_stuck", name=item["name"]))
+            later.append(item)
         else:
             todo.append(item)
     if not todo and not services:
         job.log(t("upd.nothing"))
+        _remember(panel, job, target, items, later)
         return {"updated": []}
 
     # najpierw węzły (równolegle) — także te, które potem podmienią panel albo bramkę — potem bramki, na końcu panel
@@ -440,21 +450,51 @@ async def run(panel: Any, job: Job, target: str, only: set[str] | None = None) -
     results: dict[str, bool] = {}
     if nodes:
         done = await asyncio.gather(*((_helper if (c["update"] or {}).get("mode") == "helper" else _remote)(job, c, target) for c in nodes))
-        results.update({c["name"]: ok for c, ok in zip(nodes, done)})
+        results.update({c["key"]: ok for c, ok in zip(nodes, done)})
     for item in services:  # nginx wejścia i stron statycznych: świeży obraz tylko, gdy węzeł żyje (po swojej aktualizacji)
-        results[item["name"]] = await _refresh_service(panel, job, item)
+        results[item["key"]] = await _refresh_service(panel, job, item)
     for item in (c for c in todo if c["key"] in ("edge", "gateway") or c["key"].startswith(("gw-", "peer-"))):
-        results[item["name"]] = await (_peer(panel, job, item, target) if item.get("via") else _remote(job, item, target))
-    failed = [name for name, ok in results.items() if not ok]
+        results[item["key"]] = await (_peer(panel, job, item, target) if item.get("via") else _remote(job, item, target))
+    later += [c for c in todo if results.get(c["key"]) is False]
+    _remember(panel, job, target, items, later)
     me = next((c for c in todo if c["key"] == "panel"), None)
-    if me and failed:
-        job.log(t("upd.panel_stays"))
-    elif me:
-        results[me["name"]] = await (_peer(panel, job, me, target) if me.get("via") else _self(panel, job, target))
-        failed = [name for name, ok in results.items() if not ok]
+    if me and (me.get("via") or {}).get("key") in {c["key"] for c in later}:  # ten węzeł miał podmienić panel
+        job.log(t("upd.panel_stays", node=me["via"]["name"]))
+        results["panel"] = False
+    elif me:  # kłopot jednego węzła nie wstrzymuje panelu: nowszy panel obsługuje starsze węzły
+        if later:
+            job.log(t("upd.panel_goes_on", names=_names(later)))
+        results["panel"] = await (_peer(panel, job, me, target) if me.get("via") else _self(panel, job, target))
+    failed = [c for c in [*todo, *services] if results.get(c["key"]) is False]
     if failed:
-        raise JobFailed(t("upd.failed", names=", ".join(failed)))
-    return {"updated": list(results)}
+        raise JobFailed(t("upd.failed", names=_names(failed)))
+    return {"updated": [c["name"] for c in [*todo, *services] if c["key"] in results]}
+
+
+def _names(items: list[dict[str, Any]]) -> str:
+    return ", ".join(i["name"] for i in items)
+
+
+def _remember(panel: Any, job: Job, target: str, tried: list[dict[str, Any]], later: list[dict[str, Any]]) -> None:
+    """Lista „do ponowienia”: nowe nieudane + starsze, których ta aktualizacja nie dotyczyła. Panel ma własny stan."""
+    keys = {i["key"] for i in tried}
+    old = [r for r in (panel.db.setting("update_retry") or {}).get("items") or [] if r["key"] not in keys]
+    new = [{"key": i["key"], "name": i["name"]} for i in later if i["key"] != "panel"]
+    panel.db.set_setting("update_retry", {"target": target, "job_id": job.id, "items": old + new} if old or new else None)
+
+
+def retry_list(panel: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Komponenty do ponowienia, które nadal są w starej wersji; nadrobione i usunięte z panelu wypadają z listy."""
+    stored = panel.db.setting("update_retry") or {}
+    wanted = {r["key"] for r in stored.get("items") or []}
+    if not wanted:
+        return []
+    target = target_version(panel)
+    left = [i for i in items if i["key"] in wanted and (not i.get("version") or is_newer(target, i["version"]))]
+    if len(left) != len(wanted):
+        rows = [{"key": i["key"], "name": i["name"]} for i in left]
+        panel.db.set_setting("update_retry", {**stored, "items": rows} if rows else None)
+    return left
 
 
 async def _refresh_service(panel: Any, job: Job, item: dict[str, Any]) -> bool:
@@ -501,7 +541,8 @@ async def _await_version(job: Job, item: dict[str, Any], target: str, stuck: Any
     """Czeka, aż komponent zgłosi nową wersję (po drodze restart i postęp z pliku stanu aktualizatora). `stuck` —
     dodatkowe sprawdzenie (np. czy aktualizator już się zakończył), które przerywa czekanie z powodem."""
     name, client = item["name"], item["client"]
-    deadline = time.monotonic() + REMOTE_TIMEOUT
+    limit = REMOTE_TIMEOUT if (item.get("update") or {}).get("mode") in ("source", "native") else IMAGE_TIMEOUT
+    deadline = time.monotonic() + limit
     last, offline, done_at = None, False, None
     while time.monotonic() < deadline:
         await asyncio.sleep(POLL)
@@ -534,7 +575,7 @@ async def _await_version(job: Job, item: dict[str, Any], target: str, stuck: Any
             if time.monotonic() - done_at > DONE_GRACE:
                 job.log(t("upd.still_old", name=name, version=data.get("version"), target=target))
                 return False
-    job.log(t("upd.wait_timeout", name=name, minutes=REMOTE_TIMEOUT // 60))
+    job.log(t("upd.wait_timeout", name=name, minutes=limit // 60))
     return False
 
 
@@ -750,8 +791,13 @@ def finish_pending(panel: Any) -> None:
     job = panel.jobs.get(job_id) if job_id else None
 
     if same_version(__version__, target) or is_newer(__version__, target):
-        panel.notify(t("upd.notify_done", version=__version__), "ok")
+        retry = panel.db.setting("update_retry") or {}
+        names = ", ".join(r["name"] for r in retry.get("items") or []) if retry.get("job_id") == job_id else ""
+        panel.notify(t("upd.notify_partial", version=__version__, names=names) if names else t("upd.notify_done", version=__version__),
+                     "warn" if names else "ok")  # fmt: skip
         if job:
+            if names:
+                job.log(t("upd.retry_note", names=names))
             job.status = "ok"
             job.finished = time.time()
             job.error = None

@@ -6,16 +6,18 @@ a procent CPU liczymy z różnicy względem poprzedniego zapytania.
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as WaitTimeout
 import threading
 import time
 from typing import Any
 
 from deployra_common.i18n import tr
 
-from . import docker_svc
+from . import docker_svc, netns, stack_files
 
 ONEOFF = ("install", "transfer")
+DOCKER_WAIT = 11.0  # s — panel czeka na całą odpowiedź 15 s; Docker, który milczy dłużej, jest zacięty
 
 
 def _memory(stats: dict) -> int:
@@ -48,6 +50,12 @@ class UsageSampler:
         self._prev: dict[str, tuple[int, int]] = {}
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="deployra-usage")
+        self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="deployra-docker")
+        self._reading: Future | None = None  # trwający odczyt z Dockera; zacięty nie może się mnożyć z każdym pytaniem
+        self._reading_at = 0.0
+        self._stuck_since: float | None = None
+        self._in_stack: set[str] = set()  # kontenery Deployry porównane już z plikiem stacka
+        self.docker_wait = DOCKER_WAIT
 
     def _stats(self, client: Any, cid: str) -> dict:
         try:
@@ -70,6 +78,26 @@ class UsageSampler:
         return round(max(total - previous[0], 0) / (system - previous[1]) * cores * 100, 1)
 
     def collect(self, ctx: Any) -> dict[str, Any]:
+        """Zasoby hosta i kontenerów. Zacięty Docker nie wstrzymuje odpowiedzi: węzeł zgłasza go w polu `docker`."""
+        with self._lock:
+            if self._reading is None or self._reading.done():
+                self._reading, self._reading_at = self._reader.submit(self._read, ctx), time.monotonic()
+            reading = self._reading
+            wait = max(self.docker_wait - (time.monotonic() - self._reading_at), 0.1)
+        docker: dict[str, Any] = {"ok": True}
+        data: dict[str, Any] = {"apps": {}, "containers": [], "cut_off": []}
+        try:
+            data = reading.result(timeout=wait)
+            self._stuck_since = None
+        except WaitTimeout:
+            self._stuck_since = self._stuck_since or time.time()
+            docker = {"ok": False, "error": "timeout", "since": self._stuck_since}
+        except Exception as exc:  # noqa: BLE001 — demon nie działa albo odrzuca zapytania
+            self._stuck_since = self._stuck_since or time.time()
+            docker = {"ok": False, "error": str(exc)[:300], "since": self._stuck_since}
+        return {"ts": time.time(), "host": ctx.vitals.latest(), **data, "docker": docker}
+
+    def _read(self, ctx: Any) -> dict[str, Any]:
         client = ctx.docker
         known = ctx.state.get("apps", {})
         compose_apps = {slug for slug, info in known.items() if info.get("kind") == "compose"}
@@ -121,7 +149,9 @@ class UsageSampler:
         with self._lock:  # zapominamy kontenery, których już nie ma
             alive = {c["Id"] for c in raw_containers}
             self._prev = {k: v for k, v in self._prev.items() if k in alive}
-        return {"ts": time.time(), "host": ctx.vitals.latest(), "apps": aggregate(containers), "containers": containers}
+        self._in_stack &= alive
+        stack_files.follow(ctx, raw_containers, self._in_stack)
+        return {"apps": aggregate(containers), "containers": containers, "cut_off": netns.cut_off(ctx, raw_containers)}
 
 
 def set_memory(ctx: Any, name: str, limit_mb: int | None) -> int | None:

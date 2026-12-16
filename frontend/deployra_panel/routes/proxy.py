@@ -97,29 +97,32 @@ async def health(request: Request, ids: str = "", panel: Panel = Depends(get_pan
     return render(request, "partials/health_oob.html", results=await proxy_health.check(panel, rows))
 
 
-@router.post("/proxy/unresponsive/{action}")
-async def unresponsive(request: Request, action: str, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
-    """Archiwizuje albo usuwa hosty proxy, których cel nie odpowiada (wynik ostatniego sprawdzenia bramki)."""
-    from ..services import proxy_health
+@router.get("/proxy/down")
+def down_page(request: Request, user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    """Strony, których cel nie odpowiada, według przyczyny. Sprawdzenie trwa kilka sekund, więc lista dochodzi osobno."""
+    return render(request, "proxy/down.html", title=t("proxy.tab_down"), tab="down")
 
-    if action not in ("archive", "delete"):
+
+@router.get("/proxy/down/list")
+async def down_list(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    from ..services import dead_sites
+
+    return render(request, "proxy/_down.html", **await dead_sites.listing(panel))
+
+
+@router.post("/proxy/down/{action}")
+async def down_action(request: Request, action: str, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    from ..services import dead_sites
+
+    if action not in ("disable", "archive", "delete"):
         raise HTTPException(404, t("msg.no_section"))
-    rows = panel.db.fetchall("SELECT * FROM sites WHERE kind = 'proxy' AND enabled = 1 AND archived = 0")
-    results = await proxy_health.check(panel, rows)
-    down = [s for s in rows if s["id"] in results and results[s["id"]].get("status") is None]
-    if action == "delete":
-        down = [s for s in down if not s.get("app_id")]  # host aplikacji usuwa się razem z aplikacją
-    for site in down:
-        if action == "archive":
-            panel.db.update("sites", site["id"], archived=1, enabled=0)
-        else:
-            await dns.remove_records(panel, site["id"])
-            panel.db.delete("sites", site["id"])
-    if not down:
-        return toast(t("proxy.none_down"), "info")
+    ids = [int(i) for i in (await request.form()).getlist("ids") if str(i).isdigit()]
+    count = await dead_sites.apply(panel, ids, action)
+    if not count:
+        return toast(t("down.nothing_done"), "info")
     message, level = proxy_state.push_message(await proxy_state.push(panel))
-    done = t("proxy.archived_n" if action == "archive" else "proxy.deleted_n", count=len(down))
-    return redirect(request, "/proxy/hosts", f"{done} {message}", level if level != "ok" else ("ok" if action == "archive" else "warn"))
+    done = t({"disable": "down.disabled_n", "archive": "proxy.archived_n", "delete": "proxy.deleted_n"}[action], count=count)
+    return redirect(request, "/proxy/down", f"{done} {message}", level)
 
 
 @router.get("/proxy/{kind_slug}")

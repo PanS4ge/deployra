@@ -113,6 +113,14 @@ def container_action(cid: str, action: str, client: Any = Depends(dk)) -> dict:
     return {"ok": True}
 
 
+@router.post("/containers/{cid}/reattach")
+async def container_reattach(cid: str, ctx: Context = Depends(get_ctx)) -> dict:
+    """Kontener odcięty od sieci (`network_mode: container:…` po restarcie właściciela) — z powrotem do jego sieci."""
+    from ..services import netns
+
+    return job_response(ctx.jobs.start("container", tr("node.job.reattach", name=cid[:60]), lambda job: netns.run(ctx, job, cid)))
+
+
 @router.get("/containers/{cid}/profile")
 def container_profile(cid: str, client: Any = Depends(dk)) -> dict:
     return docker_svc.get_container_profile(client, cid)

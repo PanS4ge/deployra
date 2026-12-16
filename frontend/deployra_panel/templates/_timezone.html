@@ -1,0 +1,12 @@
+{# Strefa czasowa przeglądarki dla serwera (clock.py). Pierwsza strona po aktualizacji panelu powstała jeszcze bez niej — wczytujemy ją raz od nowa #}
+<script>
+  (function () {
+    try {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const had = /(?:^|; )dpl_tz=([^;]*)/.exec(document.cookie);
+      if (!zone || (had && had[1] === zone)) return;
+      document.cookie = "dpl_tz=" + zone + "; path=/; max-age=31536000; samesite=lax";
+      if (!had && document.cookie.includes("dpl_tz=") && {{ "true" if user else "false" }}) location.reload();
+    } catch (e) { }
+  })();
+</script>

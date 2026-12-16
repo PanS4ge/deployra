@@ -7,7 +7,7 @@ import json
 import re
 import shlex
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import BaseLoader, ChoiceLoader, TemplateNotFound
 from markupsafe import Markup
 
-from . import NAME, __version__
+from . import NAME, __version__, clock
 from .i18n import catalog, lang, t, tm
 from .permissions import LABELS, Permission, has
 
@@ -101,7 +101,7 @@ def duration(seconds: Any) -> str:
 
 def dt(value: Any) -> str:
     ts = _to_ts(value)
-    return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M") if ts else "—"
+    return clock.local(ts).strftime("%Y-%m-%d %H:%M") if ts else "—"
 
 
 def elapsed(seconds: Any) -> str:
@@ -120,7 +120,7 @@ def elapsed(seconds: Any) -> str:
 def dts(value: Any) -> str:
     """Czas z sekundami (logi)."""
     ts = _to_ts(value)
-    return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().strftime("%d.%m %H:%M:%S") if ts else "—"
+    return clock.local(ts).strftime("%d.%m %H:%M:%S") if ts else "—"
 
 
 def gravatar(email: str, size: int = 64, default: str = "identicon") -> str:
@@ -245,7 +245,7 @@ def _ai_on(panel: Any) -> bool:
 
 templates.env.globals.update(ssh_settings=_ssh_settings, ssh_configured=_ssh_configured, ssh_default_host=_ssh_default_host)
 templates.env.globals.update(
-    NAME=NAME, VERSION=__version__, P=Permission, PERM_LABELS=LABELS, has=has, gravatar=gravatar, now=time.time,
+    NAME=NAME, VERSION=__version__, P=Permission, PERM_LABELS=LABELS, has=has, gravatar=gravatar, now=time.time, server_now=clock.server_now,
     update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta,
     icon_v=icon_v, asset=asset, AI_ON=_ai_on,
 )

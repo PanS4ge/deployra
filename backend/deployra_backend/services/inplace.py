@@ -15,7 +15,7 @@ from deployra_common.errors import CodedError
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
 
-from . import apps, docker_svc
+from . import apps, docker_svc, stack_files
 
 BACKUP_SUFFIX = "-pre-update"
 DEPLOYRA_IMAGES = ("ghcr.io/pans4ge/deployra-",)  # kontenery Deployry aktualizuje aktualizator
@@ -71,6 +71,21 @@ def new_config(info: dict, image_config: dict | None, image: str) -> tuple[dict,
     if primary in networks:
         config["NetworkingConfig"] = {"EndpointsConfig": {primary: _endpoint(networks[primary], short_id)}}
     return config, {name: _endpoint(net, short_id) for name, net in networks.items() if name != primary}
+
+
+def pinned_config(client: Any, info: dict) -> dict:
+    """Konfiguracja do odtworzenia kontenera na dokładnie tym samym obrazie — bez przypadkowej aktualizacji przy okazji."""
+    ref, image_id = info["Config"]["Image"], info["Image"]
+    try:
+        if client.api.inspect_image(ref)["Id"] != image_id:  # tag wskazuje już nowszy obraz
+            ref = image_id
+    except Exception:  # noqa: BLE001 — tag usunięty, obraz nadal jest
+        ref = image_id
+    try:
+        base = client.api.inspect_image(image_id).get("Config")
+    except Exception:  # noqa: BLE001
+        base = None
+    return new_config(info, base, ref)[0]
 
 
 def _host_port(info: dict) -> int | None:
@@ -177,7 +192,10 @@ def update(ctx: Any, job: Job, container: str, image: str, verify: bool = False,
     if kept:
         job.log(tr("node.inplace.backup_kept", backup=kept))
     if stack:
-        job.log("⚠ " + tr("node.inplace.stack_note", stack=stack, image=new_ref))
+        if stack_files.set_image(ctx.config.stacks_dir, stack, labels.get("com.docker.compose.service"), new_ref):
+            job.log(tr("node.inplace.stack_fixed", stack=stack, image=new_ref))
+        else:
+            job.log("⚠ " + tr("node.inplace.stack_note", stack=stack, image=new_ref))
     job.log(tr("node.inplace.done", name=name, image=new_ref))
     return {"container": new_id, "name": name, "image": new_ref, "previous_image": old_ref, "host_port": host_port, "backup": kept,
             "stack": stack}  # fmt: skip
