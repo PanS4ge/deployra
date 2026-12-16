@@ -474,6 +474,21 @@ def test_node_extras_list_unreachable_gateway_and_services():
     assert updates._image_version("deployra/local") is None
 
 
+@pytest.mark.parametrize("own", ["g1", None])
+def test_gateway_with_own_updater_is_listed_once(own):
+    """4.0.0: bramka na oracle1 szła dwa razy — drugi raz po ID kontenera, którego już nie było, i panel zostawał w starej wersji."""
+    gateway = {"key": "gateway", "name": "Bramka", "online": True, "version": "3.2.11", "address": "138.2.182.146",
+               "update": {"available": True, "mode": "image", "container": own}}  # fmt: skip
+    peers = [{"id": "g1", "name": "deployra-wg", "component": "gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.2.11", "state": "idle"},
+             {"id": "g2", "name": "druga-bramka", "component": "gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.2.11", "state": "idle"}]  # fmt: skip
+    node = {"key": "node-1", "name": "oracle1", "online": True, "version": "4.0.0", "update": {"available": True, "mode": "image"},
+            "client": object(), "address": "138.2.182.146", "peers": peers}  # fmt: skip
+    items = [gateway, node]
+    updates._link_peers(items)
+    assert "via" not in gateway  # ma własny aktualizator
+    assert [i["key"] for i in updates._node_extras(items)] == ["gateway", "node-1", "peer-1-druga-bramka"]
+
+
 @pytest.mark.anyio
 async def test_unreachable_gateway_updated_by_node_and_ingress_refreshed(admin, monkeypatch):
     panel = admin.app.state.panel

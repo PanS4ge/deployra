@@ -331,6 +331,11 @@ def _node_extras(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Pod każdym węzłem: bramki z jego hosta, których panel nie zna albo nie dosięga (np. sparowane po adresie z cudzej sieci
     WireGuard), i usługi węzła na obrazach nginx (wejście, strony statyczne) — wszystko do zaktualizowania przez ten węzeł."""
     claimed = {(i.get("via") or {}).get("container") for i in items}
+    # bramka z własnym aktualizatorem nie ma `via`, ale to wciąż ten sam kontener, który widzi węzeł obok — bez tego byłaby na liście
+    # dwa razy, a druga aktualizacja szukałaby kontenera podmienionego przez pierwszą
+    known = [i for i in items if not i["key"].startswith("node-") and i["online"] and not i.get("via")]
+    claimed |= {(i.get("update") or {}).get("container") for i in known}
+    nameless = {i["address"] for i in known if i["key"] != "panel" and i.get("address") and not (i.get("update") or {}).get("container")}
     out: list[dict[str, Any]] = []
     for item in items:
         out.append(item)
@@ -339,6 +344,9 @@ def _node_extras(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         node_id = item["key"].removeprefix("node-")
         for peer in item.get("peers") or []:
             if peer.get("component") != "gateway" or peer["id"] in claimed:
+                continue
+            if item["address"] in nameless:  # bramka nie podała swojego kontenera — poznajemy ją po adresie maszyny
+                nameless.discard(item["address"])
                 continue
             update = {"available": True, "mode": "node"}
             if peer.get("state") in ("queued", "running", "error", "done"):
