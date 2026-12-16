@@ -3,9 +3,7 @@
 {% block crumbs %}<div class="crumbs"><a href="/wireguard?all=1">WireGuard</a> /</div>{% endblock %}
 {% block heading %}{{ srv.name }}{% endblock %}
 {% block actions %}
-{% if srv.status == "active" %}
-<button class="btn" hx-post="/wireguard/{{ srv.id }}/stop" hx-swap="none" hx-confirm="{{ t('wg.stop_confirm') }}"><i class="bi bi-stop-circle"></i> {{ t("wg.stop") }}</button>
-{% elif not shared %}
+{% if srv.status != "active" and not shared %}
 <button class="btn primary" hx-post="/wireguard/{{ srv.id }}/start" hx-swap="none"><i class="bi bi-play-circle"></i> {{ t("wg.start") }}</button>
 {% endif %}
 {% endblock %}
@@ -32,7 +30,8 @@
 <div class="grid grid-4">
   <div class="card stat"><div class="label"><i class="bi bi-activity"></i> {{ t("wg.status") }}</div>
     <div class="value" style="font-size: 1.3rem">{{ t("wg.status_" ~ srv.status) }}</div>
-    <div class="small muted">{% if live and live.configured %}{{ t("wg.iface_up") if live.up else t("wg.iface_down") }}{% if live.ipv6 is false %} · {{ t("wg.no_ipv6") }}{% endif %}{% else %}{{ t("wg.gateway_unknown") }}{% endif %}</div></div>
+    <div class="small muted">{% if live and live.configured %}{{ t("wg.iface_up") if live.up else t("wg.iface_down") }}{% if live.ipv6 is false %} · {{ t("wg.no_ipv6") }}{% endif %}{% else %}{{ t("wg.gateway_unknown") }}{% endif %}</div>
+    {% if srv.status == "active" %}<div class="small muted">{{ t("wg.always_on") }}</div>{% endif %}</div>
   <div class="card stat"><div class="label"><i class="bi bi-people"></i> {{ t("wg.clients") }}</div>
     <div class="value">{{ online }}<small>/{{ clients | length }}</small></div><div class="small muted">{{ t("wg.online_now") }}</div></div>
   <div class="card stat"><div class="label"><i class="bi bi-globe"></i> {{ t("wg.endpoint") }}</div>
@@ -114,7 +113,7 @@
       </dl>
       <div class="small muted">{{ t("wg.nat_hint") }}</div>
       {% if srv.status != "active" %}
-      <div class="row" style="justify-content: flex-end"><button class="btn sm danger" hx-post="/wireguard/{{ srv.id }}/delete" hx-swap="none" hx-confirm="{{ t('wg.delete_confirm') }}"><i class="bi bi-trash"></i> {{ t("wg.delete") }}</button></div>
+      <div class="row" style="justify-content: flex-end"><button class="btn sm danger" hx-post="/wireguard/{{ srv.id }}/delete" hx-swap="none" hx-confirm="{{ t('wg.delete_confirm_active', count=clients | length) if srv.status == 'active' else t('wg.delete_confirm') }}" data-danger><i class="bi bi-trash"></i> {{ t("wg.delete") }}</button></div>
       {% endif %}
     </div>
   </div>

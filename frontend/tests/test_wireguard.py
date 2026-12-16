@@ -466,3 +466,117 @@ def test_mcp_lists_wireguard_without_keys(admin, monkeypatch):
         assert secret not in text
     assert asyncio.run(tool.handler(panel, {}, {"online": False}))[0]["clients"] == []
     assert tool.permission is not None
+
+
+class Keeper:
+    """Bramka pamiętająca stan serwera; `fail` — interfejs nie wstaje."""
+
+    def __init__(self, conf=None, up=False):
+        self.conf, self.is_up, self.fail, self.calls = conf, up, None, []
+
+    async def get(self, path, **_):
+        if not self.conf:
+            return {"configured": False, "available": True}
+        return {"configured": True, "available": True, "enabled": self.conf["enabled"], "up": self.is_up,
+                "public_key": wg.pubkey(self.conf["private_key"]), "peers": [{"public_key": p["public_key"]} for p in self.conf["peers"]]}  # fmt: skip
+
+    async def put(self, path, json=None, **_):
+        self.calls.append(json["enabled"])
+        self.conf, self.is_up = json, json["enabled"] and not self.fail
+        return {"error": self.fail, "up": self.is_up}
+
+    async def delete(self, path, **_):
+        self.calls.append("delete")
+        self.conf, self.is_up = None, False
+
+
+@pytest.fixture
+def keeper(admin, monkeypatch):
+    gateway = Keeper()
+
+    async def alone(panel, srv):
+        return None
+
+    monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: gateway)
+    monkeypatch.setattr(wireguard, "shared_network", alone)
+    wireguard._RAISED.clear()
+    return admin.app.state.panel, gateway
+
+
+def minute(panel):
+    import asyncio
+
+    asyncio.run(wireguard.keep_up(panel))
+
+
+def test_active_server_is_brought_back(keeper):
+    panel, gateway = keeper
+    sid = make_server(panel, "active")
+    minute(panel)  # bramka zgubiła ustawienia
+    assert gateway.calls == [True] and gateway.is_up
+    minute(panel)
+    assert gateway.calls == [True]
+    gateway.is_up = False  # interfejs padł; kolejna próba dopiero po przerwie
+    minute(panel)
+    assert gateway.calls == [True]
+    wireguard._RAISED.clear()
+    minute(panel)
+    assert gateway.calls == [True, True] and wireguard.server(panel, sid)["status"] == "active"
+
+
+def test_running_draft_is_adopted_but_never_at_the_cost_of_clients(keeper):
+    panel, gateway = keeper
+    sid = make_server(panel, "draft")
+    panel.db.update("wg_servers", sid, origin={"kind": "wg-easy"})
+    srv = wireguard.server(panel, sid)
+    minute(panel)
+    assert gateway.calls == []  # import z wg-easy: tamten może jeszcze działać
+
+    gateway.conf, gateway.is_up = wireguard.payload(panel, srv, enabled=True), True
+    extra = {**gateway.conf["peers"][0], "public_key": wg.genkey()[1]}
+    gateway.conf["peers"].append(extra)
+    minute(panel)
+    assert gateway.calls == []  # bramka ma klienta, którego panel nie zna
+    gateway.conf["peers"].remove(extra)
+    gateway.fail = "boom"
+    minute(panel)
+    assert gateway.calls == [True] and wireguard.server(panel, sid)["status"] == "draft"  # błąd nie wyłącza działającego
+    gateway.fail, gateway.is_up = None, True
+    wireguard._RAISED.clear()
+    minute(panel)
+    assert wireguard.server(panel, sid)["status"] == "active"
+
+
+def test_foreign_server_and_duplicates_are_left_alone(keeper):
+    panel, gateway = keeper
+    make_server(panel, "stopped")
+    gateway.conf, gateway.is_up = {"enabled": True, "private_key": wg.genkey()[0], "peers": []}, True
+    minute(panel)
+    assert gateway.calls == []
+    gateway.conf = None
+    make_server(panel, "draft")  # drugi import tego samego serwera
+    minute(panel)
+    assert gateway.calls == []
+
+
+def test_no_stop_button_and_delete_cleans_the_gateway(admin, keeper):
+    panel, gateway = keeper
+    sid = make_server(panel, "stopped")
+    minute(panel)  # zatrzymany w starszej wersji — teraz ma działać zawsze
+    assert wireguard.server(panel, sid)["status"] == "active"
+    page = admin.get(f"/wireguard/{sid}").text
+    assert f"/wireguard/{sid}/stop" not in page and f"/wireguard/{sid}/start" not in page and "Zawsze włączony" in page
+    assert admin.post(f"/wireguard/{sid}/stop").status_code in (404, 405)
+    admin.post(f"/wireguard/{sid}/delete")
+    assert gateway.calls[-1] == "delete" and wireguard.server(panel, sid) is None
+
+
+def test_new_server_starts_at_once(admin, keeper):
+    panel, gateway = keeper
+    gw = panel.db.insert("gateway", name="g", role="proxy", status="paired", public_host="x", wg_enabled=0)
+    form = {"name": "dom", "gateway_id": gw, "host": "vpn.example.pl"}
+    sid = int(admin.post("/wireguard/new", data=form).headers["HX-Redirect"].split("/")[2])
+    assert wireguard.server(panel, sid)["status"] == "active" and gateway.is_up
+    gateway.conf, gateway.is_up, gateway.fail = None, False, "port zajęty"
+    sid = int(admin.post("/wireguard/new", data={**form, "port": "51999"}).headers["HX-Redirect"].split("/")[2])
+    assert wireguard.server(panel, sid)["status"] == "draft" and gateway.calls[-1] is False  # nie zostaje włączony

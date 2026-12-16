@@ -183,6 +183,13 @@ async def tick(panel: Any, tracker: alerts.Tracker) -> None:
                     await ram_balance.tick(panel, node, usage, apps, ts)
             except Exception as exc:  # noqa: BLE001 — podział RAM-u nie może zatrzymać alertów
                 logger.error(f"RAM {node['name']}: {type(exc).__name__}: {exc}")
+            from . import netfix
+
+            try:
+                if not docker_stuck(usage):
+                    netfix.tick(panel, node, usage, ts)
+            except Exception as exc:  # noqa: BLE001 — naprawa nie może zatrzymać alertów
+                logger.error(f"naprawa sieci {node['name']}: {type(exc).__name__}: {exc}")
         fired = await alerts.evaluate_node(panel, tracker, node, usage, apps, ts)
         if "node_ram" in fired and alerts.settings(panel)["node_ram"]["auto_move"]:
             from . import migrate

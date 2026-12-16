@@ -79,7 +79,8 @@ async def new_server(request: Request, name: str = Form(...), gateway_id: int = 
                           private_key=panel.sealer.seal(private), public_key=public_key, port=port, host=host.strip(),
                           ipv4_cidr=str(net), ipv6_cidr=None, mtu=1420, keepalive=0, default_dns=["1.1.1.1"],
                           default_allowed_ips=["0.0.0.0/0", "::/0"], nat=1, status="draft", origin={"kind": "new"}, created_at=now())  # fmt: skip
-    return redirect(request, f"/wireguard/{sid}", t("wg.created"))
+    error = await wireguard.switch_on(panel, wireguard.server(panel, sid))
+    return redirect(request, f"/wireguard/{sid}", *([t("wg.start_failed", error=error), "warn"] if error else [t("wg.started")]))
 
 
 @router.get("/wireguard/{sid}")
@@ -140,43 +141,20 @@ async def own_network(request: Request, sid: int, panel: Panel = Depends(get_pan
 @router.post("/wireguard/{sid}/start")
 async def start(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     srv = _server(panel, sid)
-    if not srv.get("host"):
-        return toast(t("wg.need_host"), "err", status=400)
-    shared = await wireguard.shared_network(panel, srv)
-    if shared:
-        text = t("wg.net_text", gateway=shared["gateway"]["name"], owner=shared["owner"]["name"], node=shared["node"]["name"])
-        return toast(text, "err", status=400)
-    try:
-        status = await wireguard.push(panel, srv, enabled=True)
-        error = status.get("error") or (None if status.get("up") else t("wg.iface_down"))
-        if error:  # nie zostawiamy na bramce włączonego serwera, który nie wstał
-            await wireguard.push(panel, srv, enabled=False)
-            panel.db.update("wg_servers", sid, last_error=error)
-    except Exception as exc:  # noqa: BLE001
-        error = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
+    error = await wireguard.switch_on(panel, srv)
     if error:
         return toast(t("wg.start_failed", error=error), "err", status=400)
-    panel.db.update("wg_servers", sid, status="active", last_error=None)
     return redirect(request, f"/wireguard/{sid}", t("wg.started"))
-
-
-@router.post("/wireguard/{sid}/stop")
-async def stop(request: Request, sid: int, panel: Panel = Depends(get_panel)):
-    srv = _server(panel, sid)
-    panel.db.update("wg_servers", sid, status="stopped")
-    try:
-        await wireguard.push(panel, wireguard.server(panel, sid), enabled=False)
-    except Exception as exc:  # noqa: BLE001
-        panel.db.update("wg_servers", sid, status=srv["status"])
-        return toast(t("wg.sync_failed", error=getattr(exc, "detail", None) or str(exc)), "err", status=400)
-    return redirect(request, f"/wireguard/{sid}", t("wg.stopped"))
 
 
 @router.post("/wireguard/{sid}/delete")
 async def delete(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     srv = _server(panel, sid)
-    if srv["status"] == "active":
-        return toast(t("wg.stop_first"), "err", status=400)
+    if srv["status"] == "active":  # działający najpierw znika z bramki, inaczej zostałby tam bez opieki panelu
+        try:
+            await wireguard._gateway_client(panel, srv).delete("/api/wg-server")
+        except Exception as exc:  # noqa: BLE001
+            return toast(t("wg.sync_failed", error=getattr(exc, "detail", None) or str(exc)), "err", status=400)
     panel.db.execute("DELETE FROM wg_clients WHERE server_id = ?", [sid])
     panel.db.delete("wg_servers", sid)
     return redirect(request, "/wireguard?all=1", t("wg.deleted"))

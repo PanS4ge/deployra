@@ -86,6 +86,7 @@ async def save_rules(request: Request, panel: Panel = Depends(get_panel), user: 
             "minutes": form.get(f"{rule_id}.minutes"),
             "channels": form.getlist(f"{rule_id}.channels"),
             "auto_move": form.get(f"{rule_id}.auto_move"),
+            "auto_fix": form.get(f"{rule_id}.auto_fix"),
         }
         for rule_id in alerts.RULES
     }

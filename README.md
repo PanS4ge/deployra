@@ -32,7 +32,7 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app · **step-by-step diagnostics** of a domain (DNS, certificate, route to the app, HTTPS from outside — each problem with a fix) and **self-healing HTTPS** (domains without a certificate get one automatically) |
 | **Import from NPM** | from `database.sqlite` (including access list passwords) or through the API; map old targets to nodes; move certificates or reissue them |
 | **Tunnel** | WireGuard hub, join nodes with a token, LAN subnet routing (NAS, Home Assistant…), nodes can reach each other · several gateways, including plain nginx without WireGuard · nodes behind an **external WireGuard** (wg-easy) |
-| **WireGuard server** (instead of wg-easy) | VPN clients for people and devices in the gateway: configs and QR codes, enable/disable, expiry dates, traffic, an alert when a chosen client drops · runs on the gateway, no extra container |
+| **WireGuard server** (instead of wg-easy) | VPN clients for people and devices in the gateway: configs and QR codes, enable/disable, expiry dates, traffic, an alert when a chosen client drops · always on, brought back by itself if it goes down · runs on the gateway, no extra container |
 | **Cloudflare** | per-host A/AAAA records (no wildcard needed), wildcard certificates (DNS-01), **Cloudflare Tunnel** (cloudflared — no public IP, no open ports) |
 | **Visits** | unique and returning visitors per domain, Cloudflare-style charts — no cookies, no bots, counted on the gateway from nginx logs |
 | **Vulnerabilities (CVE)** | scans the software in containers (PHP, Node, Python, nginx, databases… from image metadata) and app dependencies (composer.lock, package-lock.json, poetry.lock…) against OSV.dev, flags ones exploited in the wild (CISA KEV), alerts and a one-click fix (redeploy with a fresh image), hide the ones you don't care about — no API key |
@@ -82,7 +82,8 @@ with only the gateway on the VPS: `deploy/panel-node.compose.yml` — the panel 
 
 In the panel: **Nodes → Add node**. Choose how the panel should reach it and you get one command to paste on the server:
 
-- **a server with a public address**: the panel connects directly;
+- **a server with a public address**: the panel connects directly. If the provider opens only some ports, list them: the first goes to
+  the node, the second to all sites at once (ingress). With one port or none, choose one of the two ways below;
 - **a server without a public IP**: through the gateway's WireGuard tunnel, e.g. a home server behind NAT;
 - **a server in your VPN**: the WireGuard client is created together with the node, and the command saves its config and brings the tunnel
   up. The domain then leads to the Deployra gateway, and from there through the tunnel to the server. A server with no internet access
@@ -383,7 +384,8 @@ Protection against overflow: the first deploy checks that the node has enough fr
 a node with more room. The wizard shows free RAM next to every node; runtimes come with a default memory limit.
 
 A container that shares another container's network (a VPN with a torrent client, for example) loses it when that other one is
-recreated. The node notices this, and the **Fix** button on the node page attaches it again.
+recreated. Deployra notices this and attaches it again by itself after a minute (at most three times a day; the switch is in
+**Settings → Alerts**). The **Fix** button on the node page does the same on demand.
 
 **Proxy → Not working** lists the sites whose target does not respond, grouped by the reason ("nas is offline in the VPN"), so you can
 disable, archive or delete several at once.

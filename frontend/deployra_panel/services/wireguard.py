@@ -108,6 +108,68 @@ async def live_status(panel: Any, srv: dict) -> dict[str, Any] | None:
         return None
 
 
+async def switch_on(panel: Any, srv: dict) -> str | None:
+    """Włącza serwer na bramce; zwraca błąd albo None. Nieudanego nie zostawia włączonego,
+    chyba że ten sam serwer już tam działał — wtedy błąd nie może odciąć połączonych klientów."""
+    if not srv.get("host"):
+        return t("wg.need_host")
+    shared = await shared_network(panel, srv)
+    if shared:
+        return t("wg.net_text", gateway=shared["gateway"]["name"], owner=shared["owner"]["name"], node=shared["node"]["name"])
+    before = await live_status(panel, srv) or {}
+    was_up = bool(before.get("up")) and before.get("public_key") == srv["public_key"]
+    try:
+        status = await push(panel, srv, enabled=True)
+        error = status.get("error") or (None if status.get("up") else t("wg.iface_down"))
+        if error:
+            if not was_up:
+                await push(panel, srv, enabled=False)
+            panel.db.update("wg_servers", srv["id"], last_error=error)
+            return error
+    except Exception as exc:  # noqa: BLE001
+        return getattr(exc, "detail", None) or str(exc) or type(exc).__name__
+    panel.db.update("wg_servers", srv["id"], status="active", last_error=None)
+    return None
+
+
+RETRY = 600  # s między próbami podniesienia tego samego serwera
+_RAISED: dict[int, float] = {}
+
+
+async def keep_up(panel: Any) -> None:
+    """Co minutę (watch.tick): serwer WireGuard ma działać zawsze. Podnosi go, gdy interfejs padł albo bramka zgubiła
+    ustawienia, i przejmuje serwer, który bramka już prowadzi. Importu z wg-easy nie włącza sam (tamten może jeszcze działać)."""
+    rows = servers(panel)
+    for srv in rows:
+        if time.time() - _RAISED.get(srv["id"], 0) < RETRY:
+            continue
+        live = await live_status(panel, srv)
+        if not live or live.get("available") is False:
+            continue
+        ours = bool(live.get("configured")) and live.get("public_key") == srv["public_key"]
+        running = ours and bool(live.get("enabled")) and bool(live.get("up"))
+        if live.get("configured") and not ours:  # bramka prowadzi inny serwer — nie zabieramy mu miejsca
+            continue
+        if srv["status"] == "active":
+            if running:
+                continue
+            _RAISED[srv["id"]] = time.time()
+            logger.warning(f"WireGuard {srv['name']}: nie działa na bramce — podnoszę")
+            await push(panel, srv, enabled=True)
+            continue
+        if any(other["id"] != srv["id"] and other["public_key"] == srv["public_key"] for other in rows):
+            continue  # kopia tego samego serwera (np. drugi import) — nie wiadomo, która jest właściwa
+        if running:
+            mine = {p["public_key"] for p in payload(panel, srv)["peers"]}
+            if {p["public_key"] for p in live.get("peers") or []} - mine:
+                continue  # bramka zna klientów, których panel nie ma — wysłanie stanu by ich odcięło
+        elif srv["status"] != "stopped" and (srv.get("origin") or {}).get("kind") != "new":
+            continue
+        _RAISED[srv["id"]] = time.time()
+        error = await switch_on(panel, srv)
+        logger.info(f"WireGuard {srv['name']}: {error or 'włączony'}")
+
+
 async def sync_if_active(panel: Any, srv: dict) -> str | None:
     """Po zmianie klientów: na działającym serwerze od razu (bramka robi syncconf, bez zrywania sesji)."""
     if srv["status"] != "active":

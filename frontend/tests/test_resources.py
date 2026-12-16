@@ -194,7 +194,7 @@ def test_channels_and_rules_ui(admin, monkeypatch):
             "node_ram.auto_move": "1", "node_cpu.threshold": "90", "node_cpu.minutes": "5"}  # fmt: skip
     assert admin.post("/settings/alerts/rules", data=form).status_code == 200
     saved = alerts.settings(panel)
-    assert saved["node_ram"] == {"enabled": True, "threshold": 80.0, "minutes": 2, "channels": [channel["id"]], "auto_move": True}
+    assert saved["node_ram"] == {"enabled": True, "threshold": 80.0, "minutes": 2, "channels": [channel["id"]], "auto_move": True, "auto_fix": False}
     assert saved["node_cpu"]["enabled"] is False and saved["node_cpu"]["channels"] == []
     assert admin.post("/settings/alerts/rules", data={"node_ram.threshold": "0"}).status_code == 400
 

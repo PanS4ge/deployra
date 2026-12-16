@@ -75,6 +75,7 @@
           <td style="width: 52px"><label class="check"><input type="checkbox" name="{{ rule_id }}.enabled" value="1" {{ "checked" if c.enabled }}><span class="sw"></span></label></td>
           <td><span class="name">{{ t("alerts.rule." ~ rule_id) }}</span>
             {% if rule.can_auto_move %}<label class="check small" style="margin-top: 6px"><input type="checkbox" name="{{ rule_id }}.auto_move" value="1" {{ "checked" if c.auto_move }}><span class="sw"></span><span>{{ t("alerts.auto_move") }}</span></label>{% endif %}
+            {% if rule.can_auto_fix %}<label class="check small" style="margin-top: 6px"><input type="checkbox" name="{{ rule_id }}.auto_fix" value="1" {{ "checked" if c.auto_fix }}><span class="sw"></span><span>{{ t("alerts.auto_fix") }}</span></label>{% endif %}
           </td>
           <td class="nowrap">
             {% if rule.threshold is not none %}<input class="input sm" style="width: 74px; display: inline-block" type="number" step="1" min="1" name="{{ rule_id }}.threshold" value="{{ c.threshold | int }}"> {{ rule.unit }}{% endif %}

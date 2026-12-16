@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block crumbs %}<div class="crumbs"><a href="/nodes">{{ t("nav.nodes") }}</a> /</div>{% endblock %}
 {% block content %}
-<div class="stack" style="max-width: 860px; gap: 16px">
+<div class="join-steps">
   <div class="card glow">
     <div class="card-head"><h3><span class="badge violet">1</span> {{ t("join.paste_title") }}</h3></div>
     <div class="card-body stack">
@@ -11,6 +11,7 @@
         <button type="button" class="btn sm primary" data-copy="{{ script }}"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button>
       </div>
       <div class="small dim">{{ t("join.does_" ~ ("wg" if conf.server else "direct")) }}</div>
+      {% if node.ingress_port %}<div class="small dim">{{ t("join.entry_plan", port=node.ingress_port) }}</div>{% endif %}
       {% if conf.internet %}<div class="callout info"><i class="bi bi-info-circle"></i><div class="small">{{ t("join.offline_tools") }}</div></div>{% endif %}
       {% if vpn %}
       <details>

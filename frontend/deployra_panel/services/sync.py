@@ -416,6 +416,9 @@ async def pair_node(panel: Any, node: dict, code: str | None = None) -> dict:
         panel.db.update("nodes", node["id"], info=info)
     except (httpx.HTTPError, RemoteError):
         pass
+    from . import node_join
+
+    node_join.open_entry(panel, node)
     return panel.node(node["id"])
 
 

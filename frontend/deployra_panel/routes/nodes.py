@@ -56,9 +56,10 @@ def add_page(request: Request, panel: Panel = Depends(get_panel), user: dict = D
 
 
 @router.post("/nodes/join/direct")
-def join_direct(request: Request, name: str = Form(...), address: str = Form(...), gateway_id: str = Form(""), panel: Panel = Depends(get_panel),
+def join_direct(request: Request, name: str = Form(...), address: str = Form(...), gateway_id: str = Form(""), ports: str = Form(""),
+                panel: Panel = Depends(get_panel),
                 user: dict = Depends(require(Permission.ALLOW_ADD_DOCKERS))):  # fmt: skip
-    node_id = node_join.create_direct(panel, name, address, int(gateway_id) if gateway_id.isdigit() else None)
+    node_id = node_join.create_direct(panel, name, address, int(gateway_id) if gateway_id.isdigit() else None, ports)
     return redirect(request, f"/nodes/{node_id}/join")
 
 

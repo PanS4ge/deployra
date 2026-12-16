@@ -149,3 +149,56 @@ def test_status_shows_vpn_state_and_offers_to_connect_gateway(admin, panel, no_p
     assert path == f"/api/external-wg/wgsrv-{srv['id']}" and body["routes"] == ["10.9.0.0/24"] and "AllowedIPs = 10.9.0.0/24" in body["config"]
     assert len(wireguard.clients(panel, srv["id"])) == 2  # węzeł i bramka; drugie kliknięcie nie tworzy kolejnego klienta
     assert "PrivateKey" not in json.dumps(panel.node(node_id), default=str)
+
+
+@pytest.mark.parametrize(("address", "ports", "api", "entry"), [
+    ("203.0.113.5", "", 2750, None),
+    ("203.0.113.5", "20101, 30101, 40101", 20101, 30101),
+    ("203.0.113.5:30101", "20101 30101", 30101, 20101),  # port węzła wskazany w adresie
+    ("203.0.113.5:20101", "30101", 20101, 30101),
+    ("203.0.113.5", "40000-40009", 40000, 40001),
+    ("203.0.113.5:40000", "40000-40009", 40000, 40001),
+])  # fmt: skip
+def test_listed_open_ports(panel, address, ports, api, entry):
+    node = panel.node(node_join.create_direct(panel, "frog", address, ports=ports))
+    assert node["api_url"] == f"http://203.0.113.5:{api}" and node["ingress_port"] == entry and node["proxy_address"] == "203.0.113.5"
+
+
+def test_one_port_points_to_wireguard(admin, panel):
+    base = {"name": "x", "address": "203.0.113.5"}
+    for bad in ({"ports": "20101"}, {"address": "203.0.113.5:20101", "ports": "20101"}, {"ports": "99999, 1"}, {"ports": "brak"}):
+        assert admin.post("/nodes/join/direct", data={**base, **bad}).status_code == 400, bad
+    assert panel.db.all("nodes") == []
+    page = admin.get(admin.post("/nodes/join/direct", data={**base, "ports": "20101,30101"}).headers["HX-Redirect"]).text
+    assert "DEPLOYRA_API_PORT=20101" in page and "port 30101" in page
+
+
+@sync_test
+async def test_shared_port_opens_after_pairing(panel, monkeypatch):
+    from deployra_panel.services import node_ingress
+
+    calls, error = [], []
+
+    async def enable(panel, node, port):
+        calls.append((node["id"], port))
+        if error:
+            raise ValueError(error[0])
+        panel.db.update("nodes", node["id"], ingress_secret="x")
+        return {"port": port}
+
+    monkeypatch.setattr(node_ingress, "enable", enable)
+    node = panel.node(node_join.create_direct(panel, "frog", "203.0.113.5", ports="20101, 30101"))
+    assert not node_ingress.enabled(node)  # przed włączeniem nic nie idzie tym portem
+    job = node_join.open_entry(panel, node)
+    async for _ in job.follow():
+        pass
+    assert job.status == "ok" and calls == [(node["id"], 30101)]
+    assert node_join.open_entry(panel, panel.node(node["id"])) is None  # ponowne parowanie nic nie zmienia
+    assert node_join.open_entry(panel, panel.node(node_join.create_direct(panel, "b", "203.0.113.6"))) is None
+
+    error.append("port zajęty")
+    other = panel.node(node_join.create_direct(panel, "c", "203.0.113.7", ports="1001, 1002"))
+    job = node_join.open_entry(panel, other)
+    async for _ in job.follow():
+        pass
+    assert job.status == "error" and panel.node(other["id"])["ingress_port"] is None

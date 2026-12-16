@@ -19,10 +19,28 @@
 {% endif %}
 {% endmacro %}
 {% block content %}
+<script>
+  function openPorts() {
+    return {
+      address: '', ports: '',
+      plan() {
+        const list = []
+        for (const m of this.ports.matchAll(/(\d+)(?:\s*[-–]\s*(\d+))?/g)) list.push([+m[1], +(m[2] || m[1])])
+        if (!list.length) return {}
+        const own = this.address.match(/:(\d+)\/?$/), node = own ? +own[1] : list[0][0]
+        const left = list.flatMap(([a, b]) => node === a ? [[a + 1, b]] : [[a, b]]).filter(([a, b]) => a <= b)
+        if (!left.length) return { one: true }
+        const entry = left[0][0]
+        left[0] = [entry + 1, left[0][1]]
+        return { node, entry, rest: left.filter(([a, b]) => a <= b).map(([a, b]) => a === b ? a : `${a}-${b}`).join(', ') }
+      },
+    }
+  }
+</script>
 {% set first = mode if mode in ("tunnel", "direct", "wg") else ("tunnel" if has_wg else ("direct" if not wg_servers else "wg")) %}
-<div class="stack" style="max-width: 860px; gap: 18px" x-data="{ mode: '{{ first }}', name: '' }">
-  <div class="stack" style="gap: 10px">
-    <h3 style="margin: 0">{{ t("join.question") }}</h3>
+<div class="stack" style="gap: 18px" x-data="{ mode: '{{ first }}', name: '' }">
+  <h3 style="margin: 0">{{ t("join.question") }}</h3>
+  <div class="join-ways">
     {% if has_wg %}
     <label class="choice"><input type="radio" name="way" value="tunnel" x-model="mode">
       <i class="bi bi-magic"></i>
@@ -71,10 +89,25 @@
   <div class="card glow" x-show="mode === 'direct'" {% if first != "direct" %}x-cloak{% endif %}>
     <form class="card-body stack" hx-post="/nodes/join/direct" hx-swap="none">
       {{ name_field("vps-2") }}
-      <div class="field">
-        <label>{{ t("join.address") }}</label>
-        <input class="input mono" name="address" placeholder="203.0.113.5" required>
-        <div class="hint">{{ t("join.address_hint") }}</div>
+      <div class="stack" x-data="openPorts()">
+        <div class="form-grid">
+          <div class="field">
+            <label>{{ t("join.address") }}</label>
+            <input class="input mono" name="address" x-model="address" placeholder="203.0.113.5" required>
+          </div>
+          <div class="field">
+            <label>{{ t("join.ports") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
+            <input class="input mono" name="ports" x-model="ports" placeholder="20101, 30101">
+            <div class="hint">{{ t("join.ports_hint") }}</div>
+          </div>
+        </div>
+        <div class="callout ok" x-show="plan().entry" x-cloak><i class="bi bi-signpost-split"></i><div class="small" style="flex: 1">
+          <div><b class="mono" x-text="plan().node"></b> {{ t("join.ports_node") }}</div>
+          <div><b class="mono" x-text="plan().entry"></b> {{ t("join.ports_sites") }}</div>
+          <div x-show="plan().rest"><b class="mono" x-text="plan().rest"></b> {{ t("join.ports_rest") }}</div>
+        </div></div>
+        <div class="callout info" x-show="plan().one" x-cloak><i class="bi bi-info-circle"></i><div class="small" style="flex: 1">{{ t("join.ports_one") }}</div>
+          <button type="button" class="btn sm" @click="mode = '{{ 'tunnel' if has_wg else 'wg' }}'">{{ t("join.ports_switch") }}</button></div>
       </div>
       {{ gateway_field() }}
       <div class="callout warn"><i class="bi bi-shield-exclamation"></i><div class="small">{{ t("nodes.direct_warning") }}</div></div>

@@ -680,6 +680,9 @@ details > summary.small { cursor: pointer; color: var(--text-dim); }
 .update-row td { vertical-align: middle; }
 .save-bar { position: sticky; bottom: 14px; z-index: 5; display: flex; justify-content: flex-end; pointer-events: none; }
 .save-bar .btn { pointer-events: auto; box-shadow: 0 10px 30px -8px rgba(0, 0, 0, 0.7), var(--glow); }
+.join-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.join-steps { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .join-steps { grid-template-columns: minmax(0, 1fr); } }
 .pick-bar { position: sticky; bottom: 14px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: 100%;
   padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-solid); box-shadow: var(--shadow); }
 @media (max-width: 760px) { .pick-bar { margin-right: 68px; width: auto; } } /* miejsce na dymek asystenta */

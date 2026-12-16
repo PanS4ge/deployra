@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from deployra_common import container_profiles
 from deployra_common.client import RemoteError, SignedClient
-from deployra_common.jobs import Job, JobFailed
+from deployra_common.jobs import Job
 from deployra_common.schemas import ContainerSpec, NetworkSpec, PortMap, StackSpec, VolumeMount, VolumeSpec
 
 from ..context import Panel, get_panel
@@ -152,20 +152,10 @@ async def container_reattach(request: Request, cid: str, node: dict = Depends(no
     """„Napraw” przy kontenerze odciętym od sieci: węzeł restartuje go albo odtwarza w sieci nowego właściciela."""
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", cid):
         raise HTTPException(404, cid)
-    client = _client(panel, node)
+    from ..services import netfix
 
-    async def work(job: Job) -> Any:
-        try:
-            started = await client.post(f"/api/containers/{cid}/reattach", json={})
-        except RemoteError as exc:
-            old = exc.status == 404 and exc.detail == "Not Found"  # brak ścieżki; nieznany kontener ma własny opis
-            raise JobFailed(t("health.node_too_old") if old else str(exc.detail)) from exc
-        result = await relay.follow_remote_job(client, started["job"]["id"], job)
-        resources.forget_cut_off(node["id"], cid)
-        return result
-
-    job = panel.jobs.start("container", t("health.job", name=cid, node=node["name"]), work)
-    return redirect(request, f"/jobs/{job.id}")
+    _client(panel, node)  # węzeł bez połączenia: komunikat od razu, nie dopiero w zadaniu
+    return redirect(request, f"/jobs/{netfix.start(panel, node, cid).id}")
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/remove")

@@ -32,7 +32,7 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Proxy** (zamiast NPM) | hosty proxy, przekierowania, hosty 404, streamy TCP/UDP, listy dostępu, własne lokacje, surowy `advanced` nginx z automatycznym rollbackiem · HTTP/3 (QUIC) · **logowanie Deployra** przed dowolną aplikacją · **diagnostyka domeny krok po kroku** (DNS, certyfikat, droga do aplikacji, HTTPS z zewnątrz — każdy problem z podpowiedzią) i **samonaprawa HTTPS** (domena bez certyfikatu dostaje go sama) |
 | **Import z NPM** | z pliku `database.sqlite` (razem z hasłami list dostępu) albo przez API; mapowanie starych adresów na węzły; certyfikaty przenoszone albo wystawiane na nowo |
 | **Tunel** | hub WireGuard, dołączanie węzłów tokenem, routing podsieci LAN (NAS, Home Assistant…), węzły widzą się nawzajem · kilka bramek, także czysty nginx bez WireGuarda · węzły za **zewnętrznym WireGuardem** (wg-easy) |
-| **Serwer WireGuard** (zamiast wg-easy) | klienci VPN dla ludzi i urządzeń w bramce: konfiguracje i kody QR, włączanie/wyłączanie, daty wygaśnięcia, ruch, alert, gdy wybrany klient zniknie · działa na bramce, bez osobnego kontenera |
+| **Serwer WireGuard** (zamiast wg-easy) | klienci VPN dla ludzi i urządzeń w bramce: konfiguracje i kody QR, włączanie/wyłączanie, daty wygaśnięcia, ruch, alert, gdy wybrany klient zniknie · zawsze włączony, po awarii wstaje sam · działa na bramce, bez osobnego kontenera |
 | **Cloudflare** | rekordy A/AAAA per host (bez wildcarda), certyfikaty wildcard (DNS-01), **Cloudflare Tunnel** (cloudflared — bez publicznego IP i otwartych portów) |
 | **Odwiedziny** | unikalni i powracający per domena, wykresy jak w Cloudflare — bez ciasteczek, bez botów, liczone na bramce z logów nginx |
 | **Podatności (CVE)** | skan oprogramowania w kontenerach (PHP, Node, Python, nginx, bazy… z metadanych obrazów) i zależności aplikacji (composer.lock, package-lock.json, poetry.lock…) w bazie OSV.dev, oznaczenie wykorzystywanych w atakach (CISA KEV), alerty i naprawa jednym kliknięciem (wdrożenie ze świeżym obrazem), ukrywanie tego, co Cię nie obchodzi — bez klucza API |
@@ -80,7 +80,8 @@ maszynie (np. w domu), a na VPS-ie sama bramka: `deploy/panel-node.compose.yml` 
 
 W panelu: **Węzły → Dodaj węzeł**. Wybierasz, jak panel ma się z nim łączyć, i dostajesz jedno polecenie do wklejenia na serwerze:
 
-- **serwer z publicznym adresem**: panel łączy się wprost;
+- **serwer z publicznym adresem**: panel łączy się wprost. Gdy dostawca otwiera tylko niektóre porty, wypisz je: pierwszy dostanie
+  węzeł, drugi wszystkie strony naraz (ingress). Przy jednym porcie albo żadnym wybierz jeden z dwóch sposobów niżej;
 - **serwer bez publicznego IP**: przez tunel WireGuard bramki, np. domowy serwer za NAT-em;
 - **serwer w Twoim VPN**: klient WireGuard powstaje razem z węzłem, polecenie zapisuje jego konfigurację i włącza tunel. Domena trafia
   wtedy do bramki Deployry, a stamtąd tunelem do serwera. Gdy serwer nie ma internetu, potrzebuje jeszcze tego samego tunelu jako wyjścia.
@@ -380,8 +381,9 @@ Panel co minutę zbiera CPU, RAM i dysk każdego węzła oraz CPU/RAM każdego k
 Ochrona przed przepełnieniem: pierwsze wdrożenie sprawdza, czy węzeł ma dość wolnego RAM-u (limit aplikacji albo 64 MB) i dysku,
 i podpowiada węzeł z większym zapasem. Kreator pokazuje wolny RAM przy każdym węźle, a środowiska mają domyślny limit pamięci.
 
-Kontener, który korzysta z sieci innego kontenera (np. torrent za VPN-em), traci ją, gdy tamten powstanie od nowa. Węzeł to wykrywa,
-a przycisk **Napraw** na stronie węzła podpina go z powrotem.
+Kontener, który korzysta z sieci innego kontenera (np. torrent za VPN-em), traci ją, gdy tamten powstanie od nowa. Deployra to wykrywa
+i po minucie sama podpina go z powrotem (najwyżej trzy razy na dobę; przełącznik jest w **Ustawienia → Alerty**). To samo na żądanie
+robi przycisk **Napraw** na stronie węzła.
 
 **Proxy → Nie działają** to lista stron, których cel nie odpowiada, pogrupowana według przyczyny („nas jest offline w VPN”).
 Kilka naraz wyłączysz, zarchiwizujesz albo usuniesz.

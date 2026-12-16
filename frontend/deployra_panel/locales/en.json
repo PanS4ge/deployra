@@ -149,7 +149,9 @@
       "container_crash_loop": "Container {name} is stuck in a crash loop (state restarting). Check container logs.",
       "node_docker": "The node works, but its Docker is silent ({error}). Restart Docker on the server.",
       "container_cut_off": "The container runs but has lost its network, because container {owner}, whose network it shares, restarted. Click “Repair” on the container list.",
-      "wg_client_offline": "Offline for {minutes} min (server {server}, address {ip})"
+      "wg_client_offline": "Offline for {minutes} min (server {server}, address {ip})",
+      "container_cut_off_stopped": "The container runs but has no network, because the container {owner} it shares it with is stopped. Start {owner}.",
+      "container_cut_off_tried": "The automatic fix ran several times within a day. Check that {owner} is not restarting in a loop."
     },
     "threshold": "Threshold",
     "title": {
@@ -180,7 +182,8 @@
       "node_docker": "{name}: Docker is not responding",
       "container_cut_off": "{name}: cut off from the network",
       "wg_client_offline": "{name}: disconnected from the VPN"
-    }
+    },
+    "auto_fix": "Fix automatically"
   },
   "analytics": {
     "days": "{count} days",
@@ -3003,7 +3006,6 @@
     "client_name": "New client name",
     "clients": "Clients",
     "clients_count": "clients: {count}",
-    "created": "Server created — add clients and start it.",
     "delete": "Delete server",
     "delete_client_confirm": "Delete client {name}? Its configuration will stop working.",
     "delete_confirm": "Delete the server and all its clients from the panel?",
@@ -3018,7 +3020,7 @@
     "expired": "expired",
     "expires": "Expires",
     "gateway": "Gateway",
-    "gateway_locked": "Stop the server before changing its gateway.",
+    "gateway_locked": "A running server cannot be moved to another gateway.",
     "gateway_unknown": "gateway not responding",
     "host": "Public address",
     "host_hint": "Domain or IP that clients use as their Endpoint.",
@@ -3056,10 +3058,6 @@
     "status_active": "running",
     "status_draft": "draft",
     "status_stopped": "stopped",
-    "stop": "Stop",
-    "stop_confirm": "Stop the server? All clients will lose their connection.",
-    "stop_first": "Stop the server first.",
-    "stopped": "Server stopped.",
     "subnet": "Subnet",
     "suspended": "Paused gateway tunnels",
     "sync_failed": "Saved, but the gateway reported an error: {error}",
@@ -3113,7 +3111,9 @@
     "watch_off": "Turn on an alert for when the client disappears",
     "watch_hint": "The bell turns on an alert for when the client is gone for longer. Use it for servers and computers that stay connected; a phone disconnects by itself. Time and channels:",
     "watch_enabled": "Alert for {name} is on",
-    "watch_disabled": "Alert for {name} is off"
+    "watch_disabled": "Alert for {name} is off",
+    "always_on": "Always on. If it goes down, Deployra brings it back by itself.",
+    "delete_confirm_active": "This server is running. Deleting it cuts off all clients ({count}) and erases their configurations. This cannot be undone."
   },
   "ai": {
     "title": "AI assistant",
@@ -3267,14 +3267,13 @@
     "way_tunnel": "A regular server, VPS or home computer",
     "way_tunnel_hint": "You paste one command. No ports to open, works behind a router too.",
     "way_direct": "A server with a public IP address",
-    "way_direct_hint": "The panel connects to it directly on port 2750, without a VPN.",
+    "way_direct_hint": "The panel connects to it directly, without a VPN. Two open ports are enough.",
     "way_wg": "A server without internet or a public IP",
-    "way_wg_hint": "It connects to Deployra over WireGuard and gets domains and internet access from there.",
+    "way_wg_hint": "Connects to Deployra over WireGuard, without opening ports. Gets its domains and internet access from there.",
     "name": "Server name",
     "next": "Next",
     "connects_to": "It will connect to gateway {target}",
     "address": "Server IP address or domain",
-    "address_hint": "Add a port other than 2750 after a colon, e.g. 203.0.113.5:20001.",
     "gateway": "Gateway for domains",
     "gateway_hint": "Domain traffic reaches the apps on this server through it.",
     "wg_path": "domain → Deployra ← WireGuard ← server",
@@ -3309,7 +3308,17 @@
     "c_docker": "Docker, if it isn't there yet",
     "c_node": "Deployra node",
     "conf_only": "Show only the WireGuard config file",
-    "conf_hint": "The command above saves it for you. To do it by hand, save it as"
+    "conf_hint": "The command above saves it for you. To do it by hand, save it as",
+    "ports_switch": "Switch",
+    "entry_plan": "All sites on this server will go through port {port}. This turns on by itself once it connects.",
+    "entry_job": "Shared port {port} for sites ({node})",
+    "entry_done": "Sites on this node now go through port {port}",
+    "ports": "Open ports",
+    "ports_hint": "List them with commas when the provider opens only some. Empty = all are open.",
+    "ports_node": "the node, the panel controls it through this port",
+    "ports_sites": "all sites on this server (ingress)",
+    "ports_rest": "free, e.g. for a game server: enter such a port by hand in the app",
+    "ports_one": "One port is not enough for this kind of connection. Choose the WireGuard way, it needs no open port at all."
   },
   "cfg": {
     "title": "Quick settings",
@@ -3475,7 +3484,10 @@
     "repair": "Repair",
     "job": "Network repair: {name} ({node})",
     "node_too_old": "This node is older than 4.0.2. Update it or restart the container by hand",
-    "open": "Show"
+    "open": "Show",
+    "job_auto": "Automatic network fix: {name} ({node})",
+    "auto_done_title": "{name}: network fixed automatically",
+    "auto_done": "The container lost its network after the container {owner} restarted. Deployra attached it again."
   },
   "down": {
     "checking": "The gateway is checking all sites, this takes a moment…",

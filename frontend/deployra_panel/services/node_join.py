@@ -10,6 +10,7 @@ Dwa rodzaje serwerów:
 from __future__ import annotations
 
 import asyncio
+import re
 import shlex
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -28,13 +29,50 @@ IFACE = "wgdeployra"
 DOCKER_URL = "https://get.docker.com"
 
 
-def create_direct(panel: Any, name: str, address: str, gateway_id: int | None = None) -> int:
-    base = sync._base_url(address, external_wg.NODE_PORT)
+def open_ports(text: str) -> list[int]:
+    """„20101, 30101” albo „40000-40009” → numery po kolei; z zakresu wystarczą dwa pierwsze."""
+    out: list[int] = []
+    for low, high in re.findall(r"(\d+)(?:\s*[-–]\s*(\d+))?", text):
+        out += range(int(low), min(int(high or low), int(low) + 1) + 1)
+    if any(not 1 <= port <= 65535 for port in out) or (text.strip() and not out):
+        raise ValueError(t("nodes.ingress.bad_port"))
+    return list(dict.fromkeys(out))
+
+
+def create_direct(panel: Any, name: str, address: str, gateway_id: int | None = None, ports: str = "") -> int:
+    """`ports` — gdy dostawca otwiera tylko kilka portów: pierwszy dostaje węzeł, drugi wejście wspólne dla wszystkich stron.
+    Port dopisany do adresu jest portem węzła."""
+    found = open_ports(ports)
+    base = sync._base_url(address, found[0] if found else external_wg.NODE_PORT)
     host = urlparse(base).hostname
+    entry = next((port for port in found if port != urlparse(base).port), None)
+    if found and entry is None:
+        raise ValueError(t("join.ports_one"))
     return panel.db.insert(
         "nodes", name=name.strip()[:60] or host, transport="direct", api_url=base, status="pending", proxy_address=host,
+        ingress_port=entry,  # bez sekretu = zaplanowane; włącza je open_entry po sparowaniu
         gateway_id=gateway_id or None, pair_secret=panel.sealer.seal(pairing.new_code(groups=6)), created_at=now(),
     )  # fmt: skip
+
+
+def open_entry(panel: Any, node: dict) -> Any:
+    """Po sparowaniu: zaplanowane wejście węzła (jeden port na wszystkie strony). Pobiera obraz nginx, więc jako zadanie."""
+    from . import node_ingress
+
+    if not node.get("ingress_port") or node.get("ingress_secret"):
+        return None
+    port = int(node["ingress_port"])
+
+    async def work(job: Any) -> Any:
+        try:
+            result = await node_ingress.enable(panel, node, port)
+        except Exception:
+            panel.db.update("nodes", node["id"], ingress_port=None)  # inaczej ustawienia pokazywałyby wejście, którego nie ma
+            raise
+        job.log(t("join.entry_done", port=port))
+        return result
+
+    return panel.jobs.start("node", t("join.entry_job", port=port, node=node["name"]), work)
 
 
 def create_behind_wg(panel: Any, srv: dict, name: str, internet: bool = True) -> int:

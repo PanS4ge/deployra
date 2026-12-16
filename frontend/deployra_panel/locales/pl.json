@@ -149,7 +149,9 @@
       "container_crash_loop": "Kontener {name} znajduje się w pętli awarii (stan restarting). Sprawdź logi kontenera.",
       "node_docker": "Węzeł działa, ale jego Docker milczy ({error}). Zrestartuj Dockera na serwerze.",
       "container_cut_off": "Kontener działa, ale stracił sieć, bo kontener {owner}, z którym ją dzieli, zrestartował się. Kliknij „Napraw” na liście kontenerów.",
-      "wg_client_offline": "Offline od {minutes} min (serwer {server}, adres {ip})"
+      "wg_client_offline": "Offline od {minutes} min (serwer {server}, adres {ip})",
+      "container_cut_off_stopped": "Kontener działa, ale nie ma sieci, bo kontener {owner}, z którym ją dzieli, jest zatrzymany. Uruchom {owner}.",
+      "container_cut_off_tried": "Automatyczna naprawa była uruchamiana kilka razy w ciągu doby. Sprawdź, czy {owner} nie restartuje się w kółko."
     },
     "threshold": "Próg",
     "title": {
@@ -180,7 +182,8 @@
       "node_docker": "{name}: Docker nie odpowiada",
       "container_cut_off": "{name}: odcięty od sieci",
       "wg_client_offline": "{name}: rozłączony z VPN"
-    }
+    },
+    "auto_fix": "Naprawiaj automatycznie"
   },
   "analytics": {
     "days": "{count} dni",
@@ -3003,7 +3006,6 @@
     "client_name": "Nazwa nowego klienta",
     "clients": "Klienci",
     "clients_count": "klientów: {count}",
-    "created": "Utworzono serwer — dodaj klientów i uruchom go.",
     "delete": "Usuń serwer",
     "delete_client_confirm": "Usunąć klienta {name}? Jego konfiguracja przestanie działać.",
     "delete_confirm": "Usunąć serwer i wszystkich klientów z panelu?",
@@ -3018,7 +3020,7 @@
     "expired": "wygasł",
     "expires": "Wygasa",
     "gateway": "Bramka",
-    "gateway_locked": "Zatrzymaj serwer, zanim zmienisz bramkę.",
+    "gateway_locked": "Działającego serwera nie przeniesiesz na inną bramkę.",
     "gateway_unknown": "brak odpowiedzi bramki",
     "host": "Adres publiczny",
     "host_hint": "Domena lub IP, które klienci wpisują jako Endpoint.",
@@ -3056,10 +3058,6 @@
     "status_active": "działa",
     "status_draft": "szkic",
     "status_stopped": "zatrzymany",
-    "stop": "Zatrzymaj",
-    "stop_confirm": "Zatrzymać serwer? Wszyscy klienci stracą połączenie.",
-    "stop_first": "Najpierw zatrzymaj serwer.",
-    "stopped": "Serwer zatrzymany.",
     "subnet": "Podsieć",
     "suspended": "Wstrzymane tunele bramki",
     "sync_failed": "Zapisano, ale bramka zgłosiła błąd: {error}",
@@ -3113,7 +3111,9 @@
     "watch_off": "Włącz alert, gdy klient zniknie",
     "watch_hint": "Dzwonek włącza alert, gdy klient zniknie na dłużej. Sprawdza się przy serwerach i komputerach połączonych na stałe; telefon rozłącza się sam. Czas i kanały:",
     "watch_enabled": "Alert dla {name} włączony",
-    "watch_disabled": "Alert dla {name} wyłączony"
+    "watch_disabled": "Alert dla {name} wyłączony",
+    "always_on": "Zawsze włączony. Gdy padnie, Deployra sama go podniesie.",
+    "delete_confirm_active": "Ten serwer działa. Usunięcie odetnie wszystkich klientów ({count}) i skasuje ich konfiguracje. Tego nie da się cofnąć."
   },
   "ai": {
     "title": "Asystent AI",
@@ -3267,14 +3267,13 @@
     "way_tunnel": "Zwykły serwer, VPS albo komputer w domu",
     "way_tunnel_hint": "Wklejasz jedno polecenie. Nie otwierasz żadnych portów, działa też za routerem.",
     "way_direct": "Serwer z publicznym adresem IP",
-    "way_direct_hint": "Panel łączy się z nim wprost na porcie 2750, bez VPN.",
+    "way_direct_hint": "Panel łączy się z nim wprost, bez VPN. Wystarczą dwa otwarte porty.",
     "way_wg": "Serwer bez internetu albo bez publicznego IP",
-    "way_wg_hint": "Łączy się z Deployrą przez WireGuard. Stamtąd dostaje domeny i dostęp do internetu.",
+    "way_wg_hint": "Łączy się z Deployrą przez WireGuard, bez otwierania portów. Stamtąd dostaje domeny i dostęp do internetu.",
     "name": "Nazwa serwera",
     "next": "Dalej",
     "connects_to": "Połączy się z bramką {target}",
     "address": "Adres IP albo domena serwera",
-    "address_hint": "Port inny niż 2750 dopisz po dwukropku, np. 203.0.113.5:20001.",
     "gateway": "Bramka dla domen",
     "gateway_hint": "Przez nią ruch z domen trafi do aplikacji na tym serwerze.",
     "wg_path": "domena → Deployra ← WireGuard ← serwer",
@@ -3309,7 +3308,17 @@
     "c_docker": "Docker, jeśli go jeszcze nie ma",
     "c_node": "Węzeł Deployry",
     "conf_only": "Pokaż sam plik konfiguracji WireGuard",
-    "conf_hint": "Polecenie wyżej zapisuje go samo. Ręcznie wgraj go jako"
+    "conf_hint": "Polecenie wyżej zapisuje go samo. Ręcznie wgraj go jako",
+    "ports_switch": "Przełącz",
+    "entry_plan": "Wszystkie strony z tego serwera pójdą przez port {port}. Włączy się to samo po połączeniu.",
+    "entry_job": "Wspólny port {port} dla stron ({node})",
+    "entry_done": "Strony z tego węzła idą teraz przez port {port}",
+    "ports": "Otwarte porty",
+    "ports_hint": "Wypisz po przecinku, gdy dostawca otwiera tylko niektóre, np. mikr.us. Puste = wszystkie otwarte.",
+    "ports_node": "węzeł, tędy steruje nim panel",
+    "ports_sites": "wszystkie strony z tego serwera (ingress)",
+    "ports_rest": "wolne, np. na serwer gry: wpisz taki port ręcznie przy aplikacji",
+    "ports_one": "Jeden port to za mało na takie połączenie. Wybierz sposób przez WireGuard, on nie potrzebuje żadnego otwartego portu."
   },
   "cfg": {
     "title": "Szybkie ustawienia",
@@ -3475,7 +3484,10 @@
     "repair": "Napraw",
     "job": "Naprawa sieci: {name} ({node})",
     "node_too_old": "Ten węzeł jest starszy niż 4.0.2. Zaktualizuj go albo zrestartuj kontener ręcznie",
-    "open": "Pokaż"
+    "open": "Pokaż",
+    "job_auto": "Automatyczna naprawa sieci: {name} ({node})",
+    "auto_done_title": "{name}: sieć naprawiona automatycznie",
+    "auto_done": "Kontener stracił sieć po restarcie kontenera {owner}. Deployra podpięła go z powrotem."
   },
   "down": {
     "checking": "Bramka sprawdza wszystkie strony, to chwilę potrwa…",

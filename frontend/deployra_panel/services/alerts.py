@@ -1,6 +1,6 @@
 """Alerty: reguły z progami (CPU, RAM, dysk, węzeł offline, pamięć aplikacji, OOM, pętla restartów) i zdarzenia.
 
-Ustawienia (`alerts` w bazie): {reguła: {enabled, threshold, minutes, channels, auto_move}} — każda reguła
+Ustawienia (`alerts` w bazie): {reguła: {enabled, threshold, minutes, channels, auto_move, auto_fix}} — każda reguła
 ma własną listę kanałów ("panel" i/lub id kanałów z `notify_channels`). Próg musi trwać `minutes`
 minut, zanim alert wystrzeli; wraca do normy dopiero poniżej progu minus histereza (bez trzepotania).
 Aktywne alerty leżą w tabeli `alerts` (status firing/resolved), czasy przekroczeń — w pamięci.
@@ -29,6 +29,7 @@ class Rule:
     unit: str = "%"
     level: str = "warn"
     can_auto_move: bool = False
+    can_auto_fix: bool = False  # domyślnie włączone (services/netfix.py)
 
 
 RULES: dict[str, Rule] = {
@@ -59,7 +60,7 @@ RULES: dict[str, Rule] = {
     "volume_backup_failed": Rule("event", level="err"),  # nowa wersja obrazu aplikacji / aktualizacja automatyczna
     "container_crash_loop": Rule("container", level="err"),  # kontener w pętli restartów / restarting
     "wg_client_offline": Rule("wg_client", None, 10),  # klient VPN z włączonym dzwonkiem (zakładka WireGuard)
-    "container_cut_off": Rule("container", None, 1, level="err"),  # sieć właściciela (`network_mode: container:`) już nie istnieje
+    "container_cut_off": Rule("container", None, 1, level="err", can_auto_fix=True),  # sieć właściciela (`network_mode: container:`) już nie istnieje
 }
 
 
@@ -76,6 +77,7 @@ def settings(panel: Any) -> dict[str, dict[str, Any]]:
             "minutes": current.get("minutes", rule.minutes),
             "channels": list(current.get("channels", usual)),
             "auto_move": bool(current.get("auto_move", False)) and rule.can_auto_move,
+            "auto_fix": bool(current.get("auto_fix", True)) and rule.can_auto_fix,
         }
     return out
 
@@ -99,6 +101,8 @@ def save_settings(panel: Any, values: dict[str, dict[str, Any]]) -> None:
             entry["minutes"] = minutes
         if rule.can_auto_move:
             entry["auto_move"] = bool(value.get("auto_move"))
+        if rule.can_auto_fix:
+            entry["auto_fix"] = bool(value.get("auto_fix"))
         clean[rule_id] = entry
     panel.db.set_setting("alerts", clean)
 
@@ -244,11 +248,19 @@ async def _lasting(panel: Any, tracker: Tracker, active: dict, rule_id: str, kin
 
 async def _cut_off(panel: Any, tracker: Tracker, active: dict, node: dict[str, Any], items: list[dict], now_ts: float) -> bool:
     """Kontenery odcięte od sieci; rozpoznawane po nazwie, bo naprawa może zmienić ID."""
+    from . import netfix
+
     rule_id, kind, seen, fired = "container_cut_off", f"container:{node['id']}", set(), False
     for item in items:
         target = zlib.crc32(str(item["name"]).encode()) & 0x7FFFFFFF
         seen.add(target)
-        text = t("alerts.text.container_cut_off", owner=item.get("owner") or "?")
+        if netfix.pending(panel, node["id"], item, now_ts):
+            tracker.since.setdefault((rule_id, kind, target), now_ts)
+            continue
+        owner = item.get("owner") or "?"
+        text = t("alerts.text.container_cut_off_stopped" if item.get("reason") == "stopped" else "alerts.text.container_cut_off", owner=owner)
+        if netfix.exhausted(node["id"], item, now_ts):
+            text += " " + t("alerts.text.container_cut_off_tried", owner=owner)
         fired |= await _lasting(panel, tracker, active, rule_id, kind, target, f"{node['name']} · {item['name']}", text, now_ts)
     for key in [k for k in tracker.since if k[0] == rule_id and k[1] == kind and k[2] not in seen]:
         tracker.since.pop(key)
