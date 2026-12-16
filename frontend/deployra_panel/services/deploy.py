@@ -27,6 +27,17 @@ def store(panel: Any, spec: AppSpec, options: dict) -> str:
     return panel.sealer.seal(json.dumps({"spec": spec.model_dump(mode="json"), "options": options}, ensure_ascii=False))
 
 
+ISOLATED_SINCE = (4, 0, 4)
+
+
+def isolates(node: dict[str, Any]) -> bool:
+    """Czy węzeł umie trzymać aplikację w sieci jednego konta (starszy włożyłby ją do wspólnej, obok cudzych baz)."""
+    from deployra_common.updates import parse_version
+
+    version = parse_version((node.get("info") or {}).get("version"))
+    return bool(version and tuple(version[:3]) >= ISOLATED_SINCE)
+
+
 def strategy_columns(spec: AppSpec) -> dict:
     """Kopia ustawień sposobu wdrażania z specyfikacji (kolumny apps; węzeł dostaje je w specyfikacji)."""
     return {"zero_downtime": int(spec.zero_downtime), "health_path": spec.health_path}
@@ -102,6 +113,8 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         raise JobFailed(t("msg.app_node_missing"))
     spec = env_groups.effective(panel, app_id, spec)  # zmienne współdzielone wchodzą przy każdym wdrożeniu
     spec = spec.model_copy(update={"refresh_image": refresh, "verify": verify and bool(spec.domains), "cleanup": cleanup})
+    if spec.network and spec.source.kind in ("image", "runtime", "git") and not spec.source.git_static_dir and not isolates(node):
+        raise JobFailed(t("guest.old_node"))
     first = app["status"] == "new"
     panel.db.update("apps", app_id, status="deploying", last_job=job.id, last_error=None)
     inplace = None

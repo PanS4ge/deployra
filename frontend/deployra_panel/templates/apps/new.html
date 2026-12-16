@@ -183,6 +183,7 @@
         <input class="input" name="host_port" type="number" min="1" max="65535" x-model="hport" :disabled="worker || kind === 'static'"
                :placeholder="'{{ t('apps.host_port_auto') }} (' + pool()[0] + '–' + pool()[1] + ')'" style="max-width: 260px">
         <div class="hint">{{ t("apps.public_port_hint") }}</div>
+        {% for n in nodes if n.open_ports %}<div class="hint" x-show="node == {{ n.id }}" x-cloak><i class="bi bi-door-open"></i> {{ t("join.ports") }}: <span class="mono">{{ n.open_ports }}</span></div>{% endfor %}
       </div>
       <div class="row" style="gap: 22px">
         <label class="check"><input type="checkbox" name="https" value="1" checked x-model="httpsOn"><span class="sw"></span><span>{{ t("apps.https_le") }}</span></label>
@@ -195,7 +196,7 @@
     </div>
   </div>
 
-  <div class="row between">
+  <div class="row between wizard-nav">
     <button type="button" class="btn ghost" x-show="step > 1" @click="step--"><i class="bi bi-arrow-left"></i> {{ t("apps.prev") }}</button>
     <span class="spacer"></span>
     <button type="button" class="btn primary" x-show="step < 4" @click="if (step === 2 && !name) { toast(I18N.app_name_required, 'warn'); return; } step++; sync()">{{ t("apps.next") }} <i class="bi bi-arrow-right"></i></button>

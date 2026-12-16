@@ -14,6 +14,7 @@ from typing import Any
 
 from deployra_common.i18n import tr
 
+from .. import __version__
 from . import docker_svc, netns, stack_files
 
 ONEOFF = ("install", "transfer")
@@ -95,7 +96,7 @@ class UsageSampler:
         except Exception as exc:  # noqa: BLE001 — demon nie działa albo odrzuca zapytania
             self._stuck_since = self._stuck_since or time.time()
             docker = {"ok": False, "error": str(exc)[:300], "since": self._stuck_since}
-        return {"ts": time.time(), "host": ctx.vitals.latest(), **data, "docker": docker}
+        return {"ts": time.time(), "version": __version__, "host": ctx.vitals.latest(), **data, "docker": docker}
 
     def _read(self, ctx: Any) -> dict[str, Any]:
         client = ctx.docker

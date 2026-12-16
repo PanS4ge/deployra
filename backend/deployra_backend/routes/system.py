@@ -10,8 +10,10 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
+import psutil
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.sse import EventSourceResponse
 from loguru import logger
@@ -139,7 +141,19 @@ def info(refresh: bool = False, ctx: Context = Depends(get_ctx)) -> dict:
         if ctx.config.sftp_enabled
         else None,
         **ctx.vitals.static_info(),
+        "hardware": _hardware(ctx),
     }
+
+
+def _hardware(ctx: Context) -> dict[str, Any]:
+    from ..services import hardware
+
+    try:
+        cpus = int(ctx.docker.info().get("NCPU") or 0) or None  # w LXC: tyle rdzeni, ile dostał kontener
+    except Exception:  # noqa: BLE001 — bez Dockera zostaje to, co widać w /proc
+        cpus = None
+    host = ctx.vitals.latest()
+    return hardware.read(host.get("ram_total"), psutil.virtual_memory().total, cpus, host.get("disk_total"))
 
 
 class ProxmoxConfig(BaseModel):

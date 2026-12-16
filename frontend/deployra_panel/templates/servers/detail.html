@@ -4,7 +4,7 @@
 {% set running = state and state.state == "running" %}
 {% block crumbs %}<div class="crumbs"><a href="/servers">{{ t("servers.my_servers") }}</a> /</div>{% endblock %}
 {% block actions %}
-{% if state %}{{ state_badge(state.state) }}{% else %}<span class="badge err">{{ t("msg.node_not_responding") }}</span>{% endif %}
+{% if site_only %}{% elif state %}{{ state_badge(state.state) }}{% else %}<span class="badge err">{{ t("msg.node_not_responding") }}</span>{% endif %}
 {% if "P" in perms %}
   {% if running %}
   <button class="btn sm" hx-post="/servers/{{ row.id }}/power/restart" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-clockwise"></i> Restart</button>
@@ -28,7 +28,9 @@
   <div class="card stat">
     <div class="label"><i class="bi bi-globe2"></i> {{ t("common.address") }}</div>
     {% if row.app and row.app.play_address %}<div class="mono trunc">{{ row.app.play_address }}</div><div class="small muted">{{ t("guest.play_hint") }}</div>
+    {% elif address %}<div class="mono trunc">{{ address }}</div><div class="small muted">{{ t("guest.direct_hint") }}</div>
     {% else %}{% for d in (row.app.domains if row.app else []) or [] %}<a class="mono trunc" href="https://{{ d }}" target="_blank" rel="noopener">{{ d }}</a>{% else %}<span class="muted">—</span>{% endfor %}{% endif %}
+    {% if spec and spec.network and spec.container_port and not site_only %}<div class="small muted" style="overflow-wrap: anywhere">{{ t("guest.inside") }} <code>app-{{ spec.slug }}:{{ spec.container_port }}</code></div>{% endif %}
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-hdd-network"></i> {{ t("apps.node") }}</div>
@@ -69,6 +71,28 @@
     <form class="card-body stack" hx-post="/servers/{{ row.id }}/upload" hx-encoding="multipart/form-data" hx-swap="none">
       <div class="row"><input class="input" type="file" name="file" accept=".zip" required style="flex: 1"><button class="btn primary"><span class="spin"></span><i class="bi bi-upload"></i> {{ t("apps.publish_zip") }}</button></div>
       <div class="small muted">{{ t("apps.zip_hint_runtime") if row.app.kind == "runtime" else t("apps.zip_hint") }}</div>
+    </form>
+  </div>
+  {% endif %}
+  {% if editable and "D" in perms %}{% set src = spec.source %}
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-{{ 'git' if src.kind == 'git' else 'terminal' }}"></i> {{ t("nav.settings") }}</h3></div>
+    <form class="card-body stack" hx-post="/servers/{{ row.id }}/source" hx-swap="none">
+      <div class="form-grid">
+        {% if src.kind == "git" %}
+        <div class="field full"><label>{{ t("apps.repository") }}</label><input class="input mono" name="git_url" value="{{ src.git_url }}" required></div>
+        <div class="field"><label>{{ t("apps.branch") }}</label><input class="input mono" name="git_branch" value="{{ src.git_branch }}"></div>
+        <div class="field"><label>{{ t("apps.git_token") }}</label><input class="input" name="git_token" type="password" autocomplete="off" placeholder="{{ t('apps.set_leave_empty') if src.git_token else t('apps.optional') }}"></div>
+        {% if src.git_static_dir %}<div class="field"><label>{{ t("apps.static_dir") }}</label><input class="input mono" name="git_static_dir" value="{{ src.git_static_dir }}" required></div>
+        {% else %}<div class="field"><label>Dockerfile</label><input class="input mono" name="dockerfile" value="{{ src.dockerfile }}"></div>
+        <div class="field"><label>{{ t("apps.build_context") }}</label><input class="input mono" name="build_context" value="{{ src.build_context }}"></div>{% endif %}
+        {% else %}
+        <div class="field full"><label>{{ t("apps.start_command") }}</label><input class="input mono" name="start_command" value="{{ src.start_command or '' }}" placeholder="{{ runtime.start if runtime }}"></div>
+        <div class="field full"><label>{{ t("apps.install_command") }}</label><input class="input mono" name="install_command" value="{{ src.install_command or '' }}" placeholder="{{ (runtime.install if runtime) or '—' }}"></div>
+        {% endif %}
+        {% if spec.container_port %}<div class="field"><label>{{ t("apps.listen_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port }}"></div>{% endif %}
+      </div>
+      <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("stacks.save_deploy") }}</button></div>
     </form>
   </div>
   {% endif %}

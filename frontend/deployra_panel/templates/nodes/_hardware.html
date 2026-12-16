@@ -1,0 +1,24 @@
+{# Podzespoły serwera; `hw` przychodzi z węzła w /api/info #}
+{% set hw = info.hardware or {} %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-cpu"></i> {{ t("hw.title") }}</h3>{% if hw %}<span class="badge">{{ t("hw.kind." ~ hw.kind) }}</span>{% endif %}</div>
+  <div class="card-body stack">
+    {% if hw %}
+    {% if hw.kind == "container" %}
+    <div class="callout info"><i class="bi bi-pie-chart"></i><div class="small">{{ t("hw.share", cores=hw.cpus or "?", ram=(hw.ram or 0) | bytes, disk=(hw.disk or 0) | bytes) }}</div></div>
+    {% endif %}
+    <dl class="kv">
+      {% if hw.machine %}<dt>{{ t("hw.machine") }}</dt><dd>{{ hw.machine }}</dd>{% endif %}
+      <dt>{{ t("hw.cpu") }}</dt><dd>{{ hw.cpu.model or t("hw.unknown") }}
+        <div class="muted small">{% if hw.cpu.cores and hw.cpu.threads and hw.cpu.cores != hw.cpu.threads %}{{ t("hw.cores_threads", cores=hw.cpu.cores, threads=hw.cpu.threads) }}{% else %}{{ t("nodes.cores", count=hw.cpu.threads or hw.cpus or "?") }}{% endif %}{% if hw.cpu.mhz %} · {{ t("hw.up_to", ghz="%.1f" | format(hw.cpu.mhz / 1000)) }}{% endif %}</div></dd>
+      <dt>{{ t("hw.ram") }}</dt><dd>{{ (hw.ram_machine if hw.kind == "container" else hw.ram or hw.ram_machine or 0) | bytes }}</dd>
+      {% if hw.gpus %}<dt>{{ t("hw.gpu") }}</dt><dd>{% for gpu in hw.gpus %}<div>{{ gpu }}</div>{% endfor %}</dd>{% endif %}
+      {% if hw.disks %}<dt>{{ t("hw.disks") }}</dt><dd>{% for disk in hw.disks %}<div>{{ disk.size | bytes }} <span class="badge">{{ t("hw.virtual") if disk.type == "virtual" else disk.type }}</span> <span class="muted small">{{ disk.model or disk.name }}</span></div>{% endfor %}</dd>
+      {% elif hw.disk %}<dt>{{ t("hw.disks") }}</dt><dd>{{ hw.disk | bytes }}</dd>{% endif %}
+      {% if hw.network_mbps %}<dt>{{ t("hw.network") }}</dt><dd>{{ "%g Gb/s" | format(hw.network_mbps / 1000) if hw.network_mbps >= 1000 else "%d Mb/s" | format(hw.network_mbps) }}</dd>{% endif %}
+    </dl>
+    {% else %}
+    <div class="small muted">{{ t("hw.old_node") }}</div>
+    {% endif %}
+  </div>
+</div>

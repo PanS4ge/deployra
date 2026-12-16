@@ -165,11 +165,32 @@ def cleanup(panel: Any) -> None:
     alerts.cleanup(panel)
 
 
+INFO_AGE = 6 * 3600  # s — opis węzła (wersja, podzespoły, adres) zmienia się rzadko
+_INFO_AT: dict[int, float] = {}
+
+
+async def refresh_info(panel: Any, node: dict[str, Any], usage: dict[str, Any], ts: float) -> None:
+    """Opis węzła odświeża się sam: po starcie panelu, po aktualizacji węzła i co kilka godzin."""
+    age = ts - _INFO_AT.get(node["id"], 0.0)
+    updated = usage.get("version") not in (None, (node.get("info") or {}).get("version"))
+    if age < (300 if updated else INFO_AGE):
+        return
+    _INFO_AT[node["id"]] = ts
+    try:
+        info = await asyncio.wait_for(panel.node_client(node).get("/api/info"), timeout=20)
+    except Exception as exc:  # noqa: BLE001 — zostaje poprzedni opis
+        logger.debug(f"opis węzła {node['name']}: {type(exc).__name__}: {exc}")
+        return
+    if isinstance(info, dict) and info.get("service"):
+        panel.db.update("nodes", node["id"], info=info)
+
+
 async def tick(panel: Any, tracker: alerts.Tracker) -> None:
     nodes = panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired'")
     results = await asyncio.gather(*(fetch(panel, node) for node in nodes))
     ts = time.time()
     alerts.forget_settings_cache()
+    await asyncio.gather(*(refresh_info(panel, node, usage, ts) for node, usage in zip(nodes, results) if usage is not None))
     for node, usage in zip(nodes, results):
         apps = {a["slug"]: a for a in panel.db.fetchall("SELECT * FROM apps WHERE node_id = ?", [node["id"]])}
         if usage is not None:

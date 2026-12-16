@@ -6,7 +6,8 @@ RUN apk add --no-cache \
         bash iproute2 iptables ip6tables \
         wireguard-tools wireguard-go \
         docker-cli docker-cli-compose docker-cli-buildx \
-        git openssh-client
+        git openssh-client \
+        hwdata-pci
 
 WORKDIR /app
 

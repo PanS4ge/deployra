@@ -322,8 +322,11 @@ def remove_network(client: Any, network_id: str) -> None:
     client.api.remove_network(network_id)
 
 
+CONFINED: dict[str, Any] = {"security_opt": ["no-new-privileges:true"], "pids_limit": 1024}
+
+
 def ensure_network(client: Any, name: str) -> None:
-    if not client.api.networks(names=[name]):
+    if not any(n["Name"] == name for n in client.api.networks(names=[name])):  # filtr Dockera łapie też nazwy podobne (deployra-u1 → deployra-u12)
         client.api.create_network(name, driver="bridge", attachable=True, labels={SYSTEM_LABEL: "network"})
 
 
@@ -351,6 +354,7 @@ def run_container(client: Any, spec: ContainerSpec) -> str:
         nano_cpus=int(spec.cpus * 1e9) if spec.cpus else None,
         network_mode=spec.network or None,
         log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "3"}},
+        **(CONFINED if spec.confined else {}),
     )
     container = client.api.create_container(
         spec.image,

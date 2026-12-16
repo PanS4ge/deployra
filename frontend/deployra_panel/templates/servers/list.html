@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import empty, meter, status_badge %}
-{% block actions %}{% if left %}<a class="btn primary" href="/servers/new"><i class="bi bi-plus-lg"></i> {{ t("guest.new") }}</a>{% endif %}{% endblock %}
+{% block actions %}{% if can_create %}<a class="btn primary" href="/servers/new"><i class="bi bi-plus-lg"></i> {{ t("guest.new") }}</a>{% endif %}{% endblock %}
 {% block content %}
 {% if rows %}
 <div class="grid grid-auto">
@@ -9,7 +9,7 @@
     <div class="card-head">
       <i class="bi bi-{{ 'rocket-takeoff' if r.kind == 'app' else 'box' }}" style="font-size: 1.3rem; color: var(--violet-2)"></i>
       <div style="flex: 1; min-width: 0"><div class="name trunc">{{ r.label }}</div>
-        <div class="small muted trunc">{% if r.app and r.app.play_address %}{{ r.app.play_address }}{% elif r.app and r.app.domains %}{{ r.app.domains[0] }}{% elif r.node %}{{ r.node.name }}{% endif %}</div></div>
+        <div class="small muted trunc">{% if r.app and r.app.play_address %}{{ r.app.play_address }}{% elif r.app and r.app.domains %}{{ r.app.domains[0] }}{% elif r.app and address(r.node, r.app) %}{{ address(r.node, r.app) }}{% elif r.node %}{{ r.node.name }}{% endif %}</div></div>
       {% if r.app %}{{ status_badge(r.app.status) }}{% endif %}
     </div>
     <div class="card-body stack" style="gap: 6px">
@@ -21,5 +21,5 @@
   </a>
   {% endfor %}
 </div>
-{% else %}{{ empty("hdd-stack", t("guest.none_yet") if left else t("servers.none_yours")) }}{% endif %}
+{% else %}{{ empty("hdd-stack", t("guest.none_yet") if can_create else t("servers.none_yours")) }}{% endif %}
 {% endblock %}

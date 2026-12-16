@@ -8,7 +8,7 @@ import yaml
 from fastapi.testclient import TestClient
 from test_resources import host, nodes  # noqa: F401 — fixture `nodes`
 
-from deployra_panel.services import deploy, dns, guest, resources
+from deployra_panel.services import deploy, dns, guest, node_ingress, resources
 
 QUOTA = {"servers": 1, "memory_mb": 1024, "cpus": 2, "domains": ["example.com"], "nodes": [], "pick_node": False}
 
@@ -83,6 +83,114 @@ def finish(panel, app):
     raise AssertionError("zadanie wisi")
 
 
+def unlimited(panel, user, **over):
+    panel.db.update("users", user["id"], quota={**QUOTA, "servers": None, "memory_mb": None, "cpus": None, **over})
+    for node in panel.db.all("nodes"):
+        panel.db.update("nodes", node["id"], info={**(node["info"] or {}), "version": "4.0.4"})
+
+
+def newest(panel):
+    app = panel.db.fetchone("SELECT * FROM apps ORDER BY id DESC")
+    finish(panel, app)
+    return panel.db.get("apps", app["id"]), deploy.load(panel, app)[0]
+
+
+def test_limits_can_be_a_number_or_none(friend, panel, admin, nodes):
+    client, user = friend
+    form = {"id": user["id"], "email": user["email"], "scoped": "2", "quota_servers_free": "1", "quota_memory_free": "1", "quota_domain": "example.com"}
+    assert admin.post("/settings/users/save", data=form).status_code == 204
+    quota = panel.db.get("users", user["id"])["quota"]
+    assert quota["servers"] is None and quota["memory_mb"] is None and quota["cpus"] is None
+    assert "Bez limitu" in client.get("/servers/new").text
+    for i in range(3):
+        assert client.post("/servers/new", data={"name": f"baza{i}", "kind": "image", "image": "mysql:8", "container_port": "3306", "env": "MYSQL_ROOT_PASSWORD=x"}).status_code == 204
+    app, spec = newest(panel)
+    service = yaml.safe_load(spec.source.compose)["services"]
+    main = next(iter(service.values()))
+    assert len(panel.db.all("apps")) == 3 and "mem_limit" not in main and "cpus" not in main and main["pids_limit"] == 1024
+    assert spec.env == {"MYSQL_ROOT_PASSWORD": "x"} and main["environment"]["MYSQL_ROOT_PASSWORD"] == "${MYSQL_ROOT_PASSWORD}"
+    assert spec.network is None  # starszy węzeł: stack i tak ma własną sieć
+    page = admin.get("/settings/users").text  # formularz pamięta „bez limitu”
+    assert "quota_servers_free" in page and "free: true" in page
+    assert admin.post("/settings/users/save", data={**form, "quota_servers_free": "", "quota_servers": "3"}).status_code == 204
+    assert client.post("/servers/new", data={"name": "x", "kind": "image", "image": "redis", "container_port": "6379"}).status_code == 400
+
+
+def test_every_source_from_the_admin_wizard(friend, panel, admin, nodes):
+    client, user = friend
+    git = {"name": "Repo", "kind": "git", "git_url": "https://github.com/a/b.git", "container_port": "3000", "data_path": "/app/data", "label": "repo", "zone": "example.com"}
+    assert client.post("/servers/new", data=git).status_code == 400  # węzeł w starej wersji nie odizoluje aplikacji
+    unlimited(panel, user, memory_mb=512, servers=None)
+    page = client.get("/servers/new").text
+    for text in ("docker-compose", "Strona statyczna", "Repozytorium Git", "Flask", "Bun", "Wklej polecenie", "Minecraft"):
+        assert text in page, text
+    for bad in ({"git_url": "file:///etc"}, {"git_url": "git@github.com:a/b.git"}, {"git_branch": "--upload-pack=x"}, {"data_path": "/a/../../etc"}, {"data_path": "dane"}):
+        assert client.post("/servers/new", data={**git, **bad}).status_code == 400, bad
+    assert client.post("/servers/new", data=git).status_code == 204
+    app, spec = newest(panel)
+    net = f"deployra-u{user['id']}"
+    assert app["kind"] == "git" and spec.network == net and spec.memory_mb == 512 and spec.domains == ["repo.example.com"] and spec.host_port is None
+    assert [(v.source, v.target) for v in spec.volumes] == [(f"{net}-{spec.slug}-data", "/app/data")]
+    grant = panel.db.fetchone("SELECT * FROM grants ORDER BY id DESC")
+    assert "git_branch" in client.get(f"/servers/{grant['id']}").text
+    assert client.post(f"/servers/{grant['id']}/source", data={"git_url": "file:///x"}).status_code == 400
+    assert client.post(f"/servers/{grant['id']}/source", data={"git_url": git["git_url"], "git_branch": "dev", "container_port": "4000"}).status_code == 204
+    app, spec = newest(panel)
+    assert spec.source.git_branch == "dev" and spec.container_port == 4000 and spec.network == net and spec.volumes
+
+    form = {"kind": "git", "name": "Repo", "git_url": git["git_url"], "container_port": "4000", "domains": "repo.example.com"}  # administrator zapisuje swoją edycję
+    assert admin.post(f"/apps/{app['id']}/edit", data=form).status_code in (200, 204, 303)
+    assert newest(panel)[1].network == net
+    assert "kolega@example.com" in admin.get("/apps").text and "kolega@example.com" in admin.get(f"/apps/{app['id']}").text
+
+    zip_file = {"file": ("strona.zip", b"PK", "application/zip")}
+    assert client.post("/servers/new", data={"name": "Wizytówka", "kind": "static"}).status_code == 400  # strona bez domeny nie ma adresu
+    nodes_uploaded = []
+    for fake in nodes.values():
+        async def upload(path, _file, **_):
+            nodes_uploaded.append(path)
+            return {"files": 1}
+
+        fake.upload_file = upload
+    assert client.post("/servers/new", data={"name": "Wizytówka", "kind": "static", "label": "wiz", "zone": "example.com"}, files=zip_file).status_code == 204
+    app, spec = newest(panel)
+    grant = panel.db.fetchone("SELECT * FROM grants ORDER BY id DESC")
+    assert app["kind"] == "static" and grant["perms"] == "FD" and nodes_uploaded == [f"/api/apps/{spec.slug}/upload"]
+    detail = client.get(f"/servers/{grant['id']}").text
+    assert "/power/" not in detail and "/upload" in detail
+
+    assert client.post("/servers/new", data={"name": "Bot", "kind": "runtime", "runtime": "python-script", "label": "bot", "zone": "example.com"}).status_code == 204
+    app, spec = newest(panel)
+    assert spec.container_port is None and spec.domains == [] and spec.network == net
+    assert client.post("/servers/new", data={"name": "X", "kind": "runtime", "runtime": "cobol"}).status_code == 400
+    compose = "services:\n  web:\n    image: nginx\n    environment: {A: '${A}'}\n"
+    assert client.post("/servers/new", data={"name": "S", "kind": "compose", "compose": compose, "container_port": "80", "env": "A=1"}).status_code == 204
+    assert client.post("/servers/new", data={"name": "S", "kind": "compose", "compose": compose + "    privileged: true\n", "container_port": "80"}).status_code == 400
+
+
+def test_only_open_ports_of_the_node(friend, panel, admin, nodes):
+    """Maszyna z kilkoma otwartymi portami: port węzła i wspólne wejście stron odpadają, strona pod domeną nie zużywa portu."""
+    client, user = friend
+    unlimited(panel, user, nodes=[1])
+    assert admin.post("/nodes/1/open-ports", data={"ports": "abc"}).status_code == 400
+    assert admin.post("/nodes/1/open-ports", data={"ports": "20101, 30101-30103"}).status_code == 204
+    panel.db.update("nodes", 1, api_url="http://127.0.0.1:20101", ingress_port=30101)
+    redis = {"name": "Baza", "kind": "image", "image": "redis", "container_port": "6379"}
+    assert client.post("/servers/new", data={**redis, "label": "www3", "zone": "example.com"}).status_code == 204
+    app, spec = newest(panel)
+    assert spec.host_port not in (20101, 30101, 30102, 30103) and spec.network == f"deployra-u{user['id']}"
+    assert node_ingress.routes_for(panel, 1) == [{"domains": ["www3.example.com"], "upstream": f"app-{spec.slug}:6379"}]  # strona idzie wspólnym wejściem
+    assert client.post("/servers/new", data=redis).status_code == 204
+    assert newest(panel)[1].host_port == 30102
+    assert client.post("/servers/new", data={"name": "API", "kind": "runtime", "runtime": "python-flask"}).status_code == 204
+    app, spec = newest(panel)
+    assert spec.host_port == 30103
+    assert f":{app['host_port']}" in client.get("/servers").text
+    assert client.post("/servers/new", data=redis).status_code == 400 and len(panel.db.all("apps")) == 3  # porty się skończyły
+    text, _, port, play = guest.build(service(ports=["7777:7777", "7777:7777/udp"]), QUOTA, 7777, None, {30102}, False, [30102, 30103], True)
+    assert port == play == 30103 and yaml.safe_load(text)["services"]["gra"]["ports"] == ["30103:7777/udp"]
+
+
 def test_friend_sets_up_minecraft(friend, panel, nodes):
     client, user = friend
     resources.LATEST.clear()
@@ -139,7 +247,7 @@ def test_node_choice_needs_permission_and_docker_command(friend, panel, nodes):
     # strona WWW: domena przez host proxy, drugi raz ta sama jest zajęta
     site = {"name": "Strona", "template": "docker", "command": "docker run -p 8080:80 nginx", "label": "www2", "zone": "example.com"}
     assert client.post("/servers/new", data=site).status_code == 204
-    assert panel.db.get("apps", "strona", key="slug")["domains"] == ["www2.example.com"]
+    assert panel.db.get("apps", f"strona-u{user['id']}", key="slug")["domains"] == ["www2.example.com"]
     with pytest.raises(ValueError):
         guest.pick_domain(panel, QUOTA, "www2", "example.com")
 

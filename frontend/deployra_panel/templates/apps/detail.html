@@ -31,6 +31,7 @@
     <div class="label"><i class="bi bi-hdd-network"></i> {{ t("apps.node") }}</div>
     <a href="/nodes/{{ node.id }}">{{ node.name }}</a>
     <div class="small muted">{{ RUNTIME_META()[spec.source.runtime].name if spec.source.kind == "runtime" else spec.source.kind }}{% if spec.endpoint != "local" %} · {{ spec.endpoint }}{% endif %} · port {{ app.host_port or "—" }}</div>
+    {% if owner %}<a class="small" href="/settings/users/{{ owner.id }}/servers"><i class="bi bi-person"></i> {{ t("apps.owner") }}: {{ owner.email }}</a>{% endif %}
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-heart-pulse"></i> Uptime 24 h / {{ t("analytics.days", count=30) }}</div>

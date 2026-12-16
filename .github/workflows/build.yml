@@ -36,10 +36,17 @@ jobs:
           pip install ./shared -r backend/requirements.txt -r gateway/requirements.txt -r frontend/requirements.txt pytest anyio
       - name: Testy
         run: |
-          python -m pytest -q shared/tests
-          (cd backend && python -m pytest -q)
-          (cd gateway && python -m pytest -q)
-          (cd frontend && python -m pytest -q)
+          # nazwa testu i błąd trafiają do adnotacji przebiegu — widać je bez pobierania logów
+          run() {
+            (cd "$1" && shift && python -m pytest -q "$@" 2>&1 | tee /tmp/pytest.log) && return
+            grep -E "^(FAILED|ERROR|E  )" /tmp/pytest.log | head -8 | sed 's/^/::error::/'
+            return 1
+          }
+          set -o pipefail
+          run . shared/tests
+          run backend
+          run gateway
+          run frontend
           bash updater/tests/test_updater.sh
       - name: Wersja z taga zgadza się z kodem
         if: startsWith(github.ref, 'refs/tags/v')

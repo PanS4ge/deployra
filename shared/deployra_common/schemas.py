@@ -124,6 +124,7 @@ class ContainerSpec(BaseModel):
     memory_mb: int | None = Field(default=None, ge=16, le=262144)
     cpus: float | None = Field(default=None, gt=0, le=256)
     pull: bool = True
+    confined: bool = False  # aplikacja konta z przydziałem: bez podnoszenia uprawnień i z limitem procesów
 
     @field_validator("name")
     @classmethod
@@ -232,7 +233,7 @@ class AppSource(BaseModel):
         if self.kind == "git":
             if not self.git_url or not re.match(r"^(https://|git@|ssh://)[^\s]+$", self.git_url):
                 raise ValueError(tr("srv.schema.need_repo"))
-            if not re.match(r"^[A-Za-z0-9._/-]{1,100}$", self.git_branch):
+            if not re.match(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$", self.git_branch):
                 raise ValueError(tr("srv.schema.bad_branch"))
             for rel in (self.dockerfile, self.build_context, self.git_static_dir or "."):
                 if rel.startswith("/") or ".." in rel.split("/"):
@@ -258,6 +259,7 @@ class AppSpec(BaseModel):
     health_path: str | None = Field(default=None, max_length=200)  # np. /up — HTTP < 500 = zdrowy; brak = wystarczy „działa”
     refresh_image: bool = False  # jednorazowo (naprawa podatności): obraz środowiska i bazowy Dockerfile'a pobrane od nowa
     verify: bool = False  # jednorazowo: po starcie test HTTP (kod < 500), inaczej powrót do poprzedniej wersji
+    network: str | None = Field(default=None, pattern=r"^deployra-u\d{1,9}$")  # własna sieć konta z przydziałem zamiast wspólnej
     cleanup: bool = False  # jednorazowo: po udanym wdrożeniu usuń stary obraz (gdy nieużywany) i kopię przejętego kontenera
 
     @field_validator("slug")

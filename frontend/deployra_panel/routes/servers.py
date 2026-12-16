@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from typing import Any
 
 import httpx
@@ -76,40 +77,51 @@ async def servers(request: Request, panel: Panel = Depends(get_panel), user: dic
             row["usage"] = ((latest or {}).get("apps") or {}).get(app["slug"])
         elif latest:
             row["usage"] = next((c for c in latest.get("containers") or [] if c.get("name") == row["container"]), None)
-    return render(request, "servers/list.html", title=t("servers.my_servers"), rows=rows, left=guest.left(panel, user), quota=user.get("quota"))
+    return render(request, "servers/list.html", title=t("servers.my_servers"), rows=rows, can_create=guest.can_create(panel, user),
+                  address=guest.address)  # fmt: skip
 
 
 @router.get("/servers/new")
 def new_server(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
     """Konto z przydziałem stawia własny serwer (administrator ma zwykły kreator aplikacji)."""
-    count = guest.left(panel, user)
-    if not count:
+    if not guest.can_create(panel, user):
         return redirect(request, "/servers", t("guest.limit", count=user["quota"]["servers"]), "warn")
-    return render(request, "servers/new.html", title=t("guest.new"), quota=user["quota"], left=count, offers=guest.offers(panel),
-                  nodes=guest.allowed_nodes(panel, user["quota"]))  # fmt: skip
+    offers, nodes = guest.offers(panel), guest.allowed_nodes(panel, user["quota"])
+    return render(request, "servers/new.html", title=t("guest.new"), quota=user["quota"], allowance=guest.allowance(panel, user), offers=offers,
+                  offer_names={o["key"]: o["name"] for o in offers}, nodes=nodes, picks=resources.suggest(nodes, user["quota"].get("memory_mb")))  # fmt: skip
 
 
 @router.post("/servers/new")
 async def create_server(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
+    from .apps import _save_upload
     from .minecraft import panel_url
 
+    form, upload = await request.form(), None
     try:
-        grant_id, _ = await guest.create(panel, user, await request.form(), panel_url(request, panel))
+        upload = await _save_upload(panel, form.get("file"))
+        grant_id, _ = await guest.create(panel, user, form, panel_url(request, panel), upload)
     except ValidationError as exc:
         return toast("\n".join(e["msg"].removeprefix("Value error, ") for e in exc.errors()), "err", status=400)
     except ValueError as exc:
         return toast(str(exc), "err", status=400)
+    except (RemoteError, httpx.HTTPError) as exc:
+        return toast(getattr(exc, "detail", None) or t("msg.node_not_responding"), "err", status=502)
+    finally:
+        if upload:
+            os.unlink(upload)
     return redirect(request, f"/servers/{grant_id}")
 
 
 @router.get("/servers/{grant_id}")
-async def server(request: Request, row: dict = Depends(_grant), panel: Panel = Depends(get_panel)):
+async def server(request: Request, row: dict = Depends(_grant), panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
     target = access.target(panel, row)
     state = await _state(panel, target)
     spec = deploy.load(panel, row["app"])[0] if row["app"] else None
     job = panel.jobs.get(row["app"].get("last_job") or "") if row["app"] else None
     envtext = envfile.dump(spec.env, spec.env_scopes) if spec else ""
     return render(request, "servers/detail.html", title=row["label"], row=row, target=target, state=state, spec=spec, envtext=envtext,
+                  editable=guest.editable(row["app"], user), address=guest.address(target.node, row["app"]) if row["app"] else None,
+                  site_only=bool(spec and (spec.source.kind == "static" or spec.source.git_static_dir)),
                   job=job if job and not job.done else None, runtime=RUNTIMES.get((spec.source.runtime if spec else None) or ""))  # fmt: skip
 
 
@@ -136,6 +148,28 @@ async def delete_server(request: Request, row: dict = Depends(_grant), panel: Pa
     job = panel.jobs.start("remove", t("guest.removing", name=app["name"]), lambda job: deploy.remove(panel, job, app["id"], True))
     panel.db.update("apps", app["id"], last_job=job.id)
     return redirect(request, "/servers", t("guest.removing", name=app["name"]))
+
+
+@router.post("/servers/{grant_id}/source")
+async def change_source(request: Request, row: dict = Depends(_grant), panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    """Właściciel poprawia swoją aplikację z Gita albo z plików i od razu ją wdraża."""
+    app = row["app"]
+    if not guest.editable(app, user):
+        raise HTTPException(403, t("guest.not_yours"))
+    running = panel.jobs.get(app.get("last_job") or "")
+    if running and not running.done:
+        return toast(t("msg.deploy_running"), "warn", status=409)
+    try:
+        guest.change_source(panel, app, await request.form())
+    except ValidationError as exc:
+        return toast("\n".join(e["msg"].removeprefix("Value error, ") for e in exc.errors()), "err", status=400)
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+    from .apps import start_deploy
+
+    job = start_deploy(panel, panel.db.get("apps", app["id"]))
+    panel.db.update("apps", app["id"], last_job=job.id)
+    return redirect(request, f"/servers/{row['id']}")
 
 
 @router.post("/servers/{grant_id}/power/{action}")

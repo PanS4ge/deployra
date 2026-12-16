@@ -1,44 +1,117 @@
 {% extends "base.html" %}
+{% from "_macros.html" import node_room, node_best with context %}
 {% block crumbs %}<div class="crumbs"><a href="/servers">{{ t("servers.my_servers") }}</a> /</div>{% endblock %}
 {% block content %}
-<form class="card glow" style="max-width: 760px" hx-post="/servers/new" hx-swap="none" hx-disabled-elt="find button.primary"
-      x-data="{ what: {{ (offers[0].key if offers else 'docker') | tojson | forceescape }}, games: {{ (offers | selectattr('game') | map(attribute='key') | list) | tojson | forceescape }}, game: true,
-               get isGame() { return this.what === 'docker' ? this.game : this.games.includes(this.what) } }">
-  <div class="card-body stack" style="gap: 18px">
-    <div class="small muted">{{ t("guest.allowance", count=left, ram=quota.memory_mb) }}</div>
-    <div class="field"><label>{{ t("guest.name") }}</label><input class="input" name="name" required maxlength="60" autofocus placeholder="{{ t('guest.name_placeholder') }}"></div>
-    <div class="field">
-      <label>{{ t("guest.what") }}</label>
-      <select class="select" name="template" x-model="what">
-        {% for o in offers %}<option value="{{ o.key }}">{{ o.name }}</option>{% endfor %}
-        <option value="docker">{{ t("guest.own") }}</option>
-      </select>
-      {% for o in offers %}<div class="small muted" x-show="what === {{ o.key | tojson | forceescape }}" {{ "" if loop.first else "x-cloak" }}>{{ o.description }}</div>{% endfor %}
+{# Ten sam kreator, co u administratora, ale tylko z tym, na co pozwala przydział konta. #}
+{% set steps = [t("apps.step_source"), t("apps.step_details"), t("apps.step_where"), t("apps.step_domain")] %}
+{% set choose = quota.pick_node and nodes | length > 1 %}
+{% set kinds = [("image", "box"), ("compose", "layers")] + ([("static", "file-earmark-code")] if quota.domains else []) + [("git", "git")] %}
+<form class="stack" hx-post="/servers/new" hx-swap="none" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]" novalidate
+      @input="if ($event.target.name === 'container_port') cport = $event.target.value"
+      x-data="{
+        step: 1, kind: 'image', runtime: 'php', rport: '', cport: '', mem: '', template: '', node: 0, name: '', label: '', game: false,
+        rts: {{ RUNTIME_META() | tojson | forceescape }},
+        games: {{ (offers | selectattr('game') | map(attribute='key') | list) | tojson | forceescape }},
+        names: {{ offer_names | tojson | forceescape }},
+        pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; },
+        offer(id) { this.kind = 'template'; this.template = id; if (!this.name) this.name = this.names[id] || ''; },
+        get isGame() { return this.kind === 'template' ? this.games.includes(this.template) : (['image', 'docker', 'compose'].includes(this.kind) && this.game); },
+        get worker() { return this.kind === 'runtime' && !this.rport; },
+        get what() { return this.kind === 'runtime' ? this.rts[this.runtime].name : (this.kind === 'template' ? this.names[this.template] : {{ dict(image=t('apps.kind.image'), compose=t('apps.kind.compose'), static=t('apps.kind.static'), git=t('apps.kind.git'), docker=t('drun.title')) | tojson | forceescape }}[this.kind]); },
+        ok() {
+          const bad = [...this.$refs['s' + this.step].querySelectorAll('input, textarea, select')].find(e => !e.disabled && e.offsetParent && !e.checkValidity());
+          if (bad) bad.reportValidity();
+          return !bad;
+        },
+        go(n) { if (n < this.step || this.ok()) { this.step = n; window.scrollTo({ top: 0, behavior: 'smooth' }); } },
+      }" @submit.capture="if (step < 4) { $event.preventDefault(); $event.stopImmediatePropagation(); go(step + 1); } else if (!ok()) { $event.preventDefault(); $event.stopImmediatePropagation(); }">
+  <input type="hidden" name="kind" :value="kind"><input type="hidden" name="template" :value="template" :disabled="kind !== 'template'">
+  <div class="steps">
+    {% for label in steps %}<div class="step" :class="{ on: step === {{ loop.index }}, done: step > {{ loop.index }} }" @click="if (step > {{ loop.index }}) go({{ loop.index }})"><b>{{ loop.index }}</b> <span>{{ label }}</span></div>{% endfor %}
+  </div>
+
+  <div class="card" x-ref="s1" x-show="step === 1">
+    <div class="card-head"><h2>{{ t("apps.source_question") }}</h2><span class="spacer"></span><span class="small muted">{{ allowance }}</span></div>
+    <div class="card-body grid grid-2">
+      {% for key, icon in kinds %}
+      <div class="choice" :class="kind === '{{ key }}' && 'on'" @click="kind = '{{ key }}'"><i class="bi bi-{{ icon }}"></i><div><b>{{ t("apps.kind." ~ key) }}</b><span>{{ t("guest.git_hint") if key == "git" else t("apps.kind_hint." ~ key) }}</span></div></div>
+      {% endfor %}
+      <div class="choice" :class="kind === 'docker' && 'on'" @click="kind = 'docker'"><i class="bi bi-terminal"></i><div><b>{{ t("drun.title") }}</b><span>{{ t("drun.teaser") }}</span></div></div>
     </div>
-    <div class="stack" x-show="what === 'docker'" x-cloak style="gap: 14px">
-      <div class="field"><label>{{ t("drun.field") }}</label>
-        <textarea class="textarea mono" name="command" rows="7" spellcheck="false" placeholder="docker run -d -p 7777:7777 -v terraria:/world ryshe/terraria" :required="what === 'docker'"></textarea></div>
-      <div class="row" style="gap: 14px; flex-wrap: wrap; align-items: flex-end">
-        <div class="field" style="flex: 0 1 180px"><label>{{ t("guest.port") }}</label><input class="input mono" name="port" inputmode="numeric" pattern="[0-9]*" placeholder="{{ t('guest.port_auto') }}"></div>
-        <label class="check"><input type="checkbox" name="game" value="1" x-model="game"><span class="sw"></span> {{ t("guest.is_game") }}</label>
-      </div>
-    </div>
-    {% if quota.domains %}
-    <div class="field">
-      <label>{{ t("guest.domain") }}</label>
-      <div class="row" style="gap: 8px; flex-wrap: nowrap">
-        <input class="input mono" name="label" maxlength="42" style="flex: 1; min-width: 0" placeholder="{{ t('guest.domain_placeholder') }}" autocapitalize="none" spellcheck="false">
-        <span class="muted">.</span>
-        <select class="select mono" name="zone" style="flex: 1; min-width: 0">{% for d in quota.domains %}<option>{{ d }}</option>{% endfor %}</select>
-      </div>
-      <div class="small muted" x-text="isGame ? {{ t('guest.domain_game') | tojson | forceescape }} : {{ t('guest.domain_web') | tojson | forceescape }}"></div>
+    <div class="card-head"><h3><i class="bi bi-file-earmark-code"></i> {{ t("apps.from_files") }}</h3></div>
+    <div class="card-body">{% include "apps/_runtime_picker.html" %}</div>
+    {% if offers %}
+    <div class="card-head"><h3><i class="bi bi-grid-3x3-gap"></i> {{ t("apps.templates") }}</h3></div>
+    <div class="card-body grid grid-3">
+      {% for o in offers %}
+      <div class="choice" :class="kind === 'template' && template === {{ o.key | tojson | forceescape }} && 'on'" @click="offer({{ o.key | tojson | forceescape }})"><i class="bi bi-{{ o.icon }}"></i><div><b>{{ o.name }}</b><span>{{ o.description }}</span></div></div>
+      {% endfor %}
     </div>
     {% endif %}
-    {% if quota.pick_node and nodes | length > 1 %}
-    <div class="field"><label>{{ t("guest.node") }}</label>
-      <select class="select" name="node_id"><option value="0">{{ t("guest.node_auto") }}</option>{% for n in nodes %}<option value="{{ n.id }}">{{ n.name }}</option>{% endfor %}</select></div>
-    {% endif %}
-    <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span> {{ t("guest.create") }}</button></div>
+  </div>
+
+  <div class="card" x-ref="s2" x-show="step === 2" x-cloak>
+    <div class="card-head"><h2 x-text="what">{{ t("apps.step_details") }}</h2></div>
+    <div class="card-body stack">
+      <div class="field"><label>{{ t("guest.name") }}</label><input class="input" name="name" x-model="name" required maxlength="60" placeholder="{{ t('guest.name_placeholder') }}"></div>
+      {% set spec = none %}{% set upload_field = true %}{% set guest_wizard = true %}
+      {% include "apps/_source_fields.html" %}
+      <div class="stack" x-show="kind === 'docker'" x-cloak style="gap: 14px">
+        <div class="field"><label>{{ t("drun.field") }}</label>
+          <textarea class="textarea mono" name="command" rows="7" spellcheck="false" placeholder="docker run -d -p 7777:7777 -v terraria:/world ryshe/terraria" :required="kind === 'docker'" :disabled="kind !== 'docker'"></textarea></div>
+        <div class="field" style="max-width: 220px"><label>{{ t("guest.port") }}</label><input class="input mono" name="port" inputmode="numeric" pattern="[0-9]*" placeholder="{{ t('guest.port_auto') }}" :disabled="kind !== 'docker'"></div>
+      </div>
+      <label class="check" x-show="['image', 'docker', 'compose'].includes(kind)" x-cloak><input type="checkbox" name="game" value="1" x-model="game"><span class="sw"></span><span>{{ t("guest.is_game") }}</span></label>
+      <div class="field" x-show="kind === 'git'" x-cloak><label>{{ t("guest.data_path") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
+        <input class="input mono" name="data_path" placeholder="/app/data" :disabled="kind !== 'git'"><div class="hint">{{ t("guest.data_path_hint") }}</div></div>
+      <div class="field" x-show="kind !== 'static'"><label>{{ t("apps.env") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
+        <textarea class="textarea mono" name="env" rows="4" spellcheck="false" placeholder="DB_PASSWORD=…"></textarea></div>
+    </div>
+  </div>
+
+  <div class="card" x-ref="s3" x-show="step === 3" x-cloak>
+    <div class="card-head"><h2><i class="bi bi-hdd-network"></i> {{ t("guest.node") }}</h2></div>
+    <div class="card-body stack">
+      <div class="small muted">{{ t("guest.limits", ram=(quota.memory_mb ~ " MB") if quota.memory_mb else t("guest.no_limit"), cpu=quota.cpus or t("guest.no_limit")) }}</div>
+      {% if choose %}
+      <input type="hidden" name="node_id" :value="node">
+      <div class="grid grid-auto" style="gap: 10px">
+        <div class="choice" :class="!node && 'on'" @click="node = 0"><i class="bi bi-stars"></i><div><b>{{ t("guest.node_auto") }}</b><span>{{ t("guest.node_auto_hint") }}</span></div></div>
+        {% for n in nodes %}
+        <div class="choice" :class="node === {{ n.id }} && 'on'" @click="node = {{ n.id }}"><i class="bi bi-hdd-network"></i><div style="flex: 1; min-width: 0"><div class="row between"><b>{{ n.name }}</b>{{ node_best(n.id, picks) }}</div>
+          <span>{{ node_room(n.id, picks) }}{% if n.open_ports %} · {{ t("join.ports") }}: {{ n.open_ports }}{% endif %}</span></div></div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="callout"><i class="bi bi-stars"></i><div class="small">{{ t("guest.node_one", node=nodes[0].name) if nodes | length == 1 else t("guest.node_auto_hint") }}</div></div>
+      {% endif %}
+      <div class="small muted"><i class="bi bi-shield-lock"></i> {{ t("guest.private") }}</div>
+    </div>
+  </div>
+
+  <div class="card" x-ref="s4" x-show="step === 4" x-cloak>
+    <div class="card-head"><h2>{{ t("common.address") }}</h2></div>
+    <div class="card-body stack">
+      <div class="callout" x-show="worker" x-cloak><i class="bi bi-cpu"></i><div class="small">{{ t("apps.worker_no_domain") }}</div></div>
+      {% if quota.domains %}
+      <div class="field" x-show="!worker">
+        <label>{{ t("guest.domain") }}</label>
+        <div class="row" style="gap: 8px; flex-wrap: nowrap">
+          <input class="input mono" name="label" x-model="label" maxlength="42" style="flex: 1; min-width: 0" placeholder="{{ t('guest.domain_placeholder') }}" autocapitalize="none" spellcheck="false" :required="kind === 'static'" :disabled="worker">
+          <span class="muted">.</span>
+          <select class="select mono" name="zone" style="flex: 1; min-width: 0">{% for d in quota.domains %}<option>{{ d }}</option>{% endfor %}</select>
+        </div>
+        <div class="small muted" x-text="!label.trim() && kind !== 'static' ? {{ t('guest.no_domain') | jsonattr }} : (isGame ? {{ t('guest.domain_game') | jsonattr }} : {{ t('guest.domain_web') | jsonattr }})"></div>
+      </div>
+      {% else %}<div class="callout" x-show="!worker"><i class="bi bi-signpost-split"></i><div class="small">{{ t("guest.no_domain") }}</div></div>{% endif %}
+    </div>
+  </div>
+
+  <div class="row between wizard-nav">
+    <button type="button" class="btn ghost" x-show="step > 1" x-cloak @click="go(step - 1)"><i class="bi bi-arrow-left"></i> {{ t("apps.prev") }}</button>
+    <span class="spacer"></span>
+    <button type="button" class="btn primary" x-show="step < 4" @click="go(step + 1)">{{ t("apps.next") }} <i class="bi bi-arrow-right"></i></button>
+    <button type="submit" class="btn primary" x-show="step === 4" x-cloak><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("guest.create") }}</button>
   </div>
 </form>
 {% endblock %}

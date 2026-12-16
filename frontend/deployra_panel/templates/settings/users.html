@@ -54,9 +54,15 @@
           </select>
           <fieldset class="stack" x-show="mode === '2'" :disabled="mode !== '2'" x-cloak style="gap: 14px; margin: 12px 0 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px">
             <div class="row" style="gap: 12px; flex-wrap: wrap">
-              <label class="field" style="flex: 1 1 120px"><span>{{ t("guest.q_servers") }}</span><input class="input" type="number" name="quota_servers" min="1" max="50" value="{{ q.servers or 1 }}"></label>
-              <label class="field" style="flex: 1 1 120px"><span>{{ t("guest.q_memory") }}</span><input class="input" type="number" name="quota_memory" min="128" step="any" value="{{ q.memory_mb or 2048 }}"></label>
-              <label class="field" style="flex: 1 1 120px"><span>{{ t("guest.q_cpus") }}</span><input class="input" type="number" name="quota_cpus" min="0" step="any" value="{{ q.cpus or '' }}" placeholder="{{ t('guest.no_limit') }}"></label>
+              <div class="field" style="flex: 1 1 180px" x-data="{ free: {{ 'true' if u.quota and q.servers is none else 'false' }} }"><label>{{ t("guest.q_servers") }}</label>
+                <input class="input" type="number" name="quota_servers" min="1" max="1000" value="{{ q.servers or 1 }}" :disabled="free" x-show="!free">
+                <label class="check small" style="margin-top: 6px"><input type="checkbox" name="quota_servers_free" value="1" x-model="free"><span class="sw"></span><span>{{ t("guest.no_limit") }}</span></label></div>
+              <div class="field" style="flex: 1 1 180px" x-data="{ free: {{ 'true' if u.quota and q.memory_mb is none else 'false' }} }"><label>{{ t("guest.q_memory") }}</label>
+                <input class="input" type="number" name="quota_memory" min="128" step="any" value="{{ q.memory_mb or 2048 }}" :disabled="free" x-show="!free">
+                <label class="check small" style="margin-top: 6px"><input type="checkbox" name="quota_memory_free" value="1" x-model="free"><span class="sw"></span><span>{{ t("guest.no_limit") }}</span></label></div>
+              <div class="field" style="flex: 1 1 180px" x-data="{ free: {{ 'false' if q.cpus else 'true' }} }"><label>{{ t("guest.q_cpus") }}</label>
+                <input class="input" type="number" name="quota_cpus" min="0" step="any" value="{{ q.cpus or 1 }}" :disabled="free" x-show="!free">
+                <label class="check small" style="margin-top: 6px"><input type="checkbox" value="1" x-model="free"><span class="sw"></span><span>{{ t("guest.no_limit") }}</span></label></div>
             </div>
             <div class="stack" style="gap: 6px"><span>{{ t("guest.q_domains") }}</span>
               {% for d in zones %}<label class="check small"><input type="checkbox" name="quota_domain" value="{{ d }}" {{ "checked" if d in (q.domains or []) }}><span class="sw"></span><span class="mono">{{ d }}</span></label>{% endfor %}

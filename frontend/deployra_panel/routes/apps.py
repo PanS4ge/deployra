@@ -188,6 +188,7 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
         host_port=_host_port(form, existing),
         zero_downtime=zero_downtime,
         health_path=get("health_path") if with_container else None,
+        network=existing.network if existing else None,  # aplikacja z konta na węzeł zostaje w sieci tego konta
     )
     if spec.source.kind == "runtime" and not spec.container_port:  # proces w tle nie ma czego wystawiać pod domeną
         spec.domains = []
@@ -239,7 +240,8 @@ def _errors(exc: Exception) -> str:
 def apps(request: Request, panel: Panel = Depends(get_panel)):
     from ..services import app_icons, uptime
 
-    rows = panel.db.fetchall("SELECT a.*, n.name AS node_name FROM apps a LEFT JOIN nodes n ON n.id = a.node_id ORDER BY a.name")
+    rows = panel.db.fetchall("SELECT a.*, n.name AS node_name, u.email AS owner FROM apps a LEFT JOIN nodes n ON n.id = a.node_id "
+                             "LEFT JOIN users u ON u.id = a.owner_id ORDER BY a.name")
     stats = uptime.stats_for(panel, [("app", a["id"]) for a in rows])
     items = []
     for a in rows:
@@ -249,7 +251,7 @@ def apps(request: Request, panel: Panel = Depends(get_panel)):
             "id": a["id"], "name": a["name"].lower(), "node": (a["node_name"] or "").lower(), "status": a["status"],
             "cpu": (a["usage"] or {}).get("cpu", -1), "mem": (a["usage"] or {}).get("mem", -1),
             "uptime": s["uptime_24h"] if s and s.get("uptime_24h") is not None else -1,
-            "text": " ".join([a["name"], a["slug"], a["node_name"] or "", *(a.get("domains") or []), app_icons.app_image(panel, a) or ""]).lower(),
+            "text": " ".join([a["name"], a["slug"], a["node_name"] or "", a["owner"] or "", *(a.get("domains") or []), app_icons.app_image(panel, a) or ""]).lower(),
         })  # fmt: skip
     return render(request, "apps/list.html", title=t("nav.apps"), apps=rows, stats=stats, items=items)
 
@@ -464,7 +466,7 @@ def app_page(request: Request, job: str = "", app: dict = Depends(_app), panel: 
         monitor=monitor, monitor_stats=uptime.stats_for(panel, [("app", app["id"])]).get(("app", app["id"])),
         settings=panel.db.settings(), other_nodes=others, auto_capable=migrate.auto_capable(spec),
         acls=panel.db.fetchall("SELECT id, name FROM access_lists ORDER BY name"),
-        app_profile=app_profile, mc_server=panel.db.fetchone("SELECT id FROM minecraft_servers WHERE app_id = ?", [app["id"]]),
+        owner=panel.db.get("users", app["owner_id"]) if app.get("owner_id") else None, app_profile=app_profile, mc_server=panel.db.fetchone("SELECT id FROM minecraft_servers WHERE app_id = ?", [app["id"]]),
         app_vulns=vulns.listing(panel, "open", app["id"]),
         vuln_fixable=any(vulns.verdict(r, app) == "fix" for r in vulns.listing(panel, "open", app["id"])), app_update=_update_info(panel, app),
     )  # fmt: skip

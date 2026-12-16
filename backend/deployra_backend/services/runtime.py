@@ -105,13 +105,16 @@ def install(ctx: Any, job: Job, spec: AppSpec, client: Any) -> None:
     leftover = docker_svc.find_container(client, name)
     if leftover:
         client.api.remove_container(leftover["Id"], force=True)
-    network = ctx.config.docker_network
+    network = spec.network or ctx.config.docker_network
     docker_svc.ensure_network(client, network)
     mount = _mount(ctx.config, spec, runtime)
     host_config = client.api.create_host_config(
         binds={mount.source: {"bind": mount.target, "mode": "rw"}},
         network_mode=network,
         log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "1"}},
+        # instalacja na cudzym koncie mieści się w tym samym limicie, co aplikacja
+        **({**docker_svc.CONFINED, "mem_limit": f"{spec.memory_mb}m" if spec.memory_mb else None,
+            "nano_cpus": int(spec.cpus * 1e9) if spec.cpus else None} if spec.network else {}),
     )
     job.log(tr("node.runtime.installing", image=image))
     job.log(f"$ {command}")

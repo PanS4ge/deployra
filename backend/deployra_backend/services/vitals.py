@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as WaitTimeout
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,6 +17,7 @@ import psutil
 # (lxcfs), limit cgroup albo MemTotal z `docker info` (dockerd czyta meminfo w przestrzeni LXC).
 MEMINFO_CANDIDATES = ("/host/proc/meminfo",)
 UNLIMITED = 1 << 60
+ASK_WAIT = 2.0  # s — tyle odczyt zasobów czeka na Dockera; dalej bierze poprzednią wartość
 
 
 def parse_meminfo(text: str) -> dict[str, int]:
@@ -66,10 +69,11 @@ class HostMemory:
         self.containers_used = containers_used
         # w kontenerze limit cgroup to limit samego węzła (mem_limit 192m), a nie RAM hosta
         self.in_docker = Path("/.dockerenv").exists() if in_docker is None else in_docker
-        self._docker_total: int | None = None
-        self._docker_checked = 0.0
-        self._used: int | None = None
-        self._used_at = 0.0
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="deployra-memory")
+        self._lock = threading.Lock()
+        self._running: dict[str, Future] = {}
+        self._asked: dict[str, float] = {}
+        self._answers: dict[str, int] = {}
 
     def _from_meminfo(self) -> dict[str, Any] | None:
         for path in self.meminfo_paths:
@@ -86,24 +90,38 @@ class HostMemory:
                     "swap": round((swap_total - swap_free) / swap_total * 100, 1) if swap_total else 0.0}  # fmt: skip
         return None
 
-    def _docker(self) -> int | None:
-        if self.docker_total and time.time() - self._docker_checked > 300:
-            self._docker_checked = time.time()
+    def _ask(self, name: str, source: Callable[[], int | None] | None, max_age: float) -> int | None:
+        """Ostatnia odpowiedź Dockera; odświeża się w tle. Zacięty Docker nie może wstrzymać odczytu zasobów —
+        to po nim panel ma poznać, że Docker stoi."""
+        if not source:
+            return None
+        with self._lock:
+            running = self._running.get(name)
+            fresh = (running is None or running.done()) and time.time() - self._asked.get(name, 0.0) > max_age
+            if fresh:
+                self._asked[name] = time.time()
+                running = self._running[name] = self._pool.submit(self._refresh, name, source)
+        if fresh:
             try:
-                self._docker_total = self.docker_total() or None
-            except Exception:  # noqa: BLE001 — Docker chwilowo niedostępny: zostaje poprzednia wartość
+                running.result(timeout=ASK_WAIT)
+            except WaitTimeout:
                 pass
-        return self._docker_total
+        return self._answers.get(name)
+
+    def _refresh(self, name: str, source: Callable[[], int | None]) -> None:
+        try:
+            value = source()
+        except Exception:  # noqa: BLE001 — Docker chwilowo niedostępny: zostaje poprzednia wartość
+            return
+        if value is not None:
+            self._answers[name] = value
+
+    def _docker(self) -> int | None:
+        return self._ask("total", self.docker_total, 300)
 
     def _containers(self) -> int | None:
         """Suma pamięci kontenerów (jak `docker stats`) — co minutę, bo pytanie Dockera kosztuje."""
-        if self.containers_used and time.time() - self._used_at > 60:
-            self._used_at = time.time()
-            try:
-                self._used = self.containers_used()
-            except Exception:  # noqa: BLE001
-                pass
-        return self._used
+        return self._ask("used", self.containers_used, 60)
 
     def read(self) -> dict[str, Any]:
         found = self._from_meminfo()

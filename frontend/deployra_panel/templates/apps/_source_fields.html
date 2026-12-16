@@ -98,7 +98,7 @@
     <div class="field"><label>{{ t("apps.listen_port") }}</label>
       <input class="input" name="container_port" type="number" min="1" max="65535" x-model="rport" :disabled="kind !== 'runtime'"
              :placeholder="(rts[runtime] || {}).port || '{{ t('apps.no_port') }}'">
-      <div class="hint">{{ t("apps.listen_port_hint_runtime") }}</div></div>
+      <div class="hint">{{ t("guest.port_hint") if guest_wizard else t("apps.listen_port_hint_runtime") }}</div></div>
     {% if upload_field %}<div class="field"><label>{{ t("apps.files_zip") }}</label><input class="input" type="file" name="file" accept=".zip" :disabled="kind !== 'runtime'"></div>{% endif %}
   </div>
   <details {{ 'open' if src and (src.start_command or src.install_command) }}>

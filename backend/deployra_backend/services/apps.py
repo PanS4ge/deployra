@@ -126,7 +126,8 @@ def _container_spec(
         labels={docker_svc.APP_LABEL: spec.slug},
         memory_mb=spec.memory_mb,
         cpus=spec.cpus,
-        network=network,
+        network=spec.network or network,
+        confined=bool(spec.network),
     )
 
 
@@ -292,7 +293,7 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
             existing_info = client.api.inspect_container(existing["Id"])
         except Exception:
             pass
-    elif host_port:
+    elif host_port and not spec.network:
         try:
             for c in client.api.containers(all=True):
                 for p in c.get("Ports") or []:
@@ -317,7 +318,7 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
             job.log(tr("node.app.starting_worker", name=name, image=image))
         cid = docker_svc.run_container(client, container_spec)
         # Podłącz dodatkowe sieci, w których był poprzedni kontener (np. compose stack)
-        if existing_info:
+        if existing_info and not spec.network:
             nets = list((existing_info.get("NetworkSettings") or {}).get("Networks", {}).keys())
             for net_name in nets:
                 if net_name not in ("bridge", "host", "none", container_spec.network):
@@ -561,6 +562,8 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
     if previous.get("endpoint", "local") != spec.endpoint and previous.get("host_port"):
         raise JobFailed(tr("node.app.other_endpoint"))
     base = {"kind": kind, "endpoint": spec.endpoint, "upstream_host": endpoint.ip if endpoint.kind == "lxc" else None}
+    if spec.network:  # wolumeny konta z przydziałem znikają razem z aplikacją
+        base["own_volumes"] = [v.source for v in spec.volumes if v.source.startswith(f"{spec.network}-{spec.slug}-")]
     if endpoint.kind == "lxc":
         job.log(tr("node.app.target", name=endpoint.name, vmid=endpoint.vmid, ip=endpoint.ip or "?"))
 
@@ -573,7 +576,7 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
                 spec.source.git_token, spec.source.git_ssh_key,
             )  # fmt: skip
             source = git_build.inside(repo, spec.source.git_static_dir or ".")
-            static_sites.publish_dir(cfg.sites_dir, spec.slug, source)
+            static_sites.publish_dir(cfg.sites_dir, spec.slug, source, strict=bool(spec.network))
             job.log(tr("node.app.site_updated"))
         port = static_sites.apply_site(ctx, spec.slug, spec.domains, job)
         job.log(tr("node.app.static_ready", port=port))
@@ -615,6 +618,8 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         root = compose.stacks_root(cfg.stacks_dir, spec.endpoint)
         compose.write_stack(root, spec.slug, spec.source.compose, spec.runtime_env(), override)
         compose.up(job, root, spec.slug, pull=True, env=docker_env)
+        if spec.network:
+            _join_network(client, spec, service)
         return _record(ctx, spec.slug, **base, host_port=host_port, service=service)
 
     if kind == "git":
@@ -626,6 +631,16 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         ), **report}
 
     raise JobFailed(tr("node.app.unknown_kind", kind=kind))
+
+
+def _join_network(client: Any, spec: AppSpec, service: str) -> None:
+    """Stack konta z przydziałem ma własną sieć; jego główny kontener dołącza też do sieci konta jako `app-<slug>`,
+    więc inne aplikacje tego samego konta (i tylko jego) widzą np. bazę."""
+    docker_svc.ensure_network(client, spec.network or "")
+    labels = [f"com.docker.compose.project={spec.slug}", f"com.docker.compose.service={service}"]
+    for c in client.api.containers(all=True, filters={"label": labels}):
+        if spec.network not in ((c.get("NetworkSettings") or {}).get("Networks") or {}):
+            client.api.connect_container_to_network(c["Id"], spec.network, aliases=[container_name(spec.slug)])
 
 
 def _prune_builds(client: Any, slug: str, keep: set, job: Job) -> None:
@@ -679,6 +694,11 @@ def remove(ctx: Any, job: Job, slug: str, delete_data: bool) -> None:
         shutil.rmtree(static_sites.site_dir(cfg.sites_dir, slug), ignore_errors=True)
     if delete_data:
         shutil.rmtree(cfg.builds_dir / slug, ignore_errors=True)
+        for volume in info.get("own_volumes") or [] if client else []:
+            try:
+                client.api.remove_volume(volume)
+            except Exception as exc:  # noqa: BLE001 — już go nie ma albo ktoś go jeszcze używa
+                job.log(f"  {volume}: {exc}")
     ports.release(ctx.state, slug)
     ctx.state.mutate("apps", lambda apps: {k: v for k, v in apps.items() if k != slug})
     job.log(tr("node.app.removed", slug=slug))

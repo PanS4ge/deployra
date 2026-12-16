@@ -25,6 +25,8 @@
         {% else %}<span class="badge {{ 'violet' if n.transport == 'tunnel' else 'info' }}"><i class="bi bi-{{ 'diagram-3' if n.transport == 'tunnel' else 'globe' }}"></i> {{ t("nodes.via_tunnel") if n.transport == "tunnel" else t("nodes.direct") }}</span>{% endif %}
         <span class="mono">{{ n.tunnel_ip or n.api_url or "—" }}</span>
       </div>
+      {% set hw = (n.info or {}).hardware %}
+      {% if hw %}<div class="small muted trunc" title="{{ hw.machine or '' }}"><i class="bi bi-cpu"></i> {{ [hw.cpu.model, t("nodes.cores", count=hw.cpus or "?"), (hw.ram or 0) | bytes, (hw.disk or 0) | bytes] | select | join(" · ") }}</div>{% endif %}
       {% if n.status == "paired" %}
       <div hx-get="/nodes/{{ n.id }}/vitals?compact=1" hx-trigger="load, every 5s [!document.hidden]" hx-swap="innerHTML" hx-disinherit="*">
         <div class="muted small">{{ t("nodes.loading_vitals") }}</div>

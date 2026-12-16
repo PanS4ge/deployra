@@ -39,6 +39,21 @@ def open_ports(text: str) -> list[int]:
     return list(dict.fromkeys(out))
 
 
+def all_ports(text: str | None) -> list[int]:
+    """Cała lista otwartych portów z zakresami; pusta = dostawca nic nie blokuje."""
+    out: list[int] = []
+    for low, high in re.findall(r"(\d+)(?:\s*[-–]\s*(\d+))?", text or ""):
+        out += range(int(low), min(int(high or low), 65535) + 1)
+    return list(dict.fromkeys(p for p in out if 1 <= p <= 65535))
+
+
+def free_for_apps(node: dict) -> list[int] | None:
+    """Otwarte porty węzła, które można dać aplikacjom: bez portu samego węzła i wspólnego wejścia stron. None = bez ograniczeń."""
+    ports = all_ports(node.get("open_ports"))
+    used = {urlparse(node.get("api_url") or "").port or external_wg.NODE_PORT, node.get("ingress_port")}
+    return [p for p in ports if p not in used] if ports else None
+
+
 def create_direct(panel: Any, name: str, address: str, gateway_id: int | None = None, ports: str = "") -> int:
     """`ports` — gdy dostawca otwiera tylko kilka portów: pierwszy dostaje węzeł, drugi wejście wspólne dla wszystkich stron.
     Port dopisany do adresu jest portem węzła."""
@@ -50,7 +65,7 @@ def create_direct(panel: Any, name: str, address: str, gateway_id: int | None = 
         raise ValueError(t("join.ports_one"))
     return panel.db.insert(
         "nodes", name=name.strip()[:60] or host, transport="direct", api_url=base, status="pending", proxy_address=host,
-        ingress_port=entry,  # bez sekretu = zaplanowane; włącza je open_entry po sparowaniu
+        open_ports=ports.strip() or None, ingress_port=entry,  # bez sekretu = zaplanowane; włącza je open_entry po sparowaniu
         gateway_id=gateway_id or None, pair_secret=panel.sealer.seal(pairing.new_code(groups=6)), created_at=now(),
     )  # fmt: skip
 

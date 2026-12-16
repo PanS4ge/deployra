@@ -18,6 +18,7 @@ ALL = (POWER, LOGS, CONSOLE, FILES, DEPLOY, ENV)
 APP_ONLY = {FILES, DEPLOY, ENV}  # przy samym kontenerze nie ma plików ani wdrożeń
 NAMES = {POWER: "power", LOGS: "logs", CONSOLE: "console", FILES: "files", DEPLOY: "deploy", ENV: "env"}
 SCOPED_PREFIXES = ("/servers", "/logout", "/language", "/login", "/static/", "/healthz", "/auth/forward", "/account", "/session/token")
+SCOPED_EXACT = {"/apps/docker-search"}  # podpowiedzi z publicznego Docker Huba w kreatorze; nic z panelu
 
 
 def clean_perms(perms: str, kind: str) -> str:
@@ -30,7 +31,7 @@ def is_scoped(user: dict[str, Any] | None) -> bool:
 
 
 def path_allowed(path: str) -> bool:
-    return any(path == p.rstrip("/") or path.startswith(p) for p in SCOPED_PREFIXES)
+    return path in SCOPED_EXACT or any(path == p.rstrip("/") or path.startswith(p) for p in SCOPED_PREFIXES)
 
 
 @dataclass

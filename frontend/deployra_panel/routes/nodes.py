@@ -361,6 +361,14 @@ def limits(request: Request, ram_limit_mb: str = Form(""), disk_limit_gb: str = 
     return redirect(request, f"/nodes/{node['id']}/settings", t("nodes.limits_saved"))
 
 
+@router.post("/nodes/{node_id}/open-ports")
+def open_ports(request: Request, ports: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+               user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
+    node_join.open_ports(ports)  # ValueError przy złym zapisie
+    panel.db.update("nodes", node["id"], open_ports=ports.strip() or None)
+    return redirect(request, f"/nodes/{node['id']}/settings", t("nodes.ports_saved"))
+
+
 @router.post("/nodes/{node_id}/ram-balance")
 async def ram_balance_switch(request: Request, on: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
                              user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip

@@ -23,6 +23,7 @@ IMAGE = "nginx:alpine"
 HEADER = "X-Deployra-Ingress"
 CONF = "/etc/nginx/conf.d"
 _UPSTREAM = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,127}:\d{1,5}$")
+_ACCOUNT_NETWORK = re.compile(r"^deployra-u\d+$")
 _SECRET = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
 
@@ -105,6 +106,14 @@ def _ensure_image(client: Any) -> None:
         client.api.pull(repo, tag=tag)
 
 
+def _join_account_networks(client: Any, cid: str) -> None:
+    """Aplikacje kont na węzeł siedzą w osobnych sieciach `deployra-u<id>`; wejście musi dosięgnąć każdej z nich."""
+    joined = ((client.api.inspect_container(cid).get("NetworkSettings") or {}).get("Networks")) or {}
+    for network in client.api.networks():
+        if _ACCOUNT_NETWORK.match(network["Name"]) and network["Name"] not in joined:
+            client.api.connect_container_to_network(cid, network["Name"])
+
+
 def apply(ctx: Any, port: int, secret: str, routes: list[dict[str, Any]]) -> dict[str, Any]:
     """Tworzy (albo przestawia na inny port) kontener wejścia, wgrywa konfigurację i przeładowuje nginx bez przerwy."""
     conf = render(routes, secret)  # walidacja przed jakąkolwiek zmianą na węźle
@@ -124,6 +133,7 @@ def apply(ctx: Any, port: int, secret: str, routes: list[dict[str, Any]]) -> dic
         cid = current["Id"]
         if (client.api.inspect_container(cid).get("State") or {}).get("Status") != "running":
             client.api.start(cid)
+    _join_account_networks(client, cid)
     data = conf.encode()
     tar = io.BytesIO()
     with tarfile.open(fileobj=tar, mode="w") as archive:

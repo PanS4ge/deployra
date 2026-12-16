@@ -135,9 +135,26 @@ def publish_zip(sites_dir: Path, slug: str, zip_path: Path, max_total: int, keep
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def publish_dir(sites_dir: Path, slug: str, source: Path) -> None:
+def _bad_links(root: Path, strict: bool) -> Any:
+    """Dowiązania z repozytorium, które prowadzą poza nie (np. do sekretów węzła), nie trafiają na stronę.
+    `strict` (cudze konto): także dowiązania do katalogów, bo w pętli potrafią zapełnić dysk."""
+
+    def ignore(folder: str, names: list[str]) -> set[str]:
+        out = {".git"} & set(names)
+        for name in names:
+            path = Path(folder) / name
+            if path.is_symlink():
+                real = path.resolve()
+                if (real != root and root not in real.parents) or (strict and real.is_dir()):
+                    out.add(name)
+        return out
+
+    return ignore
+
+
+def publish_dir(sites_dir: Path, slug: str, source: Path, strict: bool = False) -> None:
     tmp = sites_dir / f".new-{slug}-{uuid.uuid4().hex[:6]}"
-    shutil.copytree(source, tmp, symlinks=False, ignore=shutil.ignore_patterns(".git"))
+    shutil.copytree(source, tmp, symlinks=False, ignore=_bad_links(source.resolve(), strict))
     swap_dir(site_dir(sites_dir, slug), tmp)
 
 

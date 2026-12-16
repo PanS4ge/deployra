@@ -31,6 +31,8 @@ def app_upstream(spec: Any) -> str | None:
         return "deployra-static:80"
     if kind in ("image", "runtime", "git") and spec.container_port:
         return f"app-{spec.slug}:{spec.container_port}"
+    if kind == "compose" and spec.network and spec.container_port:  # stack konta na węzeł: główny kontener jest w sieci konta
+        return f"app-{spec.slug}:{spec.container_port}"
     return None
 
 
