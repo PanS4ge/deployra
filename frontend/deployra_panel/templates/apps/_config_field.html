@@ -1,0 +1,17 @@
+{% set writable = has(user, P.ALLOW_CONTAINER_FILES_WRITE) %}{% set vid = "cfg-v-" ~ row.id ~ "-" ~ f.id %}
+<form class="row" style="gap: 10px; flex-wrap: wrap" hx-post="/apps/{{ app.id }}/config/{{ row.id }}/set" hx-trigger="change, submit" hx-target="this" hx-swap="outerHTML" x-data="{ show: false }">
+  <input type="hidden" name="key" value="{{ f.id }}">
+  <input type="hidden" name="old" value="{{ f.value }}">
+  <label class="mono small trunc" style="flex: 0 1 260px; min-width: 120px" for="{{ vid }}" title="{{ f.label }}">{{ f.label }}</label>
+  {% if f.kind == "bool" %}
+  <label class="check"><input type="checkbox" id="{{ vid }}" name="value" value="true" {{ "checked" if f.value == "true" }} {{ "disabled" if not writable }}><span class="sw"></span><span class="mono small">{{ f.value }}</span></label>
+  {% else %}
+  <input class="input mono" id="{{ vid }}" name="value" value="{{ f.value }}" style="flex: 1 1 200px; min-width: 0" autocomplete="off" spellcheck="false" {{ "readonly" if not writable }}
+         {% if f.kind == "number" %}inputmode="decimal"{% endif %} {% if f.kind == "null" %}placeholder="null"{% endif %} {% if f.secret %}:style="show ? '' : '-webkit-text-security: disc'"{% endif %}>
+  {% if f.secret %}<button type="button" class="btn sm ghost" @click="show = !show" aria-label="{{ t('cfg.reveal') }}" title="{{ t('cfg.reveal') }}"><i class="bi" :class="show ? 'bi-eye-slash' : 'bi-eye'"></i></button>{% endif %}
+  {% if previous is defined and previous is not none %}
+  <button type="button" class="btn sm ghost" title="{{ t('cfg.undo_hint') }}" data-previous="{{ previous }}"
+          @click="const i = $root.querySelector('[name=value]'); i.value = $el.dataset.previous; i.dispatchEvent(new Event('change', { bubbles: true }))"><i class="bi bi-arrow-counterclockwise"></i> {{ t("cfg.undo") if f.secret or not previous else previous | truncate(24, True) }}</button>
+  {% endif %}
+  {% endif %}
+</form>

@@ -42,6 +42,7 @@
     <nav class="tabs" style="border: 0">
       <a href="/security" class="{{ 'active' if show == 'open' }}"><i class="bi bi-bug"></i> {{ t("vuln.tab_open") }}</a>
       <a href="/security?show=ignored" class="{{ 'active' if show == 'ignored' }}"><i class="bi bi-eye-slash"></i> {{ t("vuln.tab_ignored") }}{% if tabs.ignored %} <span class="muted">{{ tabs.ignored }}</span>{% endif %}</a>
+      {% if tabs.muted or show == "muted" %}<a href="/security?show=muted" class="{{ 'active' if show == 'muted' }}"><i class="bi bi-volume-mute"></i> {{ t("vuln.tab_muted") }} <span class="muted">{{ tabs.muted }}</span></a>{% endif %}
       <a href="/security?show=resolved" class="{{ 'active' if show == 'resolved' }}"><i class="bi bi-check2-circle"></i> {{ t("vuln.tab_resolved") }}{% if tabs.resolved %} <span class="muted">{{ tabs.resolved }}</span>{% endif %}</a>
     </nav>
     <span class="spacer"></span>
@@ -73,11 +74,16 @@
               <span class="small muted"><i class="bi bi-hdd-network"></i> {{ (nodes.get(g.node_id) or {}).name or "?" }}{% if g.endpoint != "local" %} · {{ g.endpoint }}{% endif %}</span>
               {% if g.owner == "deployra" %}<span class="badge">Deployra</span>{% endif %}
               <span class="spacer"></span>
+              {% if show == "open" and g.verdict in ("waiting", "branch") %}<span class="badge" title="{{ t('vuln.' ~ g.verdict ~ '_hint') }}"><i class="bi bi-{{ 'hourglass-split' if g.verdict == 'waiting' else 'signpost-split' }}"></i> {{ t("vuln." ~ g.verdict) }}</span>{% endif %}
               {% if g.owner == "deployra" %}
-              {% if show == "open" and has(user, P.ALLOW_SETTINGS) %}<a class="btn sm" href="/settings/updates" title="{{ t('vuln.deployra_own') }}"><i class="bi bi-cloud-arrow-down"></i> {{ t("vuln.update_deployra") }}</a>{% endif %}
-              {% elif show == "open" and app and app.kind in fixable and has(user, P.ALLOW_DEPLOYMENT) %}
+              {% if show == "open" and g.verdict == "update" and has(user, P.ALLOW_SETTINGS) %}<a class="btn sm" href="/settings/updates" title="{{ t('vuln.deployra_own') }}"><i class="bi bi-cloud-arrow-down"></i> {{ t("vuln.update_deployra") }}</a>{% endif %}
+              {% elif show == "open" and g.verdict == "fix" and (not app or app.kind in fixable) and has(user, P.ALLOW_DEPLOYMENT) %}
               <button class="btn sm primary" hx-post="/security/{{ g.rows[0].id }}/fix" hx-swap="none"
-                      hx-confirm="{{ t('vuln.fix_confirm', name=app.name) }}"><span class="spin"></span><i class="bi bi-bandaid"></i> {{ t("vuln.fix") }}</button>
+                      hx-confirm="{{ t('vuln.fix_confirm', name=app.name if app else g.label) }}"><span class="spin"></span><i class="bi bi-bandaid"></i> {{ t("vuln.fix") }}</button>
+              {% endif %}
+              {% if has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+              {% if show == "open" %}<button class="btn sm ghost" hx-post="/security/mute" hx-vals='{{ {"key": g.key, "label": app.name if app else g.label} | tojson }}' hx-swap="none" title="{{ t('vuln.mute_hint') }}"><i class="bi bi-volume-mute"></i> {{ t("vuln.mute") }}</button>
+              {% elif show == "muted" %}<a class="btn sm ghost" href="/settings/security#muted"><i class="bi bi-gear"></i> {{ t("vuln.mute_manage") }}</a>{% endif %}
               {% endif %}
             </div>
           </td>

@@ -1,0 +1,34 @@
+{% set can_write = has(user, P.ALLOW_CONTAINER_FILES_WRITE) %}
+<div class="card-head">
+  <h3><i class="bi bi-sliders2"></i> {{ t("cfg.title") }}</h3>
+  <span class="spacer"></span>
+  {% if can_write %}<button type="button" class="btn sm" hx-get="/apps/{{ app.id }}/config/attach" hx-target="#cfg-attach" hx-swap="innerHTML"><span class="spin"></span><i class="bi bi-plus-lg"></i> {{ t("cfg.attach") }}</button>{% endif %}
+</div>
+<div class="card-body stack">
+  <div id="cfg-attach"></div>
+  {% for file in files %}{% set row = file.row %}
+  <div class="stack" style="gap: 10px{% if not loop.first %}; border-top: 1px solid var(--border); padding-top: 14px{% endif %}">
+    <div class="row between" style="gap: 8px; flex-wrap: wrap">
+      <span><i class="bi bi-file-earmark-code"></i> <b class="mono">{{ row.path }}</b>{% if row.container %} <span class="small muted">{{ row.container }}</span>{% endif %}</span>
+      {% if can_write %}
+      <span class="row" style="gap: 8px">
+        {% if has(user, P.ALLOW_MODIFY_DOCKERS) %}
+        <form hx-post="/apps/{{ app.id }}/config/{{ row.id }}/restart-mode" hx-trigger="change" hx-swap="none">
+          <label class="check small"><input type="checkbox" name="restart" value="1" {{ "checked" if row.restart }}><span class="sw"></span><span>{{ t("cfg.restart_after") }}</span></label>
+        </form>
+        {% endif %}
+        <button type="button" class="btn sm ghost" hx-get="/apps/{{ app.id }}/config/{{ row.id }}/keys" hx-target="#app-config" hx-swap="innerHTML"><span class="spin"></span><i class="bi bi-list-check"></i> {{ t("cfg.keys") }}</button>
+        <button type="button" class="btn sm ghost" hx-post="/apps/{{ app.id }}/config/{{ row.id }}/detach" hx-target="#app-config" hx-swap="innerHTML" title="{{ t('cfg.detach') }}" aria-label="{{ t('cfg.detach') }}"><i class="bi bi-x-lg"></i></button>
+      </span>
+      {% endif %}
+    </div>
+    {% if file.error %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ file.error }}</div></div>{% endif %}
+    {% if file.temporary %}<div class="small muted"><i class="bi bi-info-circle"></i> {{ t("cfg.temporary") }}</div>{% endif %}
+    {% for f in file.fields %}{% include "apps/_config_field.html" %}{% endfor %}
+    {% if file.missing %}<div class="small muted">{{ t("cfg.missing", keys=file.missing | join(", ")) }}</div>{% endif %}
+    {% if not file.error and not file.fields and not file.missing %}<div class="small muted">{{ t("cfg.no_keys") }}</div>{% endif %}
+  </div>
+  {% else %}
+  <div class="small muted">{{ t("cfg.empty") }}</div>
+  {% endfor %}
+</div>

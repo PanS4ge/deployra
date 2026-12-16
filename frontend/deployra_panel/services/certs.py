@@ -182,6 +182,7 @@ async def sync_from_gateway(panel: Any) -> None:
         await proxy_state.push(panel)
 
 
+AUTO_LIMIT = 5  # tyle nieudanych prób z rzędu (ok. 8 dni) i dajemy spokój — ręczne „Wystaw” działa zawsze
 AUTO_RETRY = 6 * 3600  # s między próbami dla tej samej domeny (limity Let's Encrypt: 5 nieudanych na godzinę)
 _LOCAL = re.compile(r"(^|\.)(local|lan|home|internal|localhost|test)$|^[0-9.]+$|^\[?[0-9a-f:]+\]?$")
 
@@ -197,12 +198,33 @@ async def _resolves(domain: str) -> bool:
         return False
 
 
+async def points_here(panel: Any, domain: str, expected: set[str]) -> bool:
+    """Czy Let's Encrypt, pytając o tę domenę, trafi do naszej bramki: DNS wskazuje jej adres (albo Cloudflare, które
+    przekazuje ruch dalej). Nie znamy własnego adresu — wystarczy, że domena istnieje."""
+    from .site_doctor import is_cloudflare, resolve
+
+    if not expected:
+        return await _resolves(domain)
+    ips = await resolve(domain)
+    return bool(ips) and (bool(ips & expected) or all(is_cloudflare(ip) for ip in ips))
+
+
+def _in_use(panel: Any, cert: dict) -> bool:
+    """Certyfikat, którego nie używa żaden włączony host, nie jest wart ponawiania."""
+    return any(s.get("cert_id") == cert["id"] and s.get("enabled") and not s.get("archived") for s in panel.db.all("sites"))
+
+
 async def auto_issue(panel: Any) -> list[str]:
     """Samonaprawa HTTPS: domena bez certyfikatu dostaje pasujący istniejący albo nowy z Let's Encrypt, a certyfikat,
-    którego wydanie padło, jest ponawiany — co najwyżej raz na AUTO_RETRY dla tej samej domeny. Zwraca opisy zmian."""
+    którego wydanie padło, jest ponawiany. Tylko domeny, które wskazują na naszą bramkę; po każdej nieudanej próbie
+    odstęp rośnie dwukrotnie (6 h, 12 h, 24 h…), a po AUTO_LIMIT Deployra czeka na ręczne „Wystaw”. Zwraca opisy zmian."""
     if not panel.gateway_client():
         return []
+    from .site_doctor import gateway_ips
+
     tried = dict(panel.db.setting("cert_auto_tried") or {})
+    fails = {k: int(v) for k, v in (panel.db.setting("cert_auto_fails") or {}).items()}
+    expected = await gateway_ips(panel)
     now_ts, done, todo = time.time(), [], []
     attached = False
     for site in panel.db.all("sites"):
@@ -221,20 +243,29 @@ async def auto_issue(panel: Any) -> list[str]:
         if now_ts - float(tried.get(key) or 0) < AUTO_RETRY:
             continue
         tried[key] = now_ts
-        if not all([await _resolves(d) for d in domains]):
-            continue  # domena jeszcze nie istnieje w DNS — spróbujemy za AUTO_RETRY
+        if not all([await points_here(panel, d, expected) for d in domains]):
+            continue  # domena nie istnieje albo prowadzi gdzie indziej — Let's Encrypt i tak by odmówił
         cert_id = covering["id"] if covering else create(panel, domains)
         panel.db.update("sites", site["id"], cert_id=cert_id)
         todo.append((cert_id, ", ".join(domains)))
     for cert in panel.db.all("certificates"):
         key = f"cert-{cert['id']}"
-        if cert.get("status") != "error" or cert.get("challenge") == "custom" or now_ts - float(tried.get(key) or 0) < AUTO_RETRY:
+        if cert.get("status") != "error":
+            fails.pop(key, None)
             continue
-        if any(cert["id"] == c for c, _ in todo):
+        failed = fails.get(key, 0)
+        if cert.get("challenge") == "custom" or failed >= AUTO_LIMIT or now_ts - float(tried.get(key) or 0) < AUTO_RETRY * 2**failed:
+            continue
+        if any(cert["id"] == c for c, _ in todo) or not _in_use(panel, cert):
             continue
         tried[key] = now_ts
+        if cert.get("challenge") == "http" and not all([await points_here(panel, d, expected) for d in cert.get("domains") or []]):
+            continue
         todo.append((cert["id"], ", ".join(cert.get("domains") or [])))
-    panel.db.set_setting("cert_auto_tried", {k: v for k, v in tried.items() if now_ts - float(v) < 7 * 86400})
+    for cert_id, _ in todo:
+        tried[f"cert-{cert_id}"] = now_ts  # świeżo utworzony certyfikat hosta nie jest próbowany drugi raz w następnej godzinie
+    alive = {f"cert-{c['id']}" for c in panel.db.all("certificates")} | {f"site-{s['id']}" for s in panel.db.all("sites")}
+    panel.db.set_setting("cert_auto_tried", {k: v for k, v in tried.items() if k in alive})
     if attached:
         from . import proxy_state
 
@@ -243,5 +274,10 @@ async def auto_issue(panel: Any) -> list[str]:
         job = panel.jobs.start("cert", t("jobs.title_cert", name=name), lambda j, cid=cert_id: issue(panel, j, cid))
         async for _ in job.follow():
             pass
+        if job.status == "ok":
+            fails.pop(f"cert-{cert_id}", None)
+        else:
+            fails[f"cert-{cert_id}"] = fails.get(f"cert-{cert_id}", 0) + 1
         done.append(t("certs.auto_issued" if job.status == "ok" else "certs.auto_failed", domains=name))
+    panel.db.set_setting("cert_auto_fails", {k: v for k, v in fails.items() if k in alive})
     return done

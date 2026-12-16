@@ -11,6 +11,8 @@ import threading
 import time
 from typing import Any
 
+from deployra_common.i18n import tr
+
 from . import docker_svc
 
 ONEOFF = ("install", "transfer")
@@ -120,6 +122,33 @@ class UsageSampler:
             alive = {c["Id"] for c in raw_containers}
             self._prev = {k: v for k, v in self._prev.items() if k in alive}
         return {"ts": time.time(), "host": ctx.vitals.latest(), "apps": aggregate(containers), "containers": containers}
+
+
+def set_memory(ctx: Any, name: str, limit_mb: int | None) -> int | None:
+    """Zmienia limit RAM działającego kontenera aplikacji bez restartu. Zwraca faktyczny limit w MB (None = bez limitu).
+
+    Nie schodzi poniżej bieżącego zużycia — jądro zabiłoby wtedy proces. „Bez limitu” to limit równy całej pamięci hosta:
+    nie każda wersja Dockera pozwala zdjąć limit z działającego kontenera."""
+    client = ctx.docker
+    info = client.api.inspect_container(name)
+    labels = (info.get("Config") or {}).get("Labels") or {}
+    compose_apps = {slug for slug, app in ctx.state.get("apps", {}).items() if app.get("kind") == "compose"}
+    if labels.get(docker_svc.SYSTEM_LABEL) or not (labels.get(docker_svc.APP_LABEL) or labels.get("com.docker.compose.project") in compose_apps):
+        raise ValueError(tr("node.memory.not_app", name=name))
+    total = int(ctx.vitals.memory.read()["total"])
+    limit = total if limit_mb is None else min(limit_mb * 1024 * 1024, total)
+    if (info.get("State") or {}).get("Running"):
+        try:
+            used = _memory(client.api.stats(info["Id"], stream=False, one_shot=True))
+        except TypeError:
+            used = _memory(client.api.stats(info["Id"], stream=False))
+        if limit < used * 1.1:
+            raise ValueError(tr("node.memory.in_use", name=name, used=used // 1048576))
+    client.api.update_container(info["Id"], mem_limit=limit, memswap_limit=limit * 2)
+    real = int((client.api.inspect_container(info["Id"]).get("HostConfig") or {}).get("Memory") or 0)
+    if real != limit:  # np. LXC bez kontroli pamięci: Docker przyjmuje zmianę i ją pomija
+        raise ValueError(tr("node.memory.unsupported"))
+    return None if limit >= total else limit // 1048576
 
 
 def aggregate(containers: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

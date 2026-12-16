@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import re
-import secrets
-from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import ValidationError
 
 from deployra_common import envfile
@@ -16,13 +14,12 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import deploy, resources
+from ..services import deploy, resources, selfhst
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
 CATEGORIES = [
-    ("all", "marketplace.category_all", "grid"),
     ("security", "marketplace.category_security", "shield-lock"),
     ("productivity", "marketplace.category_productivity", "briefcase"),
     ("monitoring", "marketplace.category_monitoring", "activity"),
@@ -59,44 +56,28 @@ def _volumes(text: str) -> list[VolumeMount]:
 
 @router.get("/apps/marketplace")
 @router.get("/marketplace")
-def marketplace_list(
-    request: Request,
-    category: str = "all",
-    q: str = "",
-    panel: Panel = Depends(get_panel),
-):
-    all_templates = panel.plugins.app_templates()
-    query = (q or "").strip().lower()
+def marketplace_list(request: Request, category: str = "all", q: str = "", panel: Panel = Depends(get_panel)):
+    """Podstawy (bazy danych i szablony z pluginów) oraz wyszukiwarka projektów z selfh.st."""
+    templates = panel.plugins.app_templates()
+    known = {key: (key, label, icon) for key, label, icon in CATEGORIES}
+    categories = [known.get(c, (c, "", "box")) for c in sorted({tpl["category"] for tpl in templates})]
+    return render(request, "apps/marketplace.html", title=t("marketplace.title"), q=q, current_category=category, categories=categories,
+                  templates=[tpl for tpl in templates if category in ("all", tpl["category"])])  # fmt: skip
 
-    filtered = []
-    for tpl in all_templates:
-        tpl_cat = tpl.get("category", "general")
-        if category != "all" and tpl_cat != category:
-            continue
-        if query:
-            name_match = query in str(tpl.get("name", "")).lower()
-            desc_match = query in str(tpl.get("description", "")).lower()
-            key_match = query in str(tpl.get("key", "")).lower()
-            if not (name_match or desc_match or key_match):
-                continue
-        filtered.append(tpl)
 
-    nodes = panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired' ORDER BY name")
-    settings = panel.db.settings()
+@router.get("/apps/marketplace/selfhst")
+async def selfhst_search(request: Request, q: str = "", panel: Panel = Depends(get_panel)):
+    items = await selfhst.apps(panel)
+    return render(request, "apps/_selfhst.html", found=selfhst.search(items, q[:80]), total=len(items), link=selfhst.link)
 
-    return render(
-        request,
-        "apps/marketplace.html",
-        title=t("marketplace.title"),
-        templates=filtered,
-        total_count=len(all_templates),
-        categories=CATEGORIES,
-        current_category=category,
-        q=q,
-        nodes=nodes,
-        base_domain=settings.get("base_domain", ""),
-        has_gateway=bool(panel.gateway()),
-    )
+
+@router.get("/apps/marketplace/selfhst/{ref}/icon")
+async def selfhst_icon(ref: str, panel: Panel = Depends(get_panel)):
+    app = next((a for a in await selfhst.apps(panel) if a["ref"] == ref), None)
+    data = await selfhst.icon(panel, app["icon"]) if app and app["icon"] else None
+    if not data:
+        return Response(status_code=404, headers={"Cache-Control": "private, max-age=3600"})
+    return Response(content=data, media_type="image/webp", headers={"Cache-Control": "private, max-age=604800", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/apps/marketplace/{template_key:path}/install")
@@ -112,7 +93,6 @@ def marketplace_install_view(
         raise HTTPException(404, t("msg.no_template"))
 
     nodes = panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired' ORDER BY name")
-    free = {n["id"]: resources.node_free(n["id"]) for n in nodes}
     settings = panel.db.settings()
 
     return render(
@@ -122,7 +102,7 @@ def marketplace_install_view(
         template=prefill,
         template_key=template_key,
         nodes=nodes,
-        free=free,
+        picks=resources.suggest(nodes, prefill.get("memory_mb")),
         base_domain=settings.get("base_domain", ""),
         has_gateway=bool(panel.gateway()),
     )
@@ -223,7 +203,6 @@ async def marketplace_install_submit(
         spec.env.update(DEPLOYRA_PAIR_CODE=code, DEPLOYRA_PANEL_URL=panel_url(request, panel))
         panel.db.update("apps", app_id, spec=deploy.store(panel, spec, options))
 
-    app = panel.db.get("apps", app_id)
     job = panel.jobs.start("deploy", f"Deploy {slug}", lambda j: deploy.run(panel, j, app_id))
     panel.db.update("apps", app_id, last_job=job.id)
     panel.notify(t("msg.notify_deploying", user=user["email"], slug=slug, node=node["name"]))

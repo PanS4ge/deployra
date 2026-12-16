@@ -85,11 +85,11 @@ def test_auto_issue_heals_sites_without_https(admin, monkeypatch):
         issued.append(cert_id)
         return {}
 
-    async def resolves(domain):
+    async def points_here(panel_, domain, expected):
         return domain != "nowhere.example.com"
 
     monkeypatch.setattr(certs, "issue", issue)
-    monkeypatch.setattr(certs, "_resolves", resolves)
+    monkeypatch.setattr(certs, "points_here", points_here)
     target = {"type": "address", "host": "10.0.0.5", "port": 80, "scheme": "http", "path": ""}
     fresh = panel.db.insert("sites", kind="proxy", domains=["new.example.com"], enabled=1, created_at=now(), target=target)
     lan = panel.db.insert("sites", kind="proxy", domains=["nas.lan"], enabled=1, created_at=now(), target=target)
@@ -97,6 +97,9 @@ def test_auto_issue_heals_sites_without_https(admin, monkeypatch):
     off = panel.db.insert("sites", kind="proxy", domains=["off.example.com"], enabled=0, created_at=now(), target=target)
     broken = certs.create(panel, ["broken.example.com"])
     panel.db.update("certificates", broken, status="error", error="boom")
+    panel.db.insert("sites", kind="proxy", domains=["broken.example.com"], enabled=1, created_at=now(), target=target, cert_id=broken)
+    unused = certs.create(panel, ["unused.example.com"])  # żaden host go nie używa — nie ponawiamy
+    panel.db.update("certificates", unused, status="error", error="boom")
 
     done = asyncio.run(certs.auto_issue(panel))
     assert panel.db.get("sites", fresh)["cert_id"] and sorted(issued) == sorted([panel.db.get("sites", fresh)["cert_id"], broken])
@@ -104,6 +107,40 @@ def test_auto_issue_heals_sites_without_https(admin, monkeypatch):
     assert len(done) == 2
     issued.clear()
     assert asyncio.run(certs.auto_issue(panel)) == [] and issued == []  # w oknie AUTO_RETRY nie ponawia
+
+
+def test_auto_issue_skips_foreign_domains_and_gives_up(admin, monkeypatch):
+    """Domena kierująca gdzie indziej nie jest próbowana wcale, a trwale zepsuta — coraz rzadziej, w końcu wcale."""
+    panel = admin.app.state.panel
+    _gateway(panel, monkeypatch)
+    tried = []
+
+    async def issue(panel_, job, cert_id):
+        tried.append(cert_id)
+        panel_.db.update("certificates", cert_id, status="error", error="boom")
+        raise certs.JobFailed("boom")
+
+    async def resolve(host):
+        return {"foreign.example.com": {"23.1.2.3"}, "ours.example.com": {"203.0.113.9"}}.get(host, set())
+
+    async def ips(panel_):
+        return {"203.0.113.9"}
+
+    monkeypatch.setattr(certs, "issue", issue)
+    monkeypatch.setattr(site_doctor, "resolve", resolve)
+    monkeypatch.setattr(site_doctor, "gateway_ips", ips)
+    target = {"type": "address", "host": "10.0.0.5", "port": 80, "scheme": "http", "path": ""}
+    ids = {}
+    for name in ("foreign", "ours", "expired"):
+        ids[name] = certs.create(panel, [f"{name}.example.com"])
+        panel.db.update("certificates", ids[name], status="error", error="x")
+        panel.db.insert("sites", kind="proxy", domains=[f"{name}.example.com"], enabled=1, created_at=now(), target=target, cert_id=ids[name])
+    clock = {"now": 1_900_000_000.0}
+    monkeypatch.setattr(certs.time, "time", lambda: clock["now"])
+    for _ in range(24 * 30):  # miesiąc, co godzinę
+        asyncio.run(certs.auto_issue(panel))
+        clock["now"] += 3600
+    assert tried == [ids["ours"]] * certs.AUTO_LIMIT
 
 
 def test_cert_hint_recognises_lego_cli_change():

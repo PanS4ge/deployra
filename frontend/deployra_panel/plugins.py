@@ -64,6 +64,7 @@ class AppTemplate(BaseModel):
     memory_mb: int | None = Field(default=None, ge=16)
     slug: str = ""
     category: str = "general"
+    listed: bool = True  # False: tylko pod bezpośrednim linkiem (np. Minecraft ma własną stronę)
 
 
 class Manifest(BaseModel):
@@ -441,6 +442,8 @@ class PluginManager:
             if not plugin.enabled:
                 continue
             for tpl in plugin.app_templates:
+                if not tpl.listed:
+                    continue
                 out.append({
                     "key": f"{plugin.id}:{tpl.id}",
                     "id": tpl.id,

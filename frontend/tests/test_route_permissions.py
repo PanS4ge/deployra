@@ -32,7 +32,7 @@ VIEW_ANY_ACCOUNT = {
     ("GET", "/nodes/{node_id}/ports"), ("GET", "/nodes/{node_id}/proxmox"), ("GET", "/nodes/{node_id}/containers"),
     ("GET", "/nodes/{node_id}/images"), ("GET", "/nodes/{node_id}/volumes"), ("GET", "/nodes/{node_id}/networks"),
     ("GET", "/nodes/{node_id}/stacks"),
-    ("GET", "/apps"), ("GET", "/apps/marketplace"), ("GET", "/marketplace"), ("GET", "/apps/docker-search"), ("GET", "/apps/containers"), ("GET", "/apps/{app_id}"),
+    ("GET", "/apps"), ("GET", "/apps/marketplace"), ("GET", "/marketplace"), ("GET", "/apps/marketplace/selfhst"), ("GET", "/apps/marketplace/selfhst/{ref}/icon"), ("GET", "/apps/docker-search"), ("GET", "/apps/containers"), ("GET", "/apps/{app_id}"),
     ("GET", "/apps/{app_id}/icon"), ("GET", "/apps/{app_id}/badge"), ("GET", "/apps/{app_id}/resources"), ("POST", "/apps/env-editor"),
     ("GET", "/proxy"), ("GET", "/proxy/streams"), ("GET", "/proxy/access"), ("GET", "/proxy/health"), ("GET", "/proxy/{kind_slug}"),
     ("GET", "/certs"), ("GET", "/dns"), ("GET", "/dns/records"), ("GET", "/servers"), ("GET", "/map"), ("GET", "/map/data"),
@@ -69,7 +69,7 @@ def test_every_route_checks_permissions(client):
     for route in _walk(client.app.router.routes):
         if not isinstance(route, (APIRoute, APIWebSocketRoute)):
             continue
-        if any(name.startswith(("require.", "require_any.")) for name in _calls(route.dependant, [])):
+        if any(name.startswith(("require.", "require_any.", "_with_quota")) for name in _calls(route.dependant, [])):
             continue
         if route.path.startswith(SELF_CHECKED_PREFIXES):
             continue

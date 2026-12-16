@@ -130,6 +130,10 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
             problem = await resources.capacity_problem(panel, node, spec.memory_mb)
             if problem:
                 raise JobFailed(problem + " " + t("res.retry_hint"))
+        if spec.source.kind != "compose":  # podział RAM-u nauczył się już, ile ta aplikacja potrzebuje
+            from . import ram_balance
+
+            spec = spec.model_copy(update={"memory_mb": ram_balance.start_limit(panel, node, app, spec.memory_mb)})
         if inplace:
             from urllib.parse import quote
 
@@ -421,7 +425,9 @@ async def remove(panel: Any, job: Job, app_id: int, delete_data: bool) -> None:
         await dns.remove_records(panel, app["site_id"])
         panel.db.delete("sites", app["site_id"])
         await _push(panel, job)
+    await dns.remove_records(panel, -app_id)  # rekordy gry (bez hosta proxy) — zapisane pod ujemnym numerem aplikacji
     panel.db.delete("apps", app_id)
+    panel.db.execute("DELETE FROM app_config_files WHERE app_id = ?", [app_id])
     from . import access, databases
 
     access.forget_app(panel, app_id)

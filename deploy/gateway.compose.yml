@@ -1,4 +1,6 @@
 # ─── Deployra-WG (bramka) ─────────────────────────────────────────────────────────────────────
+# WERSJA Z REPOZYTORIUM (ustawienia w deploy/.env). Do wklejenia w Portainerze jest deploy/stacks/gateway.yml.
+#
 # Hub WireGuard + nginx dla ruchu publicznego. Stawiasz go na VPS z publicznym IP — tylko bramkę,
 # gdy panel stoi gdzie indziej (panel razem z bramką → deploy/vps.compose.yml).
 #

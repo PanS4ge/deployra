@@ -116,6 +116,9 @@ async def run(panel: Any, job: Job, app_id: int, target_id: int, delete_old: boo
     except Exception as exc:  # noqa: BLE001 — resztę sprzątnie sweep_leftovers (zatrzymany kontener na starym węźle)
         job.log(t("move.old_cleanup_failed", node=source["name"], error=getattr(exc, "detail", None) or exc))
     panel.db.execute("UPDATE monitors SET node_id = ? WHERE kind = 'app' AND ref_id = ?", [target["id"], app_id])
+    from . import guest
+
+    await guest.after_move(panel, job, app_id)
     job.log(t("move.done", app=app["name"], target=target["name"]))
     text = t("move.event_auto" if auto else "move.event", app=app["name"], source=source["name"], target=target["name"])
     await alerts.event(panel, "app_moved", Message(t("alerts.title.app_moved", name=app["name"]), text, "info"))

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import node_room with context %}
+{% block crumbs %}<div class="crumbs"><a href="/apps">{{ t("nav.apps") }}</a> /</div>{% endblock %}
+{% block content %}
+<form class="card glow" style="max-width: 860px" method="post" action="/apps/docker-run" hx-push-url="false">
+  <div class="card-body stack">
+    {% if project and source %}
+    <div>{{ t("drun.found", name=project.name) }} <a href="{{ source }}" target="_blank" rel="noopener">{{ t("drun.source") }} <i class="bi bi-box-arrow-up-right small"></i></a></div>
+    <div class="callout warn"><i class="bi bi-shield-exclamation"></i><div class="small">{{ t("drun.foreign") }}</div></div>
+    {% elif project %}
+    <div class="callout info"><i class="bi bi-info-circle"></i><div class="small">{{ t("drun.not_found", name=project.name) }}
+      {% if project.repo %}<a href="{{ project.repo }}" target="_blank" rel="noopener">{{ t("selfhst.repo") }}</a>{% endif %}{% if project.site and project.site != project.repo %} · <a href="{{ project.site }}" target="_blank" rel="noopener">{{ t("selfhst.site") }}</a>{% endif %}</div></div>
+    {% else %}
+    <div>{{ t("drun.text") }}</div>
+    {% endif %}
+    {% if error %}<div class="callout err"><i class="bi bi-x-octagon"></i><div class="small">{{ error }}</div></div>{% endif %}
+    <div class="field">
+      <label>{{ t("drun.field") }}</label>
+      <textarea class="textarea mono" name="command" rows="11" spellcheck="false" autocomplete="off" required autofocus
+                placeholder="docker run -d \&#10;  --name uptime-kuma \&#10;  -p 3001:3001 \&#10;  -v uptime-kuma:/app/data \&#10;  louislam/uptime-kuma:1">{{ command }}</textarea>
+    </div>
+    <div class="field">
+      <label>{{ t("drun.server") }}</label>
+      {% if nodes %}
+      <select class="select" name="node_id">{% for n in nodes %}<option value="{{ n.id }}" {{ "selected" if n.id == node_id }}>{{ n.name }} · {{ node_room(n.id, picks) }}{% if picks.best == n.id %} · {{ t("res.best") }}{% endif %}</option>{% endfor %}</select>
+      {% else %}<div class="small muted">{{ t("apps.no_nodes_title") }} <a href="/nodes/add">{{ t("nodes.add") }}</a></div>{% endif %}
+    </div>
+    <div class="row between" style="gap: 10px; flex-wrap: wrap">
+      <div class="small dim">{{ t("drun.next_hint") }}</div>
+      <button class="btn primary" {{ "disabled" if not nodes }}><span class="spin"></span> {{ t("drun.next") }} <i class="bi bi-arrow-right"></i></button>
+    </div>
+  </div>
+</form>
+{% endblock %}

@@ -1,4 +1,6 @@
 # ─── Wszystko na jednym VPS: Deployra-WG + nginx + panel ──────────────────────────────────────
+# WERSJA Z REPOZYTORIUM (ustawienia w deploy/.env). Do wklejenia w Portainerze jest deploy/stacks/vps.yml.
+#
 # Najczęstszy układ: VPS z publicznym IP trzyma bramkę i panel, domowe serwery dołączają jako węzły.
 #
 #   DEPLOYRA_PUBLIC_HOST=vps.example.com docker compose -f deploy/vps.compose.yml up -d

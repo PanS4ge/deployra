@@ -66,14 +66,14 @@ def test_builtin_catalog_fills_the_wizard(admin):
     assert "Katalog aplikacji" in page and "wbudowany" in page
 
     wizard = admin.get("/apps/new").text
-    assert "Uptime Kuma" in wizard and "apps-catalog:vaultwarden" in wizard
+    assert "MariaDB" in wizard and "apps-catalog:postgres" in wizard and "apps-catalog:minecraft" not in wizard
 
-    prefilled = admin.get("/apps/new?template=apps-catalog:vaultwarden").text
-    assert "vaultwarden/server:latest" in prefilled and 'name="env_key" value="ADMIN_TOKEN"' in prefilled and "${RANDOM}" not in prefilled
+    prefilled = admin.get("/apps/new?template=apps-catalog:postgres").text
+    assert "postgres:17-alpine" in prefilled and 'name="env_key" value="POSTGRES_PASSWORD"' in prefilled and "${RANDOM}" not in prefilled
 
-    wordpress = admin.app.state.panel.plugins.app_template("apps-catalog:wordpress")
-    assert wordpress["kind"] == "compose" and "${DB_PASSWORD}" in wordpress["source"]["compose"]
-    password = wordpress["env"].strip().split("=", 1)[1]
+    redis = admin.app.state.panel.plugins.app_template("apps-catalog:redis")
+    assert redis["kind"] == "compose" and "${REDIS_PASSWORD}" in redis["source"]["compose"]
+    password = redis["env"].strip().split("=", 1)[1]
     assert len(password) >= 24 and "RANDOM" not in password
     assert admin.app.state.panel.plugins.app_template("apps-catalog:nope") is None
 
@@ -81,11 +81,11 @@ def test_builtin_catalog_fills_the_wizard(admin):
 def test_disabling_builtin_hides_templates(admin):
     add_node(admin.app.state.panel)
     assert admin.post("/settings/plugins/apps-catalog/disable").status_code == 204
-    assert "Uptime Kuma" not in admin.get("/apps/new").text
+    assert "MariaDB" not in admin.get("/apps/new").text
     assert admin.get("/apps/new?template=apps-catalog:gitea").status_code == 200  # nieznany szablon = pusty kreator
     assert admin.post("/settings/plugins/apps-catalog/delete").status_code == 400  # wbudowanego nie usuwamy
     admin.post("/settings/plugins/apps-catalog/enable")
-    assert "Uptime Kuma" in admin.get("/apps/new").text
+    assert "MariaDB" in admin.get("/apps/new").text
 
 
 def test_code_plugin_lifecycle(admin, config):

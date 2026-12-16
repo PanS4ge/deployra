@@ -482,8 +482,47 @@ def v38(dialect: str) -> list[str]:
     ]
 
 
+def v39(dialect: str) -> list[str]:
+    """Podatności: obraz kontenera (naprawa compose i zwykłych kontenerów) i ślad po naprawie, która nic nie dała."""
+    t = _types(dialect)
+    return [f"ALTER TABLE vuln_findings ADD COLUMN image {t['str']}", f"ALTER TABLE vuln_findings ADD COLUMN attempted_version {t['str']}",
+            f"ALTER TABLE vuln_findings ADD COLUMN attempted_at {t['real']}"]  # fmt: skip
+
+
+def v40(dialect: str) -> list[str]:
+    """Szybkie ustawienia aplikacji: podpięte pliki konfiguracji i przypięte klucze (bez wartości — te są tylko w pliku)."""
+    t = _types(dialect)
+    return [
+        f"""CREATE TABLE app_config_files (
+            id {t['id']}, app_id {t['int']} NOT NULL, container {t['str']}, path {t['text']} NOT NULL, pinned {t['text']},
+            restart {t['int']} NOT NULL DEFAULT 0
+        ){t['tail']}""",
+        "CREATE INDEX idx_app_config_files_app ON app_config_files (app_id)",
+    ]
+
+
+def v41(dialect: str) -> list[str]:
+    """Automatyczny podział RAM-u na węźle oraz konta, które mogą same postawić serwer (w granicach przydziału)."""
+    t = _types(dialect)
+    i, s, x, n, r, tail = t["id"], t["str"], t["text"], t["int"], t["real"], t["tail"]
+    return [
+        f"ALTER TABLE nodes ADD COLUMN ram_balance {n} NOT NULL DEFAULT 0",
+        f"ALTER TABLE nodes ADD COLUMN ram_error {x}",
+        f"ALTER TABLE apps ADD COLUMN ram_fixed {n} NOT NULL DEFAULT 0",
+        f"ALTER TABLE apps ADD COLUMN ram_cap_mb {n}",
+        f"ALTER TABLE apps ADD COLUMN owner_id {n}",
+        f"ALTER TABLE apps ADD COLUMN play_address {s}",
+        f"ALTER TABLE users ADD COLUMN quota {x}",
+        f"""CREATE TABLE ram_limits (
+            id {i}, node_id {n} NOT NULL, container {s} NOT NULL, peak {r}, since {r}, oom_at {s}, limit_mb {n}, changed_at {r},
+            short {n} NOT NULL DEFAULT 0, seen {r}
+        ){tail}""",
+        "CREATE INDEX idx_ram_limits_node ON ram_limits (node_id)",
+    ]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
-    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38),
+    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38), (39, v39), (40, v40), (41, v41),
 ]

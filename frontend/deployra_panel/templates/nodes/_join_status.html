@@ -1,0 +1,36 @@
+<div class="card-body stack">
+  {% if state == "rejected" %}
+  <div class="callout warn"><i class="bi bi-key"></i><div class="small">{{ t("join.rejected") }}</div></div>
+  <form class="row" style="gap: 8px; flex-wrap: wrap; align-items: flex-end" hx-post="/nodes/{{ node.id }}/join/code" hx-swap="none">
+    <div class="field" style="flex: 1; min-width: 220px; margin: 0"><label>{{ t("nodes.pairing_code") }}</label>
+      <input class="input mono" name="code" placeholder="DPLR-XXXX-XXXX-XXXX" required autocomplete="off"></div>
+    <button class="btn primary"><span class="spin"></span><i class="bi bi-link"></i> {{ t("nodes.pair") }}</button>
+  </form>
+  {% else %}
+  <div class="row"><span class="spin" style="display: inline-block; border-top-color: var(--violet-2); flex: none"></span> {{ t("join.waiting", address=address) }}</div>
+  {% if check is none %}<div class="small muted">{{ t("join.firewall", address=address) }}</div>{% endif %}
+  {% endif %}
+  {% if check %}
+  <ul class="checklist">
+    {% if online is not none %}
+    <li class="{{ 'ok' if online else 'warn' }}"><i class="bi bi-{{ 'check-circle-fill' if online else 'hourglass-split' }}"></i>
+      <div><b>{{ t("join.check_vpn") if online else t("join.check_vpn_wait") }}</b></div></li>
+    {% endif %}
+    {% if online %}
+    <li class="{{ 'ok' if check.panel else 'warn' }}"><i class="bi bi-{{ 'check-circle-fill' if check.panel else 'hourglass-split' }}"></i>
+      <div><b>{{ t("extnode.check_panel", address=address) }}</b>
+        {% if not check.panel and check.gateway and check.gateway.ok and not connect %}<div class="small muted">{{ t("extnode.check_panel_fix", subnet=node.external_wg.subnet) }}</div>{% endif %}</div></li>
+    {% if check.gateway %}
+    <li class="{{ 'ok' if check.gateway.ok else 'warn' }}"><i class="bi bi-{{ 'check-circle-fill' if check.gateway.ok else 'hourglass-split' }}"></i>
+      <div><b>{{ t("extnode.check_gateway", gateway=check.gateway.name, address=address) }}</b></div></li>
+    {% endif %}
+    {% endif %}
+  </ul>
+  {% if online and connect and not (check.panel and check.gateway and check.gateway.ok) %}
+  <div class="callout info"><i class="bi bi-signpost-split"></i><div class="small stack" style="gap: 8px">
+    <div>{{ t("join.connect_text", gateway=connect.name, server=server.name) }}</div>
+    <div><button class="btn sm primary" hx-post="/nodes/{{ node.id }}/join/connect" hx-swap="none"><span class="spin"></span><i class="bi bi-link-45deg"></i> {{ t("join.connect", gateway=connect.name) }}</button></div>
+  </div></div>
+  {% endif %}
+  {% endif %}
+</div>

@@ -2,26 +2,27 @@
 
 [English](README.md) · **Polski**
 
-Każdy plik to osobny „zestaw” do uruchomienia przez `docker compose -f deploy/<plik> up -d`.
-Wybierasz go według tego, **co stoi na danym serwerze**.
+## Potrzebujesz jednego pliku na serwer
 
-| Plik | Gdzie uruchomić | Co stawia |
+Nie uruchamiasz wszystkich naraz. Znajdź wiersz, który pasuje do serwera:
+
+| Ten serwer ma być… | Wklejasz w Portainerze | Z repozytorium (`docker compose -f deploy/…`) |
 |---|---|---|
-| `vps.compose.yml` | VPS z publicznym IP — **najczęstszy wybór** | bramkę Deployra-WG + nginx + panel (dołącza dwa pliki niżej) |
-| `gateway.compose.yml` | VPS z publicznym IP, gdy panel stoi gdzie indziej | tylko bramkę: hub WireGuard, nginx dla ruchu publicznego, certyfikaty |
-| `gateway-pure.compose.yml` | VPS z publicznym IP, gdy ruch idzie po publicznych IP / LAN bez VPN | czystą bramkę: sam nginx dla ruchu publicznego, certyfikaty SSL, bez WireGuarda |
-| `panel.compose.yml` | dowolny serwer (np. w domu), gdy bramka jest na innym VPS | tylko panel Deployry |
-| `panel-node.compose.yml` | jeden serwer (np. w domu) na panel **i** aplikacje, gdy bramka stoi sama na VPS-ie | panel + węzeł; panel sam paruje węzeł |
-| `node.compose.yml` | każdy serwer z Dockerem, na którym mają działać aplikacje (domowy serwer, drugi VPS) | Deployra Backend — węzeł |
-| `proxmox.compose.yml` | host Proxmox VE z Dockerem | węzeł, który widzi Docker hosta **i** każdy CT z Dockerem |
-| `install-native.sh` | host Proxmox VE **bez** Dockera | to samo co wyżej, jako usługa systemd |
+| **bramką i panelem** (VPS z publicznym IP, najczęstszy wybór) | `stacks/vps.yml` | `vps.compose.yml` |
+| samą bramką | `stacks/gateway.yml` | `gateway.compose.yml` |
+| samą bramką, bez WireGuarda | `stacks/gateway-pure.yml` | `gateway-pure.compose.yml` |
+| **węzłem**, na którym działają aplikacje | `stacks/node.yml` | `node.compose.yml` |
+| panelem i węzłem naraz, np. w domu | `stacks/panel-node.yml` | `panel-node.compose.yml` |
+| samym panelem | — | `panel.compose.yml` |
+| hostem Proxmox VE | — | `proxmox.compose.yml`, a bez Dockera na hoście `install-native.sh` |
 
-Typowy układ: `vps.compose.yml` na VPS, `node.compose.yml` (albo `proxmox.compose.yml`) na każdym serwerze w domu.
+**Czym się różnią obie kolumny?** Uruchamiają to samo. Plik ze `stacks/` jest samodzielny: zmieniasz w nim linie oznaczone `←` i wklejasz.
+Plik z repozytorium bierze ustawienia z `deploy/.env`, umie budować ze źródeł i stawia obok panelu i bramki aktualizator, więc
+aktualizujesz je jednym kliknięciem w panelu także na maszynie bez węzła. Nie mieszaj obu na jednym serwerze.
 
-```
- VPS:   vps.compose.yml  = gateway.compose.yml + panel.compose.yml
- Dom:   node.compose.yml  /  proxmox.compose.yml  /  install-native.sh
-```
+Węzła zwykle nie uruchamiasz z pliku: panel daje gotowe polecenie w **Węzły → Dodaj węzeł**.
+
+`docker-compose.yml` **Twoich aplikacji** nie ma z tym katalogiem nic wspólnego. Wklejasz go w panelu: **Aplikacje → Wklej polecenie docker**.
 
 Dwie bramki („widelec”): ruch publiczny na jednym VPS-ie (np. Oracle), WireGuard na drugim (np. mikr.us). Bramka brzegowa to ten sam
 `gateway.compose.yml` z `DEPLOYRA_HUB` i `DEPLOYRA_JOIN` (polecenie daje panel: **Tunel → Bramka brzegowa**):
@@ -39,21 +40,10 @@ Panel w domu obok aplikacji, bramka sama na VPS-ie:
  Dom:   panel-node.compose.yml  = panel.compose.yml + node.compose.yml (parowane automatycznie)
 ```
 
-## Stacki do wklejenia (`deploy/stacks/`)
+## Pliki ze `stacks/`
 
-Samodzielne pliki bez `build:` i bez odwołań do innych plików — wklejasz do Portainera (**Stacks → Add stack → Web editor**)
-albo uruchamiasz `docker compose -f <plik> up -d`. Zmieniasz tylko linie oznaczone `←`. Obrazy pobierają się z GHCR.
-
-| Plik | Co stawia |
-|---|---|
-| `stacks/vps.yml` | bramka + panel na jednym VPS-ie |
-| `stacks/gateway.yml` | sama bramka WireGuard (też hub na mikr.us albo bramka brzegowa na Oracle) |
-| `stacks/gateway-pure.yml` | czysta bramka Nginx bez WireGuarda (dla publicznych IP i sieci LAN) |
-| `stacks/panel-node.yml` | panel + węzeł na jednej maszynie (panel sam paruje węzeł) |
-| `stacks/node.yml` | sam węzeł (token z panelu) |
-
-Bez kontenerów aktualizatora: węzeł aktualizuje się sam z panelu, panel i bramkę — **Pull and redeploy** w Portainerze
-(albo `docker compose pull && docker compose up -d`).
+Nie mają kontenerów aktualizatora: węzeł aktualizuje się sam z panelu, a panel i bramkę podmienia węzeł z tej samej maszyny. Gdy go tam
+nie ma, zostaje **Pull and redeploy** w Portainerze (albo `docker compose pull && docker compose up -d`).
 
 ## Aktualizator (usługi `*-updater`)
 

@@ -2,26 +2,27 @@
 
 **English** · [Polski](README.pl.md)
 
-Each file is a separate set you start with `docker compose -f deploy/<file> up -d`.
-Pick it based on **what runs on a given server**.
+## You need one file per server
 
-| File | Where to run it | What it starts |
+You don't run them all. Find the row that matches the server:
+
+| This server should be… | Paste into Portainer | From the repository (`docker compose -f deploy/…`) |
 |---|---|---|
-| `vps.compose.yml` | a VPS with a public IP — **the most common choice** | gateway Deployra-WG + nginx + panel (includes the two files below) |
-| `gateway.compose.yml` | a VPS with a public IP, when the panel lives elsewhere | just the gateway: WireGuard hub, nginx for public traffic, certificates |
-| `gateway-pure.compose.yml` | a VPS with a public IP, when proxying between public IPs/LANs without VPN | pure gateway: nginx for public traffic, certificates, without WireGuard |
-| `panel.compose.yml` | any server (e.g. at home), when the gateway is on another VPS | just the Deployra panel |
-| `panel-node.compose.yml` | one server (e.g. at home) for the panel **and** apps, with the gateway alone on a VPS | panel + node; the panel pairs the node by itself |
-| `node.compose.yml` | every server with Docker that should run apps (home server, a second VPS) | Deployra Backend — a node |
-| `proxmox.compose.yml` | a Proxmox VE host with Docker | a node that sees the host's Docker **and** every CT running Docker |
-| `install-native.sh` | a Proxmox VE host **without** Docker | the same as above, as a systemd service |
+| **the gateway and the panel** (a VPS with a public IP, the most common choice) | `stacks/vps.yml` | `vps.compose.yml` |
+| just the gateway | `stacks/gateway.yml` | `gateway.compose.yml` |
+| just the gateway, without WireGuard | `stacks/gateway-pure.yml` | `gateway-pure.compose.yml` |
+| **a node** that runs apps | `stacks/node.yml` | `node.compose.yml` |
+| the panel and a node together, e.g. at home | `stacks/panel-node.yml` | `panel-node.compose.yml` |
+| just the panel | — | `panel.compose.yml` |
+| a Proxmox VE host | — | `proxmox.compose.yml`, or `install-native.sh` without Docker on the host |
 
-Typical setup: `vps.compose.yml` on the VPS, `node.compose.yml` (or `proxmox.compose.yml`) on each server at home.
+**How do the two columns differ?** They run the same thing. A file from `stacks/` stands alone: change the lines marked `←` and paste it.
+A file from the repository reads its settings from `deploy/.env`, can build from source, and starts an updater next to the panel and the
+gateway, so you can update them with one click even on a machine without a node. Don't mix the two on one server.
 
-```
- VPS:    vps.compose.yml  = gateway.compose.yml + panel.compose.yml
- Home:   node.compose.yml  /  proxmox.compose.yml  /  install-native.sh
-```
+You usually don't start a node from a file: the panel gives you a ready command under **Nodes → Add node**.
+
+The `docker-compose.yml` of **your own apps** has nothing to do with this folder. Paste it in the panel: **Apps → Paste a docker command**.
 
 Two gateways ("fork"): public traffic on one VPS (e.g. Oracle), WireGuard on another (e.g. mikr.us). The edge gateway is the same
 `gateway.compose.yml` with `DEPLOYRA_HUB` and `DEPLOYRA_JOIN` (the panel gives you the command: **Tunnel → Edge gateway**):
@@ -39,21 +40,10 @@ Panel at home next to the apps, gateway alone on the VPS:
  Home:   panel-node.compose.yml  = panel.compose.yml + node.compose.yml (paired automatically)
 ```
 
-## Paste-ready stacks (`deploy/stacks/`)
+## Files from `stacks/`
 
-Self-contained files with no `build:` and no references to other files — paste them into Portainer (**Stacks → Add stack → Web editor**)
-or run `docker compose -f <file> up -d`. Only change the lines marked `←`. Images are pulled from GHCR.
-
-| File | What it starts |
-|---|---|
-| `stacks/vps.yml` | gateway + panel on one VPS |
-| `stacks/gateway.yml` | just the WireGuard gateway (also a hub on mikr.us or an edge gateway on Oracle) |
-| `stacks/gateway-pure.yml` | pure Nginx gateway without WireGuard (for public IPs and LAN networks) |
-| `stacks/panel-node.yml` | panel + node on one machine (the panel pairs the node by itself) |
-| `stacks/node.yml` | just a node (token from the panel) |
-
-No updater containers: the node updates itself from the panel; for the panel and the gateway use **Pull and redeploy** in Portainer
-(or `docker compose pull && docker compose up -d`).
+They have no updater containers: a node updates itself from the panel, and a node on the same machine replaces the panel and the gateway.
+Without one there, use **Pull and redeploy** in Portainer (or `docker compose pull && docker compose up -d`).
 
 ## Updater (`*-updater` services)
 

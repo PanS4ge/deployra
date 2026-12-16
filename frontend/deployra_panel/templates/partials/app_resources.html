@@ -9,6 +9,10 @@
     <div><div class="small muted">{{ t("res.restarts") }}</div><div class="mono">{{ current.restarts or 0 }}{% if current.oom_at %} <span class="badge err" title="{{ current.oom_at }}">OOM</span>{% endif %}</div></div>
   </div>
   {% endif %}
+  {% if app and balanced and user and not user.scoped %}
+  <div class="row between small" style="gap: 8px; flex-wrap: wrap"><span class="muted">{{ t("ram.app_fixed") if app.ram_fixed else t("ram.app_auto") }}</span>
+    <button class="btn sm ghost" hx-post="/apps/{{ app.id }}/ram-fixed" hx-swap="none" hx-on::after-request="htmx.ajax('GET', '/apps/{{ app.id }}/resources', {target: this.closest('.card'), swap: 'innerHTML'})">{{ t("ram.app_release") if app.ram_fixed else t("ram.app_keep") }}</button></div>
+  {% endif %}
   {% if mem_chart %}
   <div><div class="small muted">RAM (MB)</div>{{ mem_chart }}</div>
   <div><div class="small muted">CPU (%)</div>{{ cpu_chart }}</div>

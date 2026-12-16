@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from urllib.parse import quote
 
+import httpx
 from fastapi import APIRouter, Depends, Form, Request
 
+from deployra_common.client import RemoteError
 from deployra_common.errors import diag_line
 from deployra_common.jobs import Job, JobFailed
 
@@ -14,7 +17,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import app_updates, deploy, vulns
+from ..services import app_updates, deploy, relay, vulns
 from ..web import redirect, refresh, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -30,14 +33,14 @@ def _finding(panel: Panel, finding_id: int) -> dict:
 
 @router.get("/security")
 def page(request: Request, job: str = "", show: str = "open", panel: Panel = Depends(get_panel)):
-    show = show if show in ("open", "ignored", "resolved") else "open"
+    show = show if show in ("open", "ignored", "muted", "resolved") else "open"
     rows = vulns.listing(panel, show)
     apps = {a["id"]: a for a in panel.db.fetchall("SELECT id, name, slug, kind, node_id, icon, domains FROM apps")}
     nodes = {n["id"]: n for n in panel.db.fetchall("SELECT id, name FROM nodes")}
     live = panel.jobs.get(job) if job else None
     return render(
-        request, "security.html", title=t("vuln.title"), groups=vulns.group(rows), counts=vulns.counts(vulns.listing(panel)),
-        tabs={state: len(vulns.listing(panel, state)) for state in ("ignored", "resolved")}, show=show, apps=apps, nodes=nodes,
+        request, "security.html", title=t("vuln.title"), groups=vulns.group(rows, apps), counts=vulns.counts(vulns.listing(panel)),
+        tabs={state: len(vulns.listing(panel, state)) for state in ("ignored", "muted", "resolved")}, show=show, apps=apps, nodes=nodes,
         status=vulns.status(panel), config=vulns.settings(panel), running=vulns.running(panel), job=live, fixable=FIXABLE,
         intervals=vulns.INTERVALS, severities=vulns.SEVERITIES[:4],
     )  # fmt: skip
@@ -54,14 +57,29 @@ async def scan(request: Request, panel: Panel = Depends(get_panel), user: dict =
 @router.get("/settings/security")
 def settings_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
     return render(request, "settings/security.html", title=t("settings.tab_security"), tab="security", config=vulns.settings(panel),
+                  muted=vulns.muted(panel), packages=sorted({(r["ecosystem"], r["package"]) for r in vulns.listing(panel)}),
                   status=vulns.status(panel), intervals=vulns.INTERVALS, severities=vulns.SEVERITIES[:4])  # fmt: skip
 
 
 @router.post("/security/settings")
-def save_settings(enabled: str = Form(""), interval_hours: int = Form(6), alert_severity: str = Form("high"), panel: Panel = Depends(get_panel),
-                  user: dict = Depends(require(Permission.ALLOW_SETTINGS))):  # fmt: skip
-    vulns.save_settings(panel, bool(enabled), interval_hours, alert_severity)
+def save_settings(enabled: str = Form(""), interval_hours: int = Form(6), alert_severity: str = Form("high"), banner: str = Form(""),
+                  panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):  # fmt: skip
+    vulns.save_settings(panel, bool(enabled), interval_hours, alert_severity, bool(banner))
     return toast(t("msg.settings_saved"))
+
+
+@router.post("/security/mute")
+def mute(key: str = Form(...), label: str = Form(""), panel: Panel = Depends(get_panel),
+         user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    label = label.strip() or key.rsplit(":", 1)[-1]
+    vulns.mute(panel, key.strip(), label)
+    return refresh(t("vuln.muted_msg", name=label))
+
+
+@router.post("/security/unmute")
+def unmute(key: str = Form(...), panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):
+    vulns.unmute(panel, key)
+    return refresh(t("vuln.unmuted_msg"))
 
 
 @router.post("/security/snooze")
@@ -109,23 +127,53 @@ def _busy(panel: Panel, app: dict) -> bool:
 
 
 def _image_changes(panel: Panel, app: dict) -> dict[str, str]:
-    """Obraz z poprawką znaleziony przy skanie (poprawka dopiero w nowszej gałęzi): {obecny obraz: nowy}."""
-    if app["kind"] != "image":
-        return {}
-    current = deploy.load(panel, app)[0].source.image or ""
-    targets = {r["suggest"] for r in vulns.listing(panel, "open", app["id"]) if r.get("suggest")}
-    return {current: sorted(targets, key=lambda image: vulns.vkey(image.rsplit(":", 1)[-1]))[-1]} if targets and current else {}
+    """Obrazy z poprawką znalezione przy skanie (poprawka dopiero w nowszej gałęzi): {obecny obraz: nowy}."""
+    rows = [r for r in vulns.listing(panel, "open", app["id"]) if r.get("suggest")]
+    if app["kind"] == "image":
+        current = deploy.load(panel, app)[0].source.image or ""
+        return {current: _highest(r["suggest"] for r in rows)} if rows and current else {}
+    if app["kind"] == "compose":
+        return {image: _highest(r["suggest"] for r in rows if r["image"] == image) for image in {r["image"] for r in rows if r.get("image")}}
+    return {}
 
 
-def _fix_job(panel: Panel, apps: list[dict]):
-    """Aplikacje po kolei: wdrożenie ze świeżo pobranym obrazem (środowisko „z plików” budowane od nowa), na końcu
-    jeden ponowny skan. Nieudane wdrożenie jednej aplikacji nie zatrzymuje reszty."""
+def _highest(images: Any) -> str:
+    return sorted(set(images), key=lambda image: vulns.vkey(image.rsplit(":", 1)[-1]))[-1]
+
+
+def _container_target(row: dict) -> bool:
+    """Zwykły kontener (spoza aplikacji), który węzeł umie podmienić w miejscu na nowszym obrazie."""
+    plain = not row["app_id"] and row.get("owner") != "deployra" and row["endpoint"] == "local" and bool(row["container"])
+    return plain and not vulns.local_image(row.get("image"))
+
+
+async def _fix_container(panel: Panel, job: Job, row: dict) -> None:
+    """Ten sam kontener (nazwa, porty, wolumeny, sieci) na świeżym albo nowszym obrazie; nie wstanie — wraca stary."""
+    node = panel.node(row["node_id"])
+    if not node:
+        raise JobFailed(t("msg.app_node_missing"))
+    suggested = [r["suggest"] for r in vulns.listing(panel) if r.get("suggest") and vulns.target_key(r) == vulns.target_key(row)]
+    image = _highest(suggested) if suggested else row["image"]
+    if image != row["image"]:
+        job.log(t("vuln.switching_image", old=row["image"], new=image))
+    path = f"/api/containers/{quote(row['container'], safe='')}/update"
+    await relay.start_and_follow(panel.node_client(node), path, {"image": image, "cleanup": True}, job, "  ")
+
+
+def _fix_job(panel: Panel, apps: list[dict], containers: list[dict] | None = None):
+    """Aplikacje po kolei: wdrożenie ze świeżo pobranym obrazem (środowisko „z plików” budowane od nowa), potem zwykłe
+    kontenery (podmiana w miejscu), na końcu jeden ponowny skan. Nieudana pozycja nie zatrzymuje reszty. Co zostało
+    w tej samej wersji, dostaje znacznik — panel mówi wtedy wprost, że poprawki jeszcze nie ma."""
+    containers = containers or []
+    total = len(apps) + len(containers)
 
     async def work(job: Job) -> dict:
         done, failed = [], []
+        keys = {f"app:{a['id']}" for a in apps} | {vulns.target_key(c) for c in containers}
+        before = [r for r in vulns.listing(panel) if vulns.target_key(r) in keys]
         for index, app in enumerate(apps, 1):
-            if len(apps) > 1:
-                job.log(t("vuln.fix_step", index=index, count=len(apps), name=app["name"]))
+            if total > 1:
+                job.log(t("vuln.fix_step", index=index, count=total, name=app["name"]))
             changes = _image_changes(panel, app)
             for old, new in changes.items():
                 job.log(t("vuln.switching_image", old=old, new=new))
@@ -138,21 +186,40 @@ def _fix_job(panel: Panel, apps: list[dict]):
                     app_updates.apply_versions(panel, panel.db.get("apps", app["id"]), {new: old for old, new in changes.items()})
                     job.log(t("vuln.switch_reverted", image=", ".join(changes)))
                 failed.append(app["name"])
-                if len(apps) == 1:
+                if total == 1:
                     raise
                 job.log(f"✖ {app['name']}: {exc}")
                 job.log(diag_line(exc, panel.jobs.origin, job.kind))
+        for index, row in enumerate(containers, len(apps) + 1):
+            if total > 1:
+                job.log(t("vuln.fix_step", index=index, count=total, name=row["label"]))
+            try:
+                await _fix_container(panel, job, row)
+                done.append(row["label"])
+            except (JobFailed, LookupError, RemoteError, httpx.HTTPError) as exc:
+                failed.append(row["label"])
+                if total == 1:
+                    raise
+                job.log(f"✖ {row['label']}: {exc}")
+                job.log(diag_line(exc, panel.jobs.origin, job.kind))
         job.log(t("vuln.rescan"))
+        scanned = False
         try:
             await vulns.scan(panel, job)  # błąd OSV skan zapisuje w logu sam
+            scanned = True
         except LookupError as exc:  # skan już trwa — wdrożenia i tak się udały
             job.log(str(exc))
         except JobFailed:
             pass
         for app in apps:  # świeży obraz nie pomógł — poprawka jest dopiero w nowszej gałęzi (np. PHP 8.0 → 8.2)
             for row in vulns.listing(panel, "open", app["id"]):
-                if vulns.new_branch(row["version"], row["fixed"]):
+                if vulns.stuck(row):
                     job.log("⚠ " + t("vuln.needs_branch", name=app["name"], package=row["package"], version=row["version"], fixed=row["fixed"]))
+        if scanned:
+            left = vulns.attempted(panel, [r for r in before if r["label"] not in failed])
+            job.log(t("vuln.fix_summary", fixed=len(before) - len(left), left=len(left)))
+            for row in left[:20]:
+                job.log(f"  • {row['label']}: {row['package']} {row['version']} — " + t("vuln.still_there"))
         if failed:
             raise JobFailed(t("vuln.fix_partial", failed=", ".join(failed), done=len(done)))
         return {"fixed": done}
@@ -162,16 +229,20 @@ def _fix_job(panel: Panel, apps: list[dict]):
 
 @router.post("/security/fix-many")
 async def fix_many(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):
-    """Zaznaczone aplikacje naprawiane po kolei w jednym zadaniu (kontenery spoza aplikacji pomijamy)."""
+    """Zaznaczone aplikacje i zwykłe kontenery naprawiane po kolei w jednym zadaniu."""
     apps: dict[int, dict] = {}
+    containers: dict[str, dict] = {}
     for finding_id in _picked(await request.form()):
         row = panel.db.get("vuln_findings", finding_id)
         app = panel.db.get("apps", row["app_id"]) if row and row["app_id"] and row.get("owner") != "deployra" else None
         if app and app["kind"] in FIXABLE and not _busy(panel, app):
             apps.setdefault(app["id"], app)
-    if not apps:
+        elif row and _container_target(row):
+            containers.setdefault(vulns.target_key(row), row)
+    if not apps and not containers:
         return toast(t("vuln.cant_fix"), "warn", status=400)
-    job = panel.jobs.start("deploy", t("vuln.fix_many_job", count=len(apps)), _fix_job(panel, list(apps.values())))
+    job = panel.jobs.start("deploy", t("vuln.fix_many_job", count=len(apps) + len(containers)),
+                           _fix_job(panel, list(apps.values()), list(containers.values())))  # fmt: skip
     return redirect(request, f"/security?job={job.id}")
 
 
@@ -182,6 +253,9 @@ async def fix(request: Request, finding_id: int, panel: Panel = Depends(get_pane
     if row.get("owner") == "deployra":  # obraz Deployry łata nowe wydanie, nie zmiana obrazu aplikacji
         return toast(t("vuln.deployra_own"), "warn", status=400)
     app = panel.db.get("apps", row["app_id"]) if row["app_id"] else None
+    if _container_target(row):
+        job = panel.jobs.start("deploy", t("vuln.fix_job", name=row["label"]), _fix_job(panel, [], [row]))
+        return redirect(request, f"/security?job={job.id}")
     if not app or app["kind"] not in FIXABLE:
         return toast(t("vuln.cant_fix"), "warn", status=400)
     if _busy(panel, app):

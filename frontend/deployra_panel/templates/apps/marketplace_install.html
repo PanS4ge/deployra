@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import node_room, node_best with context %}
 {% from "apps/_volumes.html" import volume_list, volume_help with context %}
 {% block content %}
 <div class="stack" style="max-width: 720px; margin: 0 auto; gap: 16px"
@@ -8,7 +9,7 @@
        slugEdited: false,
        domains: '',
        base: {{ base_domain | tojson | forceescape }},
-       node: {{ (nodes[0].id if nodes else 0) | tojson }},
+       node: {{ (picks.best or nodes[0].id if nodes else 0) | tojson }},
        advanced: false,
        sync() {
          if (!this.slugEdited && this.name) {
@@ -64,14 +65,14 @@
         <label>{{ t("marketplace.node_label") }}</label>
         {% if nodes %}
         <div class="grid grid-2" style="gap: 8px">
-          {% for n in nodes %}{% set fr = free.get(n.id) %}
+          {% for n in nodes %}
           <label class="choice" :class="node == {{ n.id }} && 'on'" style="cursor: pointer; padding: 10px; display: flex; align-items: center; gap: 10px">
             <input type="radio" name="node_id" value="{{ n.id }}" x-model.number="node" style="display: none">
             <i class="bi bi-hdd-network" style="font-size: 1.2rem"></i>
             <div style="flex: 1; min-width: 0">
-              <div style="font-weight: 500">{{ n.name }}</div>
+              <div class="row" style="font-weight: 500; gap: 8px">{{ n.name }} {{ node_best(n.id, picks) }}</div>
               <div class="small muted">
-                {% if fr and fr.ram_free_mb is not none %}RAM wolny: {{ fr.ram_free_mb }} MB{% else %}Online{% endif %}
+                {{ node_room(n.id, picks) }}
               </div>
             </div>
             <i class="bi bi-check2 text-primary" x-show="node == {{ n.id }}"></i>

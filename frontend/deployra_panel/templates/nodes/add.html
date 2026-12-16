@@ -1,67 +1,54 @@
 {% extends "base.html" %}
 {% block crumbs %}<div class="crumbs"><a href="/nodes">{{ t("nav.nodes") }}</a> /</div>{% endblock %}
+{% macro name_field(example) %}
+<div class="field">
+  <label>{{ t("join.name") }}</label>
+  <input class="input" name="name" x-model="name" placeholder="{{ example }}" required maxlength="60">
+</div>
+{% endmacro %}
+{% macro gateway_field() %}
+{% if gateways and gateways | length > 1 %}
+<div class="field">
+  <label>{{ t("join.gateway") }}</label>
+  <select class="select" name="gateway_id">
+    <option value="">{{ t("nodes.gateway_auto_or_default") }}</option>
+    {% for gw in gateways %}<option value="{{ gw.id }}">{{ gw.name }} ({{ gw.public_host or gw.api_url }})</option>{% endfor %}
+  </select>
+  <div class="hint">{{ t("join.gateway_hint") }}</div>
+</div>
+{% endif %}
+{% endmacro %}
 {% block content %}
-<div class="grid grid-2" x-data="{ mode: '{{ 'tunnel' if has_wg else 'direct' }}' }">
-  <div class="stack">
-    <div class="choice" :class="mode === 'tunnel' && 'on'" @click="mode = 'tunnel'">
-      <i class="bi bi-terminal-dash"></i>
-      <div><b>{{ t("nodes.mode_tunnel") }}</b><span>{{ t("nodes.mode_tunnel_hint") }}</span></div>
-    </div>
-    <div class="choice" :class="mode === 'direct' && 'on'" @click="mode = 'direct'">
-      <i class="bi bi-link-45deg"></i>
-      <div><b>{{ t("nodes.mode_direct") }}</b><span>{{ t("nodes.mode_direct_hint") }}</span></div>
-    </div>
-    <div class="choice" :class="mode === 'extwg' && 'on'" @click="mode = 'extwg'">
-      <i class="bi bi-shield-lock"></i>
-      <div><b>{{ t("extnode.mode") }}</b><span>{{ t("extnode.mode_hint") }}</span></div>
-    </div>
+{% set first = mode if mode in ("tunnel", "direct", "wg") else ("tunnel" if has_wg else ("direct" if not wg_servers else "wg")) %}
+<div class="stack" style="max-width: 860px; gap: 18px" x-data="{ mode: '{{ first }}', name: '' }">
+  <div class="stack" style="gap: 10px">
+    <h3 style="margin: 0">{{ t("join.question") }}</h3>
+    {% if has_wg %}
+    <label class="choice"><input type="radio" name="way" value="tunnel" x-model="mode">
+      <i class="bi bi-magic"></i>
+      <div><b>{{ t("join.way_tunnel") }} <span class="badge ok">{{ t("join.recommended") }}</span></b><span>{{ t("join.way_tunnel_hint") }}</span></div></label>
+    {% endif %}
+    <label class="choice"><input type="radio" name="way" value="direct" x-model="mode">
+      <i class="bi bi-globe2"></i>
+      <div><b>{{ t("join.way_direct") }}</b><span>{{ t("join.way_direct_hint") }}</span></div></label>
+    <label class="choice"><input type="radio" name="way" value="wg" x-model="mode">
+      <i class="bi bi-wifi-off"></i>
+      <div><b>{{ t("join.way_wg") }}</b><span>{{ t("join.way_wg_hint") }}</span></div></label>
   </div>
 
-  <div class="card glow" x-show="mode === 'tunnel'">
-    <div class="card-head"><h2><i class="bi bi-diagram-3"></i> {{ t("nodes.new_tunnel") }}</h2></div>
-    {% if not has_wg %}
-    <div class="card-body">
-      <div class="callout warn" style="gap: 12px">
-        <i class="bi bi-exclamation-triangle" style="font-size: 1.2rem"></i>
-        <div>
-          <b>{{ t("nodes.no_wg_banner_title") }}</b><br>
-          <span class="small dim">{{ t("nodes.no_wg_banner_desc") }}</span>
-          <div class="row" style="margin-top: 10px; gap: 8px; flex-wrap: wrap">
-            <button class="btn sm" type="button" @click="mode = 'direct'"><i class="bi bi-link-45deg"></i> {{ t("nodes.switch_direct_btn") }}</button>
-            <button class="btn sm" type="button" @click="mode = 'extwg'"><i class="bi bi-shield-lock"></i> {{ t("extnode.switch_btn") }}</button>
-          </div>
-        </div>
-      </div>
-    </div>
-    {% else %}
+  {% if has_wg %}
+  <div class="card glow" x-show="mode === 'tunnel'" {% if first != "tunnel" %}x-cloak{% endif %}>
     <form class="card-body stack" method="post" action="/nodes/invite" hx-push-url="false">
-      {% if wg_gateways and wg_gateways|length > 1 %}
-      <div class="field">
-        <label>{{ t("nodes.select_wg_gateway") }}</label>
-        <select class="select" name="gateway_id">
-          {% for gw in wg_gateways %}
-          <option value="{{ gw.id }}">{{ gw.name }} ({{ gw.public_host or gw.hub_address }})</option>
-          {% endfor %}
-        </select>
-        <div class="hint">{{ t("nodes.select_wg_gateway_hint") }}</div>
-      </div>
-      {% endif %}
-      <div class="callout"><i class="bi bi-terminal"></i><div class="small">{{ t("nodes.gateway_target", target=target) }}</div></div>
-      <div class="card-body row" style="background: rgba(139, 92, 246, 0.05); border: 1px dashed var(--border); border-radius: 8px; padding: 10px 14px; gap: 14px">
-        <div class="small" style="line-height: 1.5">
-          <b>{{ t("nodes.how_it_works_title") }}</b><br>
-          <span class="badge violet sm">{{ t("nodes.step_1_name") }}</span> {{ t("nodes.step_1_desc") }}<br>
-          <span class="badge violet sm">{{ t("nodes.step_2_name") }}</span> {{ t("nodes.step_2_desc") }}<br>
-          <span class="badge ok sm">{{ t("nodes.step_3_name") }}</span> {{ t("nodes.step_3_desc") }}
-        </div>
-      </div>
-      <div class="field">
-        <label>{{ t("common.name") }}</label><input class="input" name="name" placeholder="{{ t('nodes.name_placeholder') }}" required maxlength="60" autofocus>
-        <div class="hint">{{ t("nodes.name_hint") }}</div>
-      </div>
-      <details style="cursor: pointer; margin: 4px 0">
-        <summary class="small muted" style="user-select: none"><i class="bi bi-sliders"></i> {{ t("nodes.advanced_options") }}</summary>
-        <div class="stack" style="margin-top: 10px; padding: 10px; background: var(--bg-card); border-radius: 8px; border: 1px solid var(--border)">
+      {{ name_field("proxmox") }}
+      <details>
+        <summary class="small muted" style="cursor: pointer"><i class="bi bi-sliders"></i> {{ t("nodes.advanced_options") }}</summary>
+        <div class="stack" style="margin-top: 10px">
+          {% if wg_gateways | length > 1 %}
+          <div class="field">
+            <label>{{ t("nodes.select_wg_gateway") }}</label>
+            <select class="select" name="gateway_id">{% for gw in wg_gateways %}<option value="{{ gw.id }}">{{ gw.name }} ({{ gw.public_host or gw.hub_address }})</option>{% endfor %}</select>
+          </div>
+          {% endif %}
           <div class="field">
             <label>{{ t("nodes.lan_subnets_optional") }}</label>
             <textarea class="textarea" name="lan_subnets" style="min-height: 50px" placeholder="192.168.1.0/24"></textarea>
@@ -73,122 +60,78 @@
           </div>
         </div>
       </details>
-      <div class="row between" style="align-items: center; margin-top: 8px">
-        <div class="small dim" style="flex: 1; min-width: 180px">{{ t("nodes.next_step") }}</div>
-        <button class="btn primary"><span class="spin"></span><i class="bi bi-terminal"></i> {{ t("nodes.generate_token") }}</button>
+      <div class="row between">
+        <div class="small dim">{{ t("join.connects_to", target=target) }}</div>
+        <button class="btn primary"><span class="spin"></span> {{ t("join.next") }} <i class="bi bi-arrow-right"></i></button>
       </div>
     </form>
+  </div>
+  {% endif %}
+
+  <div class="card glow" x-show="mode === 'direct'" {% if first != "direct" %}x-cloak{% endif %}>
+    <form class="card-body stack" hx-post="/nodes/join/direct" hx-swap="none">
+      {{ name_field("vps-2") }}
+      <div class="field">
+        <label>{{ t("join.address") }}</label>
+        <input class="input mono" name="address" placeholder="203.0.113.5" required>
+        <div class="hint">{{ t("join.address_hint") }}</div>
+      </div>
+      {{ gateway_field() }}
+      <div class="callout warn"><i class="bi bi-shield-exclamation"></i><div class="small">{{ t("nodes.direct_warning") }}</div></div>
+      <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span> {{ t("join.next") }} <i class="bi bi-arrow-right"></i></button></div>
+    </form>
+  </div>
+
+  <div class="card glow" x-show="mode === 'wg'" {% if first != "wg" %}x-cloak{% endif %}>
+    {% if wg_servers %}
+    <form class="card-body stack" hx-post="/nodes/join/wg" hx-swap="none">
+      <div class="small mono dim" style="text-align: center">{{ t("join.wg_path") }}</div>
+      {{ name_field("nas") }}
+      {% if wg_servers | length > 1 %}
+      <div class="field"><label>{{ t("join.wg_server") }}</label>
+        <select class="select" name="server_id">{% for s in wg_servers %}<option value="{{ s.id }}">{{ s.name }} ({{ s.host }})</option>{% endfor %}</select></div>
+      {% else %}<input type="hidden" name="server_id" value="{{ wg_servers[0].id }}">{% endif %}
+      <label class="check"><input type="checkbox" name="internet" value="1" checked><span class="sw"></span>
+        <span>{{ t("join.internet") }}<div class="hint">{{ t("join.internet_hint") }}</div></span></label>
+      <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span> {{ t("join.next") }} <i class="bi bi-arrow-right"></i></button></div>
+    </form>
+    {% else %}
+    <div class="card-body stack">
+      <div>{{ t("join.no_wg_server") }}</div>
+      <div><a class="btn primary" href="/wireguard"><i class="bi bi-shield-lock"></i> {{ t("join.open_wireguard") }}</a></div>
+    </div>
     {% endif %}
   </div>
 
-  <div class="card glow" x-show="mode === 'direct'" x-cloak x-data="{ directTab: 'run' }">
-    <div class="card-head"><h2><i class="bi bi-globe"></i> {{ t("nodes.new_direct") }}</h2></div>
-
-    <div class="card-body stack" style="gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 16px">
-      <div class="small">
-        <b><span class="badge violet sm">1</span> {{ t("nodes.direct_step1_title") }}</b>
-      </div>
-
-      <nav class="tabs" style="margin: 0; padding: 0 4px">
-        <a href="#" :class="directTab === 'run' && 'active'" @click.prevent="directTab = 'run'"><i class="bi bi-play-circle"></i> docker run</a>
-        <a href="#" :class="directTab === 'host' && 'active'" @click.prevent="directTab = 'host'"><i class="bi bi-hdd-network"></i> docker run (--net host)</a>
-        <a href="#" :class="directTab === 'compose' && 'active'" @click.prevent="directTab = 'compose'"><i class="bi bi-file-earmark-code"></i> Compose</a>
-      </nav>
-
-      {% if direct_snippets %}
-      <div class="snippet" x-show="directTab === 'run'">
-        <pre class="code-block">{{ direct_snippets.run }}</pre>
-        <button type="button" class="btn sm" data-copy="{{ direct_snippets.run }}"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button>
-      </div>
-
-      <div class="snippet" x-show="directTab === 'host'" x-cloak>
-        <pre class="code-block">{{ direct_snippets.run_host }}</pre>
-        <button type="button" class="btn sm" data-copy="{{ direct_snippets.run_host }}"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button>
-      </div>
-
-      <div class="snippet" x-show="directTab === 'compose'" x-cloak>
-        <pre class="code-block">{{ direct_snippets.compose }}</pre>
-        <button type="button" class="btn sm" data-copy="{{ direct_snippets.compose }}"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button>
-      </div>
-      {% endif %}
-
-      <div class="small" style="margin-top: 6px">
-        <b><span class="badge violet sm">2</span> {{ t("nodes.direct_step2_title") }}</b>
-      </div>
-      <div class="snippet">
-        <pre class="code-block">docker logs deployra-backend</pre>
-        <button type="button" class="btn sm" data-copy="docker logs deployra-backend"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button>
-      </div>
-      <div class="hint small muted"><i class="bi bi-info-circle"></i> {{ t("nodes.pairing_code_hint") }}</div>
-    </div>
-
-    <form class="card-body stack" hx-post="/nodes/direct" hx-swap="none" style="margin-top: 4px">
-      <div class="small">
-        <b><span class="badge ok sm">3</span> {{ t("nodes.direct_step3_title") }}</b>
-      </div>
-      <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" placeholder="vps-2" maxlength="60"></div>
-      <div class="field"><label>{{ t("nodes.api_address") }}</label><input class="input" name="url" placeholder="http://10.8.0.x:2750 lub http://203.0.113.5:2750" required></div>
-      <div class="field">
-        <label>{{ t("nodes.pairing_code") }}</label>
-        <input class="input mono" name="code" placeholder="DPLR-XXXX-XXXX-XXXX" required autocomplete="off">
-        <div class="hint">{{ t("nodes.pairing_code_hint") }}</div>
-      </div>
-      {% if gateways %}
-      <div class="field">
-        <label><i class="bi bi-hdd-network"></i> {{ t("nodes.select_gateway") }}</label>
-        <select class="select" name="gateway_id">
-          <option value="">{{ t("nodes.gateway_auto_or_default") }}</option>
-          {% for gw in gateways %}
-          <option value="{{ gw.id }}">
-            {{ gw.name }} ({{ gw.public_host or gw.api_url }}){% if gw.public_host and gw.public_host.startswith('10.8.') %} — WireGuard (10.8.0.x){% elif gw.role == 'hub' or gw.wg_enabled %} — WireGuard Hub{% endif %}
-          </option>
-          {% endfor %}
-        </select>
-        <div class="hint">{{ t("nodes.select_gateway_direct_hint") }}</div>
-      </div>
-      {% endif %}
-      <div class="field">
-        <label>{{ t("nodes.proxy_address") }}</label>
-        <input class="input" name="proxy_address" placeholder="{{ t('nodes.proxy_address_placeholder') }}">
-        <div class="hint">{{ t("nodes.proxy_address_hint") }}</div>
-      </div>
-      <div class="callout warn"><i class="bi bi-shield-exclamation"></i><div class="small">{{ t("nodes.direct_warning") }}</div></div>
-      <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-link"></i> {{ t("nodes.pair") }}</button></div>
-    </form>
-  </div>
-
-  <div class="card glow" x-show="mode === 'extwg'" x-cloak>
-    <div class="card-head"><h2><i class="bi bi-shield-lock"></i> {{ t("extnode.new") }}</h2></div>
-    <form class="card-body stack" hx-post="/nodes/external-wg" hx-swap="none">
-      <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" placeholder="cezary" maxlength="60" required></div>
-      <div class="form-grid">
-        <div class="field"><label>{{ t("extnode.address") }}</label><input class="input mono" name="address" placeholder="10.8.0.1" required></div>
-        <div class="field"><label>{{ t("extnode.subnet") }}</label><input class="input mono" name="subnet" placeholder="10.8.0.0/24"></div>
-      </div>
-      <div class="field">
-        <label>{{ t("extnode.container") }}</label>
-        <input class="input mono" name="container" placeholder="wg-easy">
-        <div class="hint">{{ t("extnode.container_hint") }}</div>
-      </div>
-      {% if gateways %}
-      <div class="field">
-        <label>{{ t("nodes.select_gateway") }}</label>
-        <select class="select" name="gateway_id">
-          <option value="">{{ t("nodes.gateway_auto_or_default") }}</option>
-          {% for gw in gateways %}<option value="{{ gw.id }}">{{ gw.name }} ({{ gw.public_host or gw.api_url }})</option>{% endfor %}
-        </select>
-      </div>
-      {% endif %}
-      <details>
-        <summary class="small muted" style="cursor: pointer"><i class="bi bi-sliders"></i> {{ t("nodes.advanced_options") }}</summary>
-        <div class="field" style="margin-top: 10px">
-          <label>{{ t("nodes.proxy_address") }}</label>
-          <input class="input mono" name="proxy_address" placeholder="{{ t('extnode.proxy_placeholder') }}">
-          <div class="hint">{{ t("extnode.proxy_hint") }}</div>
+  <details class="card">
+    <summary class="card-body" style="cursor: pointer"><i class="bi bi-tools"></i> {{ t("join.other") }}</summary>
+    <div class="card-body stack" style="border-top: 1px solid var(--border); gap: 22px">
+      <form class="stack" hx-post="/nodes/direct" hx-swap="none">
+        <div><b>{{ t("join.have_code") }}</b><div class="hint">{{ t("join.have_code_hint") }}</div></div>
+        <div class="form-grid">
+          <div class="field"><label>{{ t("join.name") }}</label><input class="input" name="name" maxlength="60"></div>
+          <div class="field"><label>{{ t("nodes.api_address") }}</label><input class="input mono" name="url" placeholder="http://203.0.113.5:2750" required></div>
+          <div class="field"><label>{{ t("nodes.pairing_code") }}</label><input class="input mono" name="code" placeholder="DPLR-XXXX-XXXX-XXXX" required autocomplete="off">
+            <div class="hint">{{ t("nodes.pairing_code_hint") }}</div></div>
+          <div class="field"><label>{{ t("nodes.proxy_address") }}</label><input class="input mono" name="proxy_address" placeholder="{{ t('nodes.proxy_address_placeholder') }}">
+            <div class="hint">{{ t("nodes.proxy_address_hint") }}</div></div>
         </div>
-      </details>
-      <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-file-earmark-code"></i> {{ t("extnode.generate") }}</button></div>
-    </form>
-  </div>
+        {{ gateway_field() }}
+        <div class="row" style="justify-content: flex-end"><button class="btn"><span class="spin"></span><i class="bi bi-link"></i> {{ t("nodes.pair") }}</button></div>
+      </form>
+      <form class="stack" hx-post="/nodes/external-wg" hx-swap="none" style="border-top: 1px solid var(--border); padding-top: 18px">
+        <div><b>{{ t("extnode.new") }}</b><div class="hint">{{ t("extnode.mode_hint") }}</div></div>
+        <div class="form-grid">
+          <div class="field"><label>{{ t("join.name") }}</label><input class="input" name="name" maxlength="60" required></div>
+          <div class="field"><label>{{ t("extnode.address") }}</label><input class="input mono" name="address" placeholder="10.8.0.5" required></div>
+          <div class="field"><label>{{ t("extnode.subnet") }}</label><input class="input mono" name="subnet" placeholder="10.8.0.0/24"></div>
+          <div class="field"><label>{{ t("extnode.container") }}</label><input class="input mono" name="container" placeholder="wireguard"><div class="hint">{{ t("extnode.container_hint") }}</div></div>
+          <div class="field full"><label>{{ t("nodes.proxy_address") }}</label><input class="input mono" name="proxy_address" placeholder="{{ t('extnode.proxy_placeholder') }}"><div class="hint">{{ t("extnode.proxy_hint") }}</div></div>
+        </div>
+        {{ gateway_field() }}
+        <div class="row" style="justify-content: flex-end"><button class="btn"><span class="spin"></span><i class="bi bi-file-earmark-code"></i> {{ t("extnode.generate") }}</button></div>
+      </form>
+    </div>
+  </details>
 </div>
 {% endblock %}

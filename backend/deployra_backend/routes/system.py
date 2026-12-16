@@ -382,6 +382,21 @@ def update_peer(body: PeerUpdateRequest, ctx: Context = Depends(get_ctx)) -> dic
     return result
 
 
+class HostNetworkRequest(BaseModel):
+    container: str = Field(max_length=200)
+    port: int = Field(ge=1, le=65535)  # port UDP serwera WireGuard
+    iface: str = Field("wgsrv0", pattern=r"^wg[a-z0-9_-]{1,13}$")
+
+
+@router.post("/gateway/host-network")
+async def gateway_host_network(body: HostNetworkRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    """Bramka z sieci cudzego kontenera → sieć hosta z NET_ADMIN; węzeł sam sprawdza wynik i w razie czego cofa."""
+    from ..services import host_network
+
+    return job_response(ctx.jobs.start("deploy", tr("node.job.hostnet"),
+                                       lambda job: host_network.run(ctx, job, body.container, body.port, body.iface)))  # fmt: skip
+
+
 @router.get("/endpoints")
 def endpoints(refresh: bool = False, ctx: Context = Depends(get_ctx)) -> list[dict]:
     """Docker hosta i (na Proxmoxie) kontenery LXC z własnym Dockerem."""
@@ -397,6 +412,29 @@ def vitals(ctx: Context = Depends(get_ctx)) -> dict:
 def usage(ctx: Context = Depends(get_ctx)) -> dict:
     """Zasoby hosta i kontenerów aplikacji — panel zbiera je co minutę do historii i alertów."""
     return ctx.usage.collect(ctx)
+
+
+class MemoryItem(BaseModel):
+    name: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+    limit_mb: int | None = Field(None, ge=16)
+
+
+class MemoryRequest(BaseModel):
+    items: list[MemoryItem] = Field(max_length=200)
+
+
+@router.post("/containers/memory")
+def containers_memory(body: MemoryRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    """Limity RAM działających aplikacji, bez restartu (automatyczny podział RAM-u w panelu). Błąd jednego nie blokuje reszty."""
+    from ..services.usage import set_memory
+
+    done, failed = {}, {}
+    for item in body.items:
+        try:
+            done[item.name] = set_memory(ctx, item.name, item.limit_mb)
+        except Exception as exc:  # noqa: BLE001 — kontener zniknął albo Docker odmówił
+            failed[item.name] = str(getattr(exc, "explanation", None) or exc)[:300]
+    return {"done": done, "failed": failed}
 
 
 @router.post("/rps")

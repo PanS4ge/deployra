@@ -29,6 +29,8 @@
       <div hx-get="/nodes/{{ n.id }}/vitals?compact=1" hx-trigger="load, every 5s [!document.hidden]" hx-swap="innerHTML" hx-disinherit="*">
         <div class="muted small">{{ t("nodes.loading_vitals") }}</div>
       </div>
+      {% elif n.status == "pending" and n.transport == "direct" %}
+      <div class="small muted">{{ t("join.unfinished") }}</div>
       {% elif n.status == "pending" %}
       <div class="small muted">{{ t("nodes.token_valid_until", date=n.token_expires | dt) }}</div>
       {% endif %}

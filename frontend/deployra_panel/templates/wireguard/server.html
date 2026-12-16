@@ -5,22 +5,16 @@
 {% block actions %}
 {% if srv.status == "active" %}
 <button class="btn" hx-post="/wireguard/{{ srv.id }}/stop" hx-swap="none" hx-confirm="{{ t('wg.stop_confirm') }}"><i class="bi bi-stop-circle"></i> {{ t("wg.stop") }}</button>
-{% elif origin.kind == "wg-easy" and srv.status == "draft" %}
-<button class="btn primary" hx-post="/wireguard/{{ srv.id }}/cutover" hx-swap="none" hx-confirm="{{ t('wg.cutover_confirm', container=origin.container) }}"><i class="bi bi-arrow-left-right"></i> {{ t("wg.cutover") }}</button>
-{% else %}
+{% elif not shared %}
 <button class="btn primary" hx-post="/wireguard/{{ srv.id }}/start" hx-swap="none"><i class="bi bi-play-circle"></i> {{ t("wg.start") }}</button>
 {% endif %}
 {% endblock %}
 {% block content %}
-{% set gw = gateways | selectattr("id", "equalto", srv.gateway_id) | first %}
-{% if place and not place.ok %}
-<div class="callout err" id="wrong-gateway"><i class="bi bi-signpost-split"></i><div class="small stack" style="gap: 8px">
-  <div><strong>{{ t("wg.wrong_title") }}</strong><br>{{ t("wg.wrong_text", gateway=gw.name if gw else "?", node=place.node.name) }}</div>
-  {% if place.candidates %}<div style="display: flex; gap: 8px; flex-wrap: wrap">{% for g in place.candidates %}
-    <form hx-post="/wireguard/{{ srv.id }}/use-gateway" hx-swap="none"><input type="hidden" name="gateway_id" value="{{ g.id }}">
-      <button class="btn sm primary"><i class="bi bi-arrow-repeat"></i> {{ t("wg.use_gateway", name=g.name) }}</button></form>{% endfor %}</div>
-  {% else %}<div>{{ t("wg.wrong_gateway_pair", node=place.node.name) }} <a href="/tunnel">{{ t("wg.open_tunnel") }}</a></div>{% endif %}
-  <div class="muted">{{ t("wg.fix_safe") }}</div>
+{% if shared %}
+<div class="callout warn" id="shared-network"><i class="bi bi-diagram-2"></i><div class="small stack" style="gap: 8px">
+  <div><strong>{{ t("wg.net_title") }}</strong><br>{{ t("wg.net_text", gateway=shared.gateway.name, owner=shared.owner.name, node=shared.node.name) }}</div>
+  <div>{{ t("wg.net_how", owner=shared.owner.name) }}</div>
+  <div><button class="btn sm primary" hx-post="/wireguard/{{ srv.id }}/own-network" hx-swap="none" hx-confirm="{{ t('wg.net_confirm', owner=shared.owner.name) }}"><i class="bi bi-magic"></i> {{ t("wg.net_button") }}</button></div>
 </div></div>
 {% elif live is not none and "available" not in live %}<div class="callout warn"><i class="bi bi-cloud-arrow-down"></i><div class="small">{{ t("wg.gateway_old_hint") }}</div></div>
 {% elif live and not live.available %}{% set code = live.unavailable_code or "no_net_admin" %}
@@ -32,13 +26,9 @@
   deployra-gateway:        # {{ t("wg.fix_manual_service") }}
     cap_add: [NET_ADMIN]</pre></details>
   {% endif %}
-  {% if origin.kind == "wg-easy" %}<div class="muted">{{ t("wg.fix_safe") }}</div>{% endif %}
 </div></div>
 {% endif %}
-{% if srv.last_error and not (live and not live.available) and not (place and not place.ok) %}<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div class="small">{{ srv.last_error }}</div></div>{% endif %}
-{% if origin.kind == "wg-easy" and srv.status == "draft" %}
-<div class="callout info"><i class="bi bi-arrow-left-right"></i><div class="small">{{ t("wg.draft_hint", container=origin.container, node=origin_node.name if origin_node else "?") }}</div></div>
-{% endif %}
+{% if srv.last_error and not (live and not live.available and not shared) %}<div class="callout err"><i class="bi bi-exclamation-octagon"></i><div class="small">{{ srv.last_error }}</div></div>{% endif %}
 <div class="grid grid-4">
   <div class="card stat"><div class="label"><i class="bi bi-activity"></i> {{ t("wg.status") }}</div>
     <div class="value" style="font-size: 1.3rem">{{ t("wg.status_" ~ srv.status) }}</div>
@@ -85,6 +75,10 @@
   </table></div>
   {% else %}{{ empty("people", t("wg.no_clients")) }}{% endif %}
 </div>
+{% if srv.status == "active" %}
+<div class="callout info" style="margin-top: 16px"><i class="bi bi-hdd-network"></i><div class="small row between" style="flex: 1; gap: 10px; flex-wrap: wrap">
+  <span>{{ t("wg.node_text") }}</span><a class="btn sm" href="/nodes/add?mode=wg"><i class="bi bi-plus-lg"></i> {{ t("wg.node_button") }}</a></div></div>
+{% endif %}
 <div id="wg-modal">{% if request.query_params.get("show") %}<div hx-get="/wireguard/{{ srv.id }}/clients/{{ request.query_params.get('show') }}/show" hx-trigger="load" hx-target="#wg-modal" hx-swap="innerHTML"></div>{% endif %}</div>
 
 <div class="grid grid-2" style="margin-top: 16px">
@@ -111,7 +105,6 @@
       <dl class="kv">
         <dt>{{ t("wg.public_key") }}</dt><dd>{{ copy_pill(srv.public_key) }}</dd>
         <dt>{{ t("wg.interface") }}</dt><dd class="mono">{{ srv.iface }} · UDP {{ srv.port }}</dd>
-        {% if origin.kind == "wg-easy" %}<dt>{{ t("wg.origin") }}</dt><dd>{{ t("wg.origin_wg_easy", container=origin.container, node=origin_node.name if origin_node else "?") }}</dd>{% endif %}
         {% if live and live.client_tunnels_suspended %}<dt>{{ t("wg.suspended") }}</dt><dd class="mono small">{{ live.client_tunnels_suspended | join(", ") }}</dd>{% endif %}
       </dl>
       <div class="small muted">{{ t("wg.nat_hint") }}</div>

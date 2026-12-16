@@ -111,6 +111,9 @@ class WgServer:
     def put(self, body: dict[str, Any]) -> dict[str, Any]:
         new = self.validate(body)
         old = self.get()
+        if body.get("defer"):  # tylko zapis: interfejs wstanie przy następnym starcie kontenera bramki (już w jej własnej sieci)
+            self.state.update(**{KEY: {**new, "error": None, "ipv6": None}})
+            return {**self.status(), "deferred": True}
         if old and old.get("iface") != new["iface"]:
             self._down(old)
         self.state.update(**{KEY: {**new, "error": None, "ipv6": None}})

@@ -93,7 +93,9 @@ def compose_cmd(stack_dir: Path, name: str, *args: str) -> list[str]:
 def run_streaming(job: Job, cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None, shown: str | None = None) -> None:
     """Uruchamia polecenie i przepisuje wyjście do logu zadania."""
     job.log(f"$ {shown or ' '.join(cmd)}")
-    full_env = {**os.environ, "COMPOSE_ANSI": "never", "COMPOSE_PROGRESS": "plain", "BUILDKIT_PROGRESS": "plain", **(env or {})}
+    # zmienne samego węzła (sekrety Deployry) nie mogą trafić do stacka przez ${…} ani przesłonić zmiennych aplikacji
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("DEPLOYRA_")}
+    full_env = {**inherited, "COMPOSE_ANSI": "never", "COMPOSE_PROGRESS": "plain", "BUILDKIT_PROGRESS": "plain", **(env or {})}
     try:
         proc = subprocess.Popen(
             cmd, cwd=cwd, env=full_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1

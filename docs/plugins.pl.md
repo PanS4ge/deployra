@@ -71,7 +71,7 @@ Gotowy przykład z kodem, stroną, ustawieniami i tłumaczeniami: [`examples/plu
 
 - `icon` to nazwa z [Bootstrap Icons](https://icons.getbootstrap.com/).
 - `kind: "compose"` razem z `compose` (YAML) i `expose_service` tworzy aplikację compose. Wartości z `env` trafiają do `.env` stacka,
-  więc YAML może używać `${DB_PASSWORD}` (zobacz WordPress w [`plugins_builtin/apps-catalog`](../frontend/deployra_panel/plugins_builtin/apps-catalog/plugin.json)).
+  więc YAML może używać `${DB_PASSWORD}` (zobacz Redis w [`plugins_builtin/apps-catalog`](../frontend/deployra_panel/plugins_builtin/apps-catalog/plugin.json)).
 - Każde `${RANDOM}` w `env` i `compose` zamienia się na nowy losowy sekret przy każdym otwarciu kreatora.
 - Szablon tylko wypełnia kreator: węzeł i domenę użytkownik wybiera sam i przed wdrożeniem może wszystko zmienić.
 

@@ -1,0 +1,15 @@
+<div class="card-head"><h3><i class="bi bi-list-check"></i> {{ t("cfg.pick_title") }}</h3><span class="spacer"></span><span class="mono small muted">{{ row.path }}</span></div>
+<form class="card-body stack" hx-post="/apps/{{ app.id }}/config/{{ row.id }}/keys" hx-target="#app-config" hx-swap="innerHTML" x-data="{ q: '' }">
+  <input class="input" type="search" x-model="q" placeholder="{{ t('cfg.search') }}" autocomplete="off" @keydown.enter.prevent>
+  <div class="stack" style="gap: 6px; max-height: 380px; overflow: auto">
+    {% for f in found %}
+    <label class="check small" data-label="{{ f.label | lower }}" x-show="!q || $el.dataset.label.includes(q.toLowerCase())">
+      <input type="checkbox" name="key" value="{{ f.id }}" {{ "checked" if f.id in pinned }}><span class="sw"></span>
+      <span class="mono trunc">{{ f.label }} <span class="muted">{{ "••••" if f.secret else f.value | truncate(60, True) }}</span></span></label>
+    {% endfor %}
+  </div>
+  <div class="row" style="justify-content: flex-end; gap: 8px">
+    <button type="button" class="btn ghost" hx-get="/apps/{{ app.id }}/config" hx-target="#app-config" hx-swap="innerHTML">{{ t("common.cancel") }}</button>
+    <button class="btn primary"><span class="spin"></span><i class="bi bi-check-lg"></i> {{ t("cfg.pick_save") }}</button>
+  </div>
+</form>

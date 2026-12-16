@@ -1,4 +1,6 @@
 # ─── Deployra Gateway Pure (Czysta bramka bez WireGuarda) ──────────────────────────────────────
+# WERSJA Z REPOZYTORIUM (ustawienia w deploy/.env). Do wklejenia w Portainerze jest deploy/stacks/gateway-pure.yml.
+#
 # Czysty reverse-proxy Nginx z automatycznymi certyfikatami SSL (Let's Encrypt / lego).
 # Działa między publicznie wystawionymi adresami IP, domenami oraz maszynami w istniejącej sieci LAN.
 # NIE wymaga WireGuarda, interfejsów tunelu, uprawnień NET_ADMIN ani urządzenia /dev/net/tun.

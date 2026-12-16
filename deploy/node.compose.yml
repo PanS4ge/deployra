@@ -1,4 +1,6 @@
 # ─── Deployra Backend (węzeł) ─────────────────────────────────────────────────────────────────
+# WERSJA Z REPOZYTORIUM (ustawienia w deploy/.env). Do wklejenia w Portainerze jest deploy/stacks/node.yml.
+#
 # Serwer z Dockerem, na którym mają działać aplikacje — np. domowy serwer za NAT-em albo drugi VPS.
 # Panel generuje gotowe DEPLOYRA_GATEWAY i DEPLOYRA_JOIN w zakładce Węzły → Dodaj węzeł.
 #

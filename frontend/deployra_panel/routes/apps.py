@@ -10,7 +10,7 @@ import tempfile
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
@@ -24,7 +24,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import app_updates, charts, deploy, env_groups, migrate, relay, resources, scheduled_tasks
+from ..services import app_updates, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst
 from ..web import host_access_denied, redirect, render, templates, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -254,14 +254,7 @@ def apps(request: Request, panel: Panel = Depends(get_panel)):
     return render(request, "apps/list.html", title=t("nav.apps"), apps=rows, stats=stats, items=items)
 
 
-COMMON_PORTS = {
-    "nginx": 80, "httpd": 80, "apache2": 80, "caddy": 80, "redis": 6379, "postgres": 5432, "mysql": 3306,
-    "mariadb": 3306, "mongo": 27017, "mongodb": 27017, "node": 3000, "python": 8000, "traefik": 80,
-    "vaultwarden/server": 80, "uptime-kuma": 3001, "louislam/uptime-kuma": 3001, "gitea/gitea": 3000,
-    "gitlab/gitlab-ce": 80, "grafana/grafana": 3000, "prom/prometheus": 9090, "portainer/portainer-ce": 9000,
-    "it-tools": 80, "adguard/adguardhome": 3000, "pihole/pihole": 80, "nextcloud": 80, "wordpress": 80,
-    "ghost": 2368, "rabbitmq": 5672, "memcached": 11211,
-}
+COMMON_PORTS = docker_run.COMMON_PORTS
 
 
 @router.get("/apps/docker-search")
@@ -334,20 +327,49 @@ async def other_containers(request: Request, panel: Panel = Depends(get_panel)):
 
 @router.get("/apps/new")
 def new_app(request: Request, template: str = "", panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):
+    return _wizard(request, panel, panel.plugins.app_template(template) if template else None, template)
+
+
+def _wizard(request: Request, panel: Panel, prefill: dict | None, template: str = "", node_id: int | None = None):
     settings = panel.db.settings()
-    prefill = panel.plugins.app_template(template) if template else None
     nodes = _nodes(panel)
-    free = {n["id"]: resources.node_free(n["id"]) for n in nodes}
+    picks = resources.suggest(nodes, (prefill or {}).get("memory_mb"))
+    node_id = node_id if node_id in picks["info"] else picks["best"]
     try:  # zmienne z szablonu pokazujemy w edytorze jak zwykłe pola
         env, scopes = envfile.parse((prefill or {}).get("env") or "")
     except ValueError:
         env, scopes = {}, {}
     return render(
-        request, "apps/new.html", title=t("apps.new"), nodes=nodes, free=free, base_domain=settings.get("base_domain", ""),
+        request, "apps/new.html", title=t("apps.new"), nodes=nodes, picks=picks, base_domain=settings.get("base_domain", ""),
         has_cf=bool(settings.get("cloudflare_token")), has_gateway=bool(panel.gateway()), prefill=prefill,
-        app_templates=panel.plugins.app_templates(), template=template,
+        app_templates=panel.plugins.app_templates(), template=template, node_id=node_id,
         enved=editor_state("env", env, scopes), groups=group_picker(panel, []), attached=[],
     )  # fmt: skip
+
+
+@router.get("/apps/docker-run")
+async def docker_run_page(request: Request, node: int = 0, app: str = "", panel: Panel = Depends(get_panel),
+                          user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
+    """Puste pole albo — dla projektu z katalogu selfh.st — polecenie znalezione w jego repozytorium."""
+    project = next((a for a in await selfhst.apps(panel) if a["ref"] == app), None) if app else None
+    found = await selfhst.install_command(project) if project else None
+    nodes = _nodes(panel)
+    picks = resources.suggest(nodes)
+    return render(request, "apps/docker_run.html", title=t("drun.title_app", name=project["name"]) if project else t("drun.title"), nodes=nodes,
+                  picks=picks, node_id=node or picks["best"], command=found[0] if found else "", source=found[1] if found else None, project=project, error=None)  # fmt: skip
+
+
+@router.post("/apps/docker-run")
+def docker_run_parse(request: Request, command: str = Form(...), node_id: int = Form(0), panel: Panel = Depends(get_panel),
+                     user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
+    """Polecenie z poradnika → wypełniony kreator. Nic się jeszcze nie uruchamia."""
+    try:
+        prefill = docker_run.parse(command)
+    except ValueError as exc:
+        nodes = _nodes(panel)
+        return render(request, "apps/docker_run.html", title=t("drun.title"), nodes=nodes, picks=resources.suggest(nodes), node_id=node_id,
+                      command=command, error=str(exc))  # fmt: skip
+    return _wizard(request, panel, prefill, node_id=node_id)
 
 
 @router.post("/apps/new")
@@ -443,7 +465,8 @@ def app_page(request: Request, job: str = "", app: dict = Depends(_app), panel: 
         settings=panel.db.settings(), other_nodes=others, auto_capable=migrate.auto_capable(spec),
         acls=panel.db.fetchall("SELECT id, name FROM access_lists ORDER BY name"),
         app_profile=app_profile, mc_server=panel.db.fetchone("SELECT id FROM minecraft_servers WHERE app_id = ?", [app["id"]]),
-        app_vulns=vulns.listing(panel, "open", app["id"]), app_update=_update_info(panel, app),
+        app_vulns=vulns.listing(panel, "open", app["id"]),
+        vuln_fixable=any(vulns.verdict(r, app) == "fix" for r in vulns.listing(panel, "open", app["id"])), app_update=_update_info(panel, app),
     )  # fmt: skip
 
 
@@ -748,7 +771,23 @@ def app_resources(request: Request, app: dict = Depends(_app), panel: Panel = De
         mem_chart = charts.area_chart(labels, series, height=160)
         cpu_chart = charts.area_chart(labels, [("CPU %", v["cpu"], "#8b5cf6", True)], height=160)
     current = ((resources.LATEST.get(app["node_id"]) or {}).get("apps") or {}).get(app["slug"])
-    return render(request, "partials/app_resources.html", app=app, current=current, mem_chart=mem_chart, cpu_chart=cpu_chart)
+    node = panel.node(app["node_id"]) or {}
+    return render(request, "partials/app_resources.html", app=app, current=current, mem_chart=mem_chart, cpu_chart=cpu_chart, balanced=node.get("ram_balance"))
+
+
+@router.post("/apps/{app_id}/ram-fixed")
+async def ram_fixed(app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                    user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    """Wyjątek od automatycznego podziału RAM-u: ta aplikacja trzyma limit ze swoich ustawień."""
+    fixed = not app.get("ram_fixed")
+    panel.db.update("apps", app["id"], ram_fixed=int(fixed))
+    node = panel.node(app["node_id"])
+    if fixed and node:
+        try:
+            await ram_balance.restore(panel, node, app)
+        except (RemoteError, httpx.HTTPError, OSError):
+            pass  # węzeł nie odpowiada — limit wróci przy najbliższym wdrożeniu
+    return toast(t("ram.fixed_on") if fixed else t("ram.fixed_off"), extra={"ram-changed": True})
 
 
 @router.post("/apps/{app_id}/move")

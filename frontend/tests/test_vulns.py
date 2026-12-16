@@ -257,7 +257,7 @@ def test_ignore_restore_and_reopen(setup, admin):
 def test_alert_threshold_setting(setup, admin):
     panel, _, osv, _ = setup
     assert admin.post("/security/settings", data={"enabled": "1", "interval_hours": "12", "alert_severity": "critical"}).status_code == 200
-    assert vulns.settings(panel) == {"enabled": True, "interval_hours": 12, "alert_severity": "critical"}
+    assert vulns.settings(panel) == {"enabled": True, "interval_hours": 12, "alert_severity": "critical", "banner": False}
     assert admin.post("/security/settings", data={"interval_hours": "7", "alert_severity": "high"}).status_code == 400
     run(panel, osv)
     firing = panel.db.fetchall("SELECT target_name FROM alerts WHERE rule = 'vulnerability' AND status = 'firing'")
@@ -307,14 +307,86 @@ def test_fix_redeploys_with_fresh_image_and_rescans(setup, admin, monkeypatch):
     assert calls == [(app_id, True), "scan"]
 
 
-def test_fix_refuses_plain_container(setup, admin):
-    panel, _, osv, _ = setup
+def finish(panel, response):
+    job = panel.jobs.get(response.headers["HX-Redirect"].split("job=")[1])
+    for _ in range(200):
+        if job.done:
+            break
+        asyncio.run(asyncio.sleep(0.02))
+    return job
+
+
+def with_redis(osv):
     osv.vulns[("Bitnami", "redis", "7.2.5")] = [{**PHP_OLD, "id": "BIT-redis-1", "affected": [{"package": {"name": "redis", "ecosystem": "Bitnami"},
-                                                                                              "ranges": []}]}]  # fmt: skip
+        "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "7.2.9"}]}]}]}]  # fmt: skip
+
+
+def test_fix_updates_plain_container_in_place(setup, admin, monkeypatch):
+    """Kontener spoza aplikacji: podmiana w miejscu; gdy świeży obraz nic nie zmienił, panel przestaje proponować „Napraw”."""
+    panel, _, osv, _ = setup
+    with_redis(osv)
     run(panel, osv)
     redis = rows(panel)["redis"]
-    assert redis["app_id"] is None and redis["label"] == "cache"
+    assert redis["app_id"] is None and redis["label"] == "cache" and redis["image"] == "redis:7-alpine"
+    assert vulns.verdict(redis, None) == "fix"
+    from deployra_panel.routes import security
+
+    sent = []
+
+    async def follow(client, path, body, job, prefix=""):
+        sent.append((path, body))
+        return {}
+
+    async def fake_scan(panel_, job=None, transport=None):
+        return {}
+
+    monkeypatch.setattr(security.relay, "start_and_follow", follow)
+    monkeypatch.setattr(security.vulns, "scan", fake_scan)
+    job = finish(panel, admin.post(f"/security/{redis['id']}/fix"))
+    assert job.status == "ok" and sent == [("/api/containers/cache/update", {"image": "redis:7-alpine", "cleanup": True})]
+    redis = panel.db.get("vuln_findings", redis["id"])
+    assert redis["attempted_version"] == "7.2.5" and vulns.verdict(redis, None) == "waiting"
+    assert any("redis 7.2.5" in line for line in job.lines)
+    run(panel, osv)  # kolejny skan tej samej wersji nie kasuje śladu po próbie
+    assert panel.db.get("vuln_findings", redis["id"])["attempted_version"] == "7.2.5"
+
+
+def test_fix_refuses_local_image(setup, admin):
+    panel, _, osv, _ = setup
+    with_redis(osv)
+    run(panel, osv)
+    redis = rows(panel)["redis"]
+    panel.db.update("vuln_findings", redis["id"], image="sha256:abc")
     assert admin.post(f"/security/{redis['id']}/fix").status_code == 400
+
+
+def test_mute_hides_list_banner_and_future_findings(setup, admin):
+    panel, _, osv, app_id = setup
+    run(panel, osv)
+    assert admin.post("/security/mute", data={"key": f"app:{app_id}", "label": "Sklep"}).status_code in (200, 204)
+    assert vulns.listing(panel) == [] and len(vulns.listing(panel, "muted")) == 2
+    assert 'id="vuln-banner"' not in admin.get("/apps", headers={"HX-Request": ""}).text
+    assert not panel.db.fetchall("SELECT id FROM alerts WHERE rule = 'vulnerability' AND status = 'firing'")
+    with_redis(osv)
+    run(panel, osv)
+    assert [r["package"] for r in vulns.listing(panel)] == ["redis"]
+    assert admin.post("/security/mute", data={"key": "pkg:Bitnami:redis"}).status_code in (200, 204)
+    assert vulns.listing(panel) == []
+    page = admin.get("/settings/security", headers={"HX-Request": ""}).text
+    assert "Sklep" in page and "redis" in page
+    admin.post("/security/unmute", data={"key": f"app:{app_id}"})
+    assert len(vulns.listing(panel)) == 2
+    assert admin.post("/security/mute", data={"key": "zly:1"}).status_code == 400
+
+
+def test_verdicts():
+    base = {"owner": None, "image": "postgres:14", "suggest": None, "fixed": "14.20", "version": "14.1", "container": "db", "endpoint": "local",
+            "attempted_version": None, "package": "postgresql"}  # fmt: skip
+    assert vulns.verdict(base, None) == "fix"
+    assert vulns.verdict({**base, "fixed": None}, None) == "waiting"
+    assert vulns.verdict({**base, "container": ""}, {"kind": "runtime"}) == "branch"  # plik lock
+    assert vulns.verdict({**base, "owner": "deployra", "image": "ghcr.io/x/deployra-panel:1.0.0"}, None) == "update"
+    assert vulns.verdict({**base, "owner": "deployra", "image": f"ghcr.io/x/deployra-panel:{vulns.__version__}"}, None) == "waiting"
 
 
 def test_deploy_run_passes_refresh_to_node(setup, monkeypatch):
@@ -386,6 +458,17 @@ def test_ignore_many(setup, admin):
     assert vulns.listing(panel) == [] and len(vulns.listing(panel, "ignored")) == 2
     html = admin.get("/security", headers={"HX-Request": ""}).text
     assert "/security/fix-many" not in html  # nic do zaznaczania
+
+
+def test_stuck_depends_on_tag_precision():
+    def check(package, image, version, fixed):
+        return vulns.stuck({"package": package, "image": image, "version": version, "fixed": fixed})
+
+    assert not check("redis", "redis:7-alpine", "7.2.5", "7.4.1") and not check("redis", "redis:latest", "7.2.5", "8.0.1")
+    assert check("php", "php:8.0-apache", "8.0.30", "8.2.35") and not check("php", "php:8.3-apache", "8.3.12", "8.3.36")
+    assert check("php", "php:8.3.12-apache", "8.3.12", "8.3.36")  # przypięta wersja — świeży obraz jest ten sam
+    assert check("postgresql", "postgres:latest", "14.1", "16.2") and not check("postgresql", "postgres:14", "14.1", "14.20")
+    assert check("python", "moj/bot:2", "3.9.1", "3.11.2") and not check("python", "moj/bot:2", "3.9.1", "3.9.20")
 
 
 def test_suggest_tag_shapes():

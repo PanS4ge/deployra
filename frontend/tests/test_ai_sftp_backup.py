@@ -144,11 +144,9 @@ def test_template_domain_vars_and_catalog(panel: Panel):
     deploy.fill_app_vars(spec)
     assert spec.env == {"url": "https://blog.example.com", "host": "blog.example.com", "other": "x"}
 
-    plausible = panel.plugins.app_template("apps-catalog:plausible")
-    assert plausible["kind"] == "compose" and "plausible_events_db" in plausible["source"]["compose"]
-    assert "${RANDOM}" not in plausible["env"] and "BASE_URL=${APP_URL}" in plausible["env"]
-    ghost = panel.plugins.app_template("apps-catalog:ghost")
-    assert "database__client=sqlite3" in ghost["env"]
+    redis = panel.plugins.app_template("apps-catalog:redis")
+    assert redis["kind"] == "compose" and "--requirepass" in redis["source"]["compose"]
+    assert "${RANDOM}" not in redis["env"] and redis["env"].startswith("REDIS_PASSWORD=")
 
 
 def test_openai_compatible_providers_with_tools(admin, monkeypatch):

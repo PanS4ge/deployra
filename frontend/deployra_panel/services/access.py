@@ -73,9 +73,23 @@ def target(panel: Any, row: dict[str, Any]) -> Target:
 
         app = row["app"]
         spec, _ = deploy.load(panel, app)
-        stack = app["slug"] if app["kind"] == "compose" else None
-        return Target(node=node, ep=spec.endpoint, container=f"app-{app['slug']}", app=app, stack=stack)
+        if app["kind"] == "compose":
+            return Target(node=node, ep=spec.endpoint, container=main_container(app["slug"], spec), app=app, stack=app["slug"])
+        return Target(node=node, ep=spec.endpoint, container=f"app-{app['slug']}", app=app)
     return Target(node=node, ep="local", container=row["container"])
+
+
+def main_container(slug: str, spec: Any) -> str:
+    """Kontener głównej usługi stacka — z niego idą logi, konsola i wykres."""
+    import yaml
+
+    try:
+        services = (yaml.safe_load(spec.source.compose or "") or {}).get("services") or {}
+    except (yaml.YAMLError, AttributeError):
+        services = {}
+    service = spec.source.expose_service or next(iter(services), "app")
+    custom = (services.get(service) or {}).get("container_name") if isinstance(services.get(service), dict) else None
+    return str(custom or f"{slug}-{service}-1")
 
 
 def add(panel: Any, user_id: int, kind: str, perms: str, app_id: int | None = None, node_id: int | None = None,

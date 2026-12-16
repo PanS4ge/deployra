@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block crumbs %}<div class="crumbs"><a href="/servers">{{ t("servers.my_servers") }}</a> /</div>{% endblock %}
+{% block content %}
+<form class="card glow" style="max-width: 760px" hx-post="/servers/new" hx-swap="none" hx-disabled-elt="find button.primary"
+      x-data="{ what: {{ (offers[0].key if offers else 'docker') | tojson | forceescape }}, games: {{ (offers | selectattr('game') | map(attribute='key') | list) | tojson | forceescape }}, game: true,
+               get isGame() { return this.what === 'docker' ? this.game : this.games.includes(this.what) } }">
+  <div class="card-body stack" style="gap: 18px">
+    <div class="small muted">{{ t("guest.allowance", count=left, ram=quota.memory_mb) }}</div>
+    <div class="field"><label>{{ t("guest.name") }}</label><input class="input" name="name" required maxlength="60" autofocus placeholder="{{ t('guest.name_placeholder') }}"></div>
+    <div class="field">
+      <label>{{ t("guest.what") }}</label>
+      <select class="select" name="template" x-model="what">
+        {% for o in offers %}<option value="{{ o.key }}">{{ o.name }}</option>{% endfor %}
+        <option value="docker">{{ t("guest.own") }}</option>
+      </select>
+      {% for o in offers %}<div class="small muted" x-show="what === {{ o.key | tojson | forceescape }}" {{ "" if loop.first else "x-cloak" }}>{{ o.description }}</div>{% endfor %}
+    </div>
+    <div class="stack" x-show="what === 'docker'" x-cloak style="gap: 14px">
+      <div class="field"><label>{{ t("drun.field") }}</label>
+        <textarea class="textarea mono" name="command" rows="7" spellcheck="false" placeholder="docker run -d -p 7777:7777 -v terraria:/world ryshe/terraria" :required="what === 'docker'"></textarea></div>
+      <div class="row" style="gap: 14px; flex-wrap: wrap; align-items: flex-end">
+        <div class="field" style="flex: 0 1 180px"><label>{{ t("guest.port") }}</label><input class="input mono" name="port" inputmode="numeric" pattern="[0-9]*" placeholder="{{ t('guest.port_auto') }}"></div>
+        <label class="check"><input type="checkbox" name="game" value="1" x-model="game"><span class="sw"></span> {{ t("guest.is_game") }}</label>
+      </div>
+    </div>
+    {% if quota.domains %}
+    <div class="field">
+      <label>{{ t("guest.domain") }}</label>
+      <div class="row" style="gap: 8px; flex-wrap: nowrap">
+        <input class="input mono" name="label" maxlength="42" style="flex: 1; min-width: 0" placeholder="{{ t('guest.domain_placeholder') }}" autocapitalize="none" spellcheck="false">
+        <span class="muted">.</span>
+        <select class="select mono" name="zone" style="flex: 1; min-width: 0">{% for d in quota.domains %}<option>{{ d }}</option>{% endfor %}</select>
+      </div>
+      <div class="small muted" x-text="isGame ? {{ t('guest.domain_game') | tojson | forceescape }} : {{ t('guest.domain_web') | tojson | forceescape }}"></div>
+    </div>
+    {% endif %}
+    {% if quota.pick_node and nodes | length > 1 %}
+    <div class="field"><label>{{ t("guest.node") }}</label>
+      <select class="select" name="node_id"><option value="0">{{ t("guest.node_auto") }}</option>{% for n in nodes %}<option value="{{ n.id }}">{{ n.name }}</option>{% endfor %}</select></div>
+    {% endif %}
+    <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span> {{ t("guest.create") }}</button></div>
+  </div>
+</form>
+{% endblock %}

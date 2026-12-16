@@ -14,8 +14,8 @@ from deployra_common.client import RemoteError
 from ..context import LOCAL_UPSTREAM, Panel, get_panel
 from ..deps import current_user, node_or_404, require
 from ..i18n import t
-from ..permissions import Permission
-from ..services import charts, resources, sync
+from ..permissions import Permission, has
+from ..services import charts, node_join, ram_balance, resources, sync, wireguard
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -47,23 +47,76 @@ def add_page(request: Request, panel: Panel = Depends(get_panel), user: dict = D
     has_wg = bool(wg_gateways)
     gateway = wg_gateways[0] if wg_gateways else panel.gateway()
     gateways = panel.gateways()
-    images = panel.db.setting("image_prefix") or sync.DEFAULT_IMAGES
-    direct_snippets = {
-        "run": sync.direct_docker_run_snippet("vps-2", images),
-        "run_host": sync.direct_docker_run_snippet("vps-2", images, host_network=True),
-        "compose": sync.direct_compose_snippet("vps-2", images),
-    }
     return render(
-        request, "nodes/add.html",
-        title=t("nodes.add"),
-        gateway=gateway,
-        gateways=gateways,
-        wg_gateways=wg_gateways,
-        has_wg=has_wg,
+        request, "nodes/add.html", title=t("nodes.add"), gateways=gateways, wg_gateways=wg_gateways, has_wg=has_wg,
+        mode=request.query_params.get("mode"), wg_servers=[s for s in wireguard.servers(panel) if s["status"] == "active"],
         target=sync.node_target(gateway) if (gateway and has_wg) else None,
-        direct_snippets=direct_snippets,
-        images=images,
-    )
+    )  # fmt: skip
+
+
+@router.post("/nodes/join/direct")
+def join_direct(request: Request, name: str = Form(...), address: str = Form(...), gateway_id: str = Form(""), panel: Panel = Depends(get_panel),
+                user: dict = Depends(require(Permission.ALLOW_ADD_DOCKERS))):  # fmt: skip
+    node_id = node_join.create_direct(panel, name, address, int(gateway_id) if gateway_id.isdigit() else None)
+    return redirect(request, f"/nodes/{node_id}/join")
+
+
+@router.post("/nodes/join/wg")
+async def join_wg(request: Request, name: str = Form(...), server_id: int = Form(...), internet: str = Form(""), panel: Panel = Depends(get_panel),
+                  user: dict = Depends(require(Permission.ALLOW_ADD_DOCKERS))):  # fmt: skip
+    srv = wireguard.server(panel, server_id)
+    if not srv or srv["status"] != "active":
+        return toast(t("join.no_wg_server"), "err", status=400)
+    node_id = node_join.create_behind_wg(panel, srv, name, bool(internet))
+    error = await wireguard.sync_if_active(panel, srv)
+    return redirect(request, f"/nodes/{node_id}/join", *([t("wg.sync_failed", error=error), "warn"] if error else []))
+
+
+@router.get("/nodes/{node_id}/join")
+async def join_page(request: Request, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                    user: dict = Depends(require(Permission.ALLOW_ADD_DOCKERS))):  # fmt: skip
+    """Jedno polecenie do wklejenia (zawiera kod parowania i klucz VPN) i stan na żywo — panel sam kończy parowanie."""
+    if not node_join.pending(node):
+        return redirect(request, f"/nodes/{node['id']}")
+    return render(request, "nodes/join.html", title=t("msg.title_join_node", name=node["name"]), node=node, conf=node.get("external_wg") or {},
+                  script=await node_join.script(panel, node), vpn=await node_join.vpn_file(panel, node), address=panel.node_url(node).split("//", 1)[-1])  # fmt: skip
+
+
+@router.get("/nodes/{node_id}/join/status")
+async def join_status(request: Request, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                      user: dict = Depends(require(Permission.ALLOW_ADD_DOCKERS))):  # fmt: skip
+    from ..services import external_wg
+
+    state = await node_join.try_pair(panel, node)
+    if state == "paired":
+        return redirect(request, f"/nodes/{node['id']}", t("msg.node_paired", name=node["name"]))
+    conf = node.get("external_wg") or {}
+    srv = wireguard.server(panel, conf["server"]) if conf.get("server") else None
+    check = online = None
+    if srv:
+        client, live = panel.db.get("wg_clients", conf["client"]) or {}, await wireguard.live_status(panel, srv)
+        online = any(p.get("online") for p in (live or {}).get("peers", []) if p["public_key"] == client.get("public_key"))
+        check = await external_wg.check(panel, node) if online else {"panel": False, "gateway": None}
+    return render(request, "nodes/_join_status.html", node=node, state=state, check=check, online=online, server=srv,
+                  connect=node_join.gateway_to_connect(panel, node), address=panel.node_url(node).split("//", 1)[-1])  # fmt: skip
+
+
+@router.post("/nodes/{node_id}/join/code")
+async def join_code(request: Request, code: str = Form(...), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                    user: dict = Depends(require(Permission.ALLOW_ADD_DOCKERS))):  # fmt: skip
+    if node["status"] == "paired":
+        return redirect(request, f"/nodes/{node['id']}")
+    try:
+        await sync.pair_node(panel, node, code)
+    except PermissionError as exc:  # zły kod albo odpowiedź innego węzła
+        return toast(str(exc), "err", status=400)
+    return redirect(request, f"/nodes/{node['id']}", t("msg.node_paired", name=node["name"]))
+
+
+@router.post("/nodes/{node_id}/join/connect")
+async def join_connect(request: Request, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                       user: dict = Depends(require(Permission.ALLOW_ADD_DOCKERS))):  # fmt: skip
+    return toast(t("join.connected", gateway=await node_join.connect_gateway(panel, node)))
 
 
 @router.post("/nodes/invite")
@@ -175,7 +228,9 @@ async def external_wg_pair(request: Request, code: str = Form(...), node: dict =
 
 
 @router.get("/nodes/{node_id}")
-async def node_page(request: Request, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel)):
+async def node_page(request: Request, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    if node_join.pending(node) and has(user, Permission.ALLOW_ADD_DOCKERS):
+        return redirect(request, f"/nodes/{node['id']}/join")
     gateway = panel.gateway_by_id(node.get("gateway_id")) or panel.gateway()
     has_wg = bool(gateway and gateway.get("wg_enabled", 1) and gateway.get("role") != "proxy")
     target = sync.node_target(gateway) if (gateway and has_wg) else None
@@ -300,6 +355,20 @@ def limits(request: Request, ram_limit_mb: str = Form(""), disk_limit_gb: str = 
     if latest:  # ostatni odczyt od razu z nowymi limitami (zużycie kontenerów już w nim jest)
         latest["host"] = resources.apply_limits({**node, "ram_limit_mb": ram, "disk_limit_gb": disk}, latest.get("host"), latest.get("containers") or [])
     return redirect(request, f"/nodes/{node['id']}/settings", t("nodes.limits_saved"))
+
+
+@router.post("/nodes/{node_id}/ram-balance")
+async def ram_balance_switch(request: Request, on: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                             user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
+    """Automatyczny podział RAM-u; wyłączenie przywraca limity z ustawień aplikacji."""
+    panel.db.update("nodes", node["id"], ram_balance=int(bool(on)), ram_error=None)
+    if on:
+        return redirect(request, f"/nodes/{node['id']}/settings", t("ram.on_done"))
+    try:
+        await ram_balance.restore(panel, node)
+    except (RemoteError, httpx.HTTPError, OSError):
+        return redirect(request, f"/nodes/{node['id']}/settings", t("ram.off_offline"), "warn")
+    return redirect(request, f"/nodes/{node['id']}/settings", t("ram.off_done"))
 
 
 @router.post("/nodes/{node_id}/address")

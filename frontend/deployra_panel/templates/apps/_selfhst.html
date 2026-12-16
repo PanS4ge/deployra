@@ -1,0 +1,27 @@
+{% if not total %}
+<div class="callout warn"><i class="bi bi-wifi-off"></i><div class="small">{{ t("selfhst.offline") }} <a href="https://selfh.st/apps/" target="_blank" rel="noopener">selfh.st/apps</a></div></div>
+{% elif not found %}
+<div class="small muted">{{ t("marketplace.empty") }}</div>
+{% else %}
+<div class="grid grid-auto" style="gap: 12px">
+  {% for a in found %}
+  <div class="card">
+    <div class="card-body stack" style="gap: 10px; height: 100%">
+      <div class="row" style="gap: 10px; flex-wrap: nowrap">
+        {% if a.icon %}<img src="/apps/marketplace/selfhst/{{ a.ref }}/icon" alt="" width="28" height="28" loading="lazy" onerror="this.style.visibility='hidden'">{% else %}<i class="bi bi-box" style="font-size: 1.4rem; color: var(--violet-2)"></i>{% endif %}
+        <b class="trunc">{{ a.name }}</b><span class="spacer"></span>
+        {% if a.stars %}<span class="small muted" style="flex: none"><i class="bi bi-star"></i> {{ "%.1fk" | format(a.stars / 1000) if a.stars >= 1000 else a.stars }}</span>{% endif %}
+      </div>
+      <div class="small muted" style="flex: 1">{{ a.text }}{% if a.inactive %} <span class="badge warn">{{ t("selfhst.inactive") }}</span>{% endif %}</div>
+      <div class="row between" style="gap: 8px">
+        <span class="row small" style="gap: 10px">
+          {% if a.repo %}<a href="{{ a.repo }}" target="_blank" rel="noopener">{{ t("selfhst.repo") }}</a>{% endif %}
+          <a href="{{ link(a) }}" target="_blank" rel="noopener">selfh.st</a>
+        </span>
+        {% if has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn sm" href="/apps/docker-run?app={{ a.ref }}"><i class="bi bi-download"></i> {{ t("marketplace.install") }}</a>{% endif %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}

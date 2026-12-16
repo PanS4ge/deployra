@@ -83,3 +83,35 @@ def test_sampler_percent_from_host_memory():
     mem.read = lambda: {"total": 1000, "used": 250, "source": "docker", "swap": None}
     data = vitals.VitalsSampler(lite_mode=True, memory=mem).sample()
     assert data["ram"] == 25.0 and data["ram_total"] == 1000 and data["ram_source"] == "docker"
+
+
+def test_live_memory_limit(api, ctx, monkeypatch):
+    """Podział RAM-u: limit zmienia się bez restartu, tylko dla aplikacji i nigdy poniżej zużycia."""
+    from test_transfer import run
+
+    spec = {"slug": "web", "source": {"kind": "image", "image": "nginx"}, "container_port": 80, "memory_mb": 512}
+    assert run(api, "POST", "/api/apps/deploy", spec)["job"]["status"] == "ok"
+    box = next(c for c in ctx.docker.api.containers_.values() if c["name"] == "app-web")
+    monkeypatch.setattr(ctx.vitals.memory, "read", lambda: {"total": 4096 * 1024 * 1024, "used": 0})
+    monkeypatch.setattr(ctx.docker.api, "stats", lambda *a, **k: {"memory_stats": {"usage": 100 * 1024 * 1024}})
+
+    def change(*items):
+        return api.request("POST", "/api/containers/memory", json={"items": [{"name": n, "limit_mb": mb} for n, mb in items]}).json()
+
+    out = change(("app-web", 200), ("nie-ma", 200))
+    assert out["done"] == {"app-web": 200} and "nie-ma" in out["failed"] and box["host_config"]["mem_limit"] == 200 * 1024 * 1024
+    assert "100" in change(("app-web", 105))["failed"]["app-web"]
+    assert change(("app-web", None))["done"] == {"app-web": None}
+    box["labels"] = {"deployra.system": "node"}
+    assert "app-web" in change(("app-web", 300))["failed"]
+
+
+def test_compose_does_not_see_node_secrets(tmp_path, monkeypatch):
+    import sys
+
+    from deployra_backend.services import compose
+
+    monkeypatch.setenv("DEPLOYRA_NODE_SECRET", "tajne")
+    lines = []
+    compose.run_streaming(type("J", (), {"log": lambda self, line: lines.append(line)})(), [sys.executable, "-c", "import os; print(sorted(k for k in os.environ if k.startswith('DEPLOYRA')))"])
+    assert lines[-1] == "[]"

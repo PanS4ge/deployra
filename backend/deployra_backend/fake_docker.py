@@ -271,8 +271,10 @@ class FakeAPI:
     def rename(self, cid: str, name: str) -> None:
         self._find(cid)["name"] = name
 
-    def update_container(self, cid: str, restart_policy: dict | None = None, **_: Any) -> dict:
+    def update_container(self, cid: str, restart_policy: dict | None = None, mem_limit: int | None = None, **_: Any) -> dict:
         container = self._find(cid)
+        if mem_limit is not None:
+            container["host_config"] = {**container["host_config"], "mem_limit": mem_limit}
         if restart_policy is not None:
             container["host_config"] = {**container["host_config"], "restart_policy": restart_policy}
         return {"Warnings": []}

@@ -1,4 +1,4 @@
 """Deployra — panel (frontend)."""
 
-__version__ = "3.2.11"
+__version__ = "4.0.0"
 NAME = "Deployra"

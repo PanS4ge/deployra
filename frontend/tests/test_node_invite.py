@@ -85,8 +85,8 @@ def test_pure_gateway_node_invite_restrictions(admin):
                     wg_port=None, subnet=None, hub_address=None, hub_public_key=None, panel_address=None)
 
     page = admin.get("/nodes/add", headers={"HX-Request": ""}).text
-    assert "Brak aktywnej bramki z WireGuardem" in page
-    assert "Bezpośrednio (Direct IP)" in page
+    assert "/nodes/invite" not in page  # bez huba nie ma tunelu — strona nie proponuje drogi, która się nie uda
+    assert "/nodes/join/direct" in page and 'href="/wireguard"' in page
 
     # Próba wygenerowania zaproszenia przez tunel rzuca błąd 409 (LookupError zwracany w nagłówku HX-Trigger dla żądań HTMX lub w treści)
     res = admin.post("/nodes/invite", data={"name": "test-node", "ttl": "60"})
@@ -104,10 +104,10 @@ def test_direct_node_add_has_snippets_and_gateway_selection(admin, monkeypatch):
                                 bootstrap_url="http://cezary.example.com:51822", api_url="http://10.8.0.1:2752",
                                 secret=panel.sealer.seal(b"c" * 32), public_host="10.8.0.1")
 
-    # 1. Strona /nodes/add zawiera gotowe polecenia dla trybu ręcznego
+    # 1. Strona /nodes/add przyjmuje też kod z logów działającego już węzła
     page = admin.get("/nodes/add", headers={"HX-Request": ""}).text
     assert "docker logs deployra-backend" in page
-    assert "docker run -d --name deployra-backend" in page
+    assert "/nodes/direct" in page
     assert "name=\"gateway_id\"" in page
     assert "Cezary-WG" in page
 

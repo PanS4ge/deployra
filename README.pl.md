@@ -25,16 +25,17 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 
 | Obszar | Funkcje |
 |---|---|
-| **Aplikacje** | kreator: obraz Dockera, docker-compose, strona statyczna (ZIP + SFTP), repozytorium Git (build z Dockerfile, webhook GitHub/Gitea) · domena, rekord DNS w Cloudflare, Let's Encrypt i test przez tunel w jednym kroku · rollback · opcjonalnie **bez przestojów** · zmienne na etapie budowania, edytor `.env`, zmienne współdzielone · zadania cykliczne (cron) w kontenerze |
+| **Aplikacje** | kreator: obraz Dockera, **wklejone polecenie `docker run`**, docker-compose, strona statyczna (ZIP + SFTP), repozytorium Git (build z Dockerfile, webhook GitHub/Gitea) · domena, rekord DNS w Cloudflare, Let's Encrypt i test przez tunel w jednym kroku · rollback · opcjonalnie **bez przestojów** · zmienne na etapie budowania, edytor `.env`, zmienne współdzielone · zadania cykliczne (cron) w kontenerze · **szybkie ustawienia**: podpinasz plik JSON/YAML/TOML/`.env` z kontenera i zmieniasz wybrane wartości ze strony aplikacji |
+| **App Store** | bazy danych jednym kliknięciem, a dalej wyszukiwarka ponad tysiąca projektów z [selfh.st](https://selfh.st/apps/): panel znajduje polecenie instalacji w repozytorium projektu i wypełnia nim kreator |
 | **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP) · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
 | **Proxmox** | backend na hoście Proxmoxa pokazuje **każdy kontener LXC z Dockerem** — bez instalowania agenta w każdym CT |
 | **Proxy** (zamiast NPM) | hosty proxy, przekierowania, hosty 404, streamy TCP/UDP, listy dostępu, własne lokacje, surowy `advanced` nginx z automatycznym rollbackiem · HTTP/3 (QUIC) · **logowanie Deployra** przed dowolną aplikacją · **diagnostyka domeny krok po kroku** (DNS, certyfikat, droga do aplikacji, HTTPS z zewnątrz — każdy problem z podpowiedzią) i **samonaprawa HTTPS** (domena bez certyfikatu dostaje go sama) |
 | **Import z NPM** | z pliku `database.sqlite` (razem z hasłami list dostępu) albo przez API; mapowanie starych adresów na węzły; certyfikaty przenoszone albo wystawiane na nowo |
 | **Tunel** | hub WireGuard, dołączanie węzłów tokenem, routing podsieci LAN (NAS, Home Assistant…), węzły widzą się nawzajem · kilka bramek, także czysty nginx bez WireGuarda · węzły za **zewnętrznym WireGuardem** (wg-easy) |
-| **Serwer WireGuard** (zamiast wg-easy) | klienci VPN dla ludzi i urządzeń w bramce: konfiguracje i kody QR, włączanie/wyłączanie, daty wygaśnięcia, ruch · import z wg-easy z bezpiecznym przełączeniem (najpierw sprawdza bramkę, przy błędzie wraca do wg-easy) |
+| **Serwer WireGuard** (zamiast wg-easy) | klienci VPN dla ludzi i urządzeń w bramce: konfiguracje i kody QR, włączanie/wyłączanie, daty wygaśnięcia, ruch · działa na bramce, bez osobnego kontenera |
 | **Cloudflare** | rekordy A/AAAA per host (bez wildcarda), certyfikaty wildcard (DNS-01), **Cloudflare Tunnel** (cloudflared — bez publicznego IP i otwartych portów) |
 | **Odwiedziny** | unikalni i powracający per domena, wykresy jak w Cloudflare — bez ciasteczek, bez botów, liczone na bramce z logów nginx |
-| **Podatności (CVE)** | skan oprogramowania w kontenerach (PHP, Node, Python, nginx, bazy… z metadanych obrazów) i zależności aplikacji (composer.lock, package-lock.json, poetry.lock…) w bazie OSV.dev, oznaczenie wykorzystywanych w atakach (CISA KEV), alerty i naprawa jednym kliknięciem (wdrożenie ze świeżym obrazem) — bez klucza API |
+| **Podatności (CVE)** | skan oprogramowania w kontenerach (PHP, Node, Python, nginx, bazy… z metadanych obrazów) i zależności aplikacji (composer.lock, package-lock.json, poetry.lock…) w bazie OSV.dev, oznaczenie wykorzystywanych w atakach (CISA KEV), alerty i naprawa jednym kliknięciem (wdrożenie ze świeżym obrazem), ukrywanie tego, co Cię nie obchodzi — bez klucza API |
 | **Aktualizacje aplikacji** | nowy build tego samego tagu (`php:8.3-apache`, `ghost:5-alpine`) i nowsze wersje przypiętych tagów (`grafana:11.2.0` → `11.3.0`) — strzałka na ikonie aplikacji albo automatyczna aktualizacja, do wyboru w ustawieniach i per aplikacja |
 | **Ruch i bezpieczeństwo** | topka adresów IP z krajem i ISP (DB-IP Lite), podejrzane adresy (zalew zapytań, skanery, szukanie dziur), bany w nginx i firewallu (ipset), opcjonalny auto-ban z białą listą |
 | **Uptime** (à la Uptime Kuma) | monitory aplikacji, kontenerów, węzłów i URL, uptime 24 h / 7 dni / 30 dni, powiadomienia (panel, Discord, ntfy, Slack) |
@@ -43,10 +44,12 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Języki** | polski i angielski — każdy użytkownik wybiera swój w menu konta; nowy język to jeden plik JSON |
 | **Aplikacje z plików** | wrzucasz ZIP (albo SFTP), a Deployra to uruchamia: PHP + Apache, Python (skrypt, Flask, FastAPI, Django), Node.js (skrypt, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — zależności instalują się same |
 | **Zasoby i alerty** | historia CPU / RAM / dysku węzłów i aplikacji, progi z czasem trwania, wykrywanie OOM i pętli restartów, powiadomienia do panelu, webhooka, Discorda, Slacka, Telegrama, ntfy, Gotify, Pushovera albo e-mailem — kanały wybierasz osobno dla każdej reguły |
+| **Podział RAM-u** | opcjonalnie na węźle: Deployra obserwuje zużycie i bez restartów zabiera nadmiar limitu aplikacjom, które go nie używają, a dokłada tym, którym brakuje |
+| **Konta dla znajomych** | konto tylko z przypisanymi serwerami albo z przydziałem: kolega sam stawia np. Minecrafta w granicach liczby serwerów, RAM-u, domen i węzłów, które ustawisz |
 | **Przenoszenie aplikacji** | jednym kliknięciem aplikacja z plikami, wolumenami i kontami SFTP jedzie na inny węzeł, domena przełącza się sama, nieudane przenosiny się wycofują; opcjonalnie automatycznie z węzła, któremu kończy się RAM |
 | **Kopie zapasowe** | stan panelu i **bazy danych aplikacji** (PostgreSQL, MySQL/MariaDB, MongoDB) według harmonogramu na S3/R2/MinIO, SFTP, FTP albo dysk — z retencją, pobieraniem i przywracaniem |
 | **Mapa** | graf całej infrastruktury: panel → bramki → węzły → kontenery LXC → aplikacje → domeny, ze stanem każdego elementu |
-| **Pluginy** | szablony aplikacji do kreatora (wbudowane: Uptime Kuma, Vaultwarden, Gitea, n8n, Grafana, WordPress…), paczki językowe, kod Pythona z własnymi stronami i obsługą zdarzeń |
+| **Pluginy** | szablony aplikacji do kreatora (wbudowane: PostgreSQL, MariaDB, MySQL, Redis, MongoDB), paczki językowe, kod Pythona z własnymi stronami i obsługą zdarzeń |
 | **Aktualizacje** | panel sprawdza wydania, pokazuje baner „Dostępna aktualizacja” i na „Aktualizuj” podmienia w tle węzły, każdą bramkę i siebie (albo robi to sam, jeśli włączysz automat) · usługi węzłów (wejście, strony statyczne) odświeżają obrazy z tej samej tabeli |
 
 ## Szybki start
@@ -75,8 +78,14 @@ maszynie (np. w domu), a na VPS-ie sama bramka: `deploy/panel-node.compose.yml` 
 
 ### 2. Węzeł (np. domowy serwer)
 
-W panelu: **Węzły → Dodaj węzeł → Przez tunel** — dostaniesz token i gotowy `node.compose.yml` (wystarczy sam ten plik,
-bez klonowania repo). Albo z repozytorium:
+W panelu: **Węzły → Dodaj węzeł**. Wybierasz, jak panel ma się z nim łączyć, i dostajesz jedno polecenie do wklejenia na serwerze:
+
+- **serwer z publicznym adresem**: panel łączy się wprost;
+- **serwer bez publicznego IP**: przez tunel WireGuard bramki, np. domowy serwer za NAT-em;
+- **serwer w Twoim VPN**: klient WireGuard powstaje razem z węzłem, polecenie zapisuje jego konfigurację i włącza tunel. Domena trafia
+  wtedy do bramki Deployry, a stamtąd tunelem do serwera. Gdy serwer nie ma internetu, potrzebuje jeszcze tego samego tunelu jako wyjścia.
+
+Z repozytorium, bez klikania (token daje panel):
 
 ```bash
 DEPLOYRA_GATEWAY=vps.example.com:51821 DEPLOYRA_JOIN=dplr1.… docker compose -f deploy/node.compose.yml up -d

@@ -1,4 +1,4 @@
-"""Zakładka WireGuard: serwer dla klientów na bramce (import z wg-easy, klienci, QR, linki, ustawienia)."""
+"""Zakładka WireGuard: serwer dla klientów na bramce (klienci, QR, linki, ustawienia)."""
 
 from __future__ import annotations
 
@@ -59,23 +59,8 @@ async def index(request: Request, panel: Panel = Depends(get_panel)):
     rows = wireguard.servers(panel)
     if len(rows) == 1 and not request.query_params.get("all"):
         return redirect(request, f"/wireguard/{rows[0]['id']}")
-    return render(request, "wireguard/index.html", title="WireGuard", servers=rows, found=await wireguard.find_wg_easy(panel), gateways=panel.gateways(),
+    return render(request, "wireguard/index.html", title="WireGuard", servers=rows, gateways=panel.gateways(),
                   counts={s["id"]: len(wireguard.clients(panel, s["id"])) for s in rows})  # fmt: skip
-
-
-@router.post("/wireguard/import")
-async def import_wg_easy(request: Request, node_id: int = Form(0), container: str = Form("wg-easy"), gateway_id: int = Form(...),
-                         name: str = Form(""), target: str = Form(""), panel: Panel = Depends(get_panel)):  # fmt: skip
-    if target:  # „węzeł:kontener” z listy wykrytych wg-easy
-        node_part, _, container = target.partition(":")
-        node_id = int(node_part) if node_part.isdigit() else 0
-    try:
-        sid, warnings = await wireguard.import_wg_easy(panel, node_id, container.strip() or "wg-easy", gateway_id, name)
-    except Exception as exc:  # noqa: BLE001 — komunikat dla użytkownika (zły kontener, brak pliku, węzeł offline)
-        return toast(t("wg.import_failed", error=getattr(exc, "detail", None) or str(exc)), "err", status=400)
-    count = len(wireguard.clients(panel, sid))
-    message = t("wg.imported", count=count) + (" " + " ".join(warnings) if warnings else "")
-    return redirect(request, f"/wireguard/{sid}", message)
 
 
 @router.post("/wireguard/new")
@@ -99,13 +84,11 @@ async def new_server(request: Request, name: str = Form(...), gateway_id: int = 
 async def show(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     srv = _server(panel, sid)
     live = await wireguard.live_status(panel, srv)
-    place = await wireguard.placement(panel, srv) if srv["status"] == "draft" else None
+    shared = await wireguard.shared_network(panel, srv) if live is not None and srv["status"] != "active" else None
     peers = {p["public_key"]: p for p in (live or {}).get("peers", [])}
     rows = wireguard.clients(panel, sid)
-    origin = srv.get("origin") or {}
-    node = panel.node(origin["node_id"]) if origin.get("node_id") else None
     return render(request, "wireguard/server.html", title=f"WireGuard · {srv['name']}", srv=srv, live=live, peers=peers,
-                  clients=rows, gateways=panel.gateways(), origin=origin, place=place, origin_node=node, now=time.time(),
+                  clients=rows, gateways=panel.gateways(), shared=shared, now=time.time(),
                   day=lambda ts: datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d"),
                   online=sum(1 for p in peers.values() if p.get("online")))  # fmt: skip
 
@@ -134,29 +117,6 @@ async def settings(request: Request, sid: int, name: str = Form(...), gateway_id
     return redirect(request, f"/wireguard/{sid}", t("wg.saved") if not error else t("wg.sync_failed", error=error))
 
 
-@router.post("/wireguard/{sid}/cutover")
-async def cutover(request: Request, sid: int, panel: Panel = Depends(get_panel)):
-    srv = _server(panel, sid)
-    if srv["status"] == "active":
-        return toast(t("wg.already_active"), "info")
-    if not srv.get("host"):
-        return toast(t("wg.need_host"), "err", status=400)
-    job = panel.jobs.start("wireguard", t("wg.cutover_job", name=srv["name"]), lambda job: wireguard.cutover(panel, job, sid))
-    return redirect(request, f"/jobs/{job.id}")
-
-
-@router.post("/wireguard/{sid}/use-gateway")
-async def use_gateway(request: Request, sid: int, gateway_id: int = Form(...), panel: Panel = Depends(get_panel)):
-    srv = _server(panel, sid)
-    gw = panel.gateway_by_id(gateway_id)
-    if not gw:
-        return toast(t("wg.err_no_gateway"), "err", status=400)
-    if srv["status"] == "active":
-        return toast(t("wg.gateway_change_active"), "err", status=400)
-    panel.db.update("wg_servers", sid, gateway_id=gateway_id, last_error=None)
-    return redirect(request, f"/wireguard/{sid}", t("wg.gateway_changed", name=gw["name"]))
-
-
 @router.post("/wireguard/{sid}/fix-gateway")
 async def fix_gateway(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     srv = _server(panel, sid)
@@ -164,21 +124,37 @@ async def fix_gateway(request: Request, sid: int, panel: Panel = Depends(get_pan
     return redirect(request, f"/jobs/{job.id}")
 
 
+@router.post("/wireguard/{sid}/own-network")
+async def own_network(request: Request, sid: int, panel: Panel = Depends(get_panel)):
+    srv = _server(panel, sid)
+    if srv["status"] == "active":
+        return toast(t("wg.already_active"), "info")
+    if not srv.get("host"):
+        return toast(t("wg.need_host"), "err", status=400)
+    job = panel.jobs.start("wireguard", t("wg.net_job", name=srv["name"]), lambda job: wireguard.take_over_network(panel, job, sid))
+    return redirect(request, f"/jobs/{job.id}")
+
+
 @router.post("/wireguard/{sid}/start")
 async def start(request: Request, sid: int, panel: Panel = Depends(get_panel)):
     srv = _server(panel, sid)
-    if (srv.get("origin") or {}).get("kind") == "wg-easy" and srv["status"] == "draft":
-        return toast(t("wg.use_cutover"), "err", status=400)
     if not srv.get("host"):
         return toast(t("wg.need_host"), "err", status=400)
-    panel.db.update("wg_servers", sid, status="active")
+    shared = await wireguard.shared_network(panel, srv)
+    if shared:
+        text = t("wg.net_text", gateway=shared["gateway"]["name"], owner=shared["owner"]["name"], node=shared["node"]["name"])
+        return toast(text, "err", status=400)
     try:
-        status = await wireguard.push(panel, wireguard.server(panel, sid))
+        status = await wireguard.push(panel, srv, enabled=True)
+        error = status.get("error") or (None if status.get("up") else t("wg.iface_down"))
+        if error:  # nie zostawiamy na bramce włączonego serwera, który nie wstał
+            await wireguard.push(panel, srv, enabled=False)
+            panel.db.update("wg_servers", sid, last_error=error)
     except Exception as exc:  # noqa: BLE001
-        panel.db.update("wg_servers", sid, status=srv["status"])
-        return toast(t("wg.sync_failed", error=getattr(exc, "detail", None) or str(exc)), "err", status=400)
-    if status.get("error"):
-        return toast(t("wg.sync_failed", error=status["error"]), "err", status=400)
+        error = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
+    if error:
+        return toast(t("wg.start_failed", error=error), "err", status=400)
+    panel.db.update("wg_servers", sid, status="active", last_error=None)
     return redirect(request, f"/wireguard/{sid}", t("wg.started"))
 
 

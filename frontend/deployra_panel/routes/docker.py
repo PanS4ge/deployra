@@ -26,7 +26,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, node_or_404, require, require_any
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import relay
+from ..services import ram_balance, relay
 from ..web import host_access_denied, redirect, render, templates, toast, toast_headers
 from .jobs import line_html
 
@@ -599,7 +599,8 @@ async def wg_port_save(request: Request, port: int = Form(...), redirect_url: st
 @router.get("/nodes/{node_id}/settings")
 def node_settings(request: Request, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel),
                   user: dict = Depends(require_any(Permission.ALLOW_MODIFY_DOCKERS, Permission.ALLOW_SETTINGS, Permission.ALLOW_TUNNEL, Permission.ALLOW_NODE_SSH))):  # fmt: skip
-    return render(request, "nodes/settings.html", title=f"{node['name']} · {t('nav.settings').lower()}", node=node, tab="settings", gateways=panel.gateways())
+    return render(request, "nodes/settings.html", title=f"{node['name']} · {t('nav.settings').lower()}", node=node, tab="settings", gateways=panel.gateways(),
+                  ram=ram_balance.table(panel, node))  # fmt: skip
 
 
 # --- pomocnicze -------------------------------------------------------------------------------

@@ -112,6 +112,7 @@ class WgServerBody(BaseModel):
     mtu: int | None = Field(default=None, ge=576, le=9000)
     nat: bool = True
     enabled: bool = True
+    defer: bool = False
     peers: list[WgServerPeer] = Field(default_factory=list, max_length=4000)
 
 

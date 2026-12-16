@@ -354,14 +354,16 @@ async def reinvite_node(panel: Any, node: dict, ttl_minutes: int = 120) -> tuple
 
 async def refresh_pending(panel: Any) -> int:
     """Sprawdza na bramce, które oczekujące węzły dołączyły, i dokańcza ich parowanie."""
+    from .node_join import pair_pending
+
+    done = await pair_pending(panel)
     pending = panel.db.fetchall("SELECT * FROM nodes WHERE transport = 'tunnel' AND status IN ('pending', 'joined')")
     edge = panel.edge_row()
     edge_pending = edge if edge and not edge.get("secret") else None
     if not pending and not edge_pending:
-        return 0
+        return done
     status = await gateway_status(panel)
     peers = {p["id"]: p for p in (status or {}).get("peers", [])}
-    done = 0
     if edge_pending and peers.get(edge_pending["token_id"]):
         try:
             await pair_edge(panel, edge_pending, peers[edge_pending["token_id"]]["address"])
@@ -437,6 +439,14 @@ async def remove_node(panel: Any, node: dict) -> None:
             await client.delete(f"/api/peers/{node['peer_id']}")
         except RemoteError:
             pass
+    conf = node.get("external_wg") or {}
+    if conf.get("client"):  # klient VPN założony razem z węzłem znika razem z nim
+        from . import wireguard
+
+        panel.db.delete("wg_clients", conf["client"])
+        srv = wireguard.server(panel, conf["server"])
+        if srv:
+            await wireguard.sync_if_active(panel, srv)
     for site in panel.db.all("sites"):
         if (site.get("target") or {}).get("node_id") == node["id"]:
             panel.db.update("sites", site["id"], enabled=0)
@@ -497,43 +507,6 @@ def docker_run_snippet(gateway: dict, token: str, name: str, images: str = DEFAU
         f"  {images}-backend:latest",
     ]
     return " \\\n".join(lines) + "\n"
-
-
-def direct_docker_run_snippet(name: str = "vps-2", images: str = DEFAULT_IMAGES, host_network: bool = False) -> str:
-    """Gotowe polecenie docker run dla węzła w trybie bezpośrednim / z własnym IP (np. w WireGuard VPN)."""
-    images = (images or DEFAULT_IMAGES).strip().rstrip("-")
-    net_arg = "--network host" if host_network else "-p 2750:2750"
-    lines = [
-        "docker run -d --name deployra-backend --restart unless-stopped",
-        f"  {net_arg} --memory 192m",
-        "  --label deployra.system=backend --log-opt max-size=5m --log-opt max-file=2",
-        f'  -e DEPLOYRA_NAME="{name}" -e DEPLOYRA_LANG="{i18n_lang()}"',
-        "  -v /var/run/docker.sock:/var/run/docker.sock -v /var/lib/deployra:/var/lib/deployra -v /srv/deployra:/srv/deployra",
-        f"  {images}-backend:latest",
-    ]
-    return " \\\n".join(lines) + "\n"
-
-
-def direct_compose_snippet(name: str = "vps-2", images: str = DEFAULT_IMAGES) -> str:
-    """Gotowy compose węzła w trybie bezpośrednim — dla Portainera lub compose.yml."""
-    images = (images or DEFAULT_IMAGES).strip().rstrip("-")
-    return f"""services:
-  deployra-backend:
-    image: {images}-backend:latest
-    container_name: deployra-backend
-    ports:
-      - "2750:2750"
-    environment:
-      DEPLOYRA_NAME: "{name}"
-      DEPLOYRA_LANG: "{i18n_lang()}"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /var/lib/deployra:/var/lib/deployra
-      - /srv/deployra:/srv/deployra
-    restart: unless-stopped
-    mem_limit: 192m
-    logging: {{ driver: json-file, options: {{ max-size: 5m, max-file: "2" }} }}
-"""
 
 
 def native_snippet(gateway: dict, token: str, name: str, repo: str = "PanS4ge/deployra") -> str:

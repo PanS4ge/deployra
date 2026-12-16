@@ -71,7 +71,7 @@ To install it, zip the directory (`events-log/plugin.json` in the archive is fin
 
 - `icon` is a [Bootstrap Icons](https://icons.getbootstrap.com/) name.
 - `kind: "compose"` together with `compose` (YAML) and `expose_service` creates a compose app. The `env` values go to the stack's `.env`,
-  so the YAML can use `${DB_PASSWORD}` (see WordPress in [`plugins_builtin/apps-catalog`](../frontend/deployra_panel/plugins_builtin/apps-catalog/plugin.json)).
+  so the YAML can use `${DB_PASSWORD}` (see Redis in [`plugins_builtin/apps-catalog`](../frontend/deployra_panel/plugins_builtin/apps-catalog/plugin.json)).
 - Every `${RANDOM}` in `env` and `compose` becomes a new random secret each time the wizard opens.
 - A template only fills in the wizard: the user still picks the node and domain and can change everything before deploying.
 

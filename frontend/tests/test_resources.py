@@ -281,7 +281,8 @@ def test_tick_stores_history_and_pages_render(admin, nodes):
     assert len(panel.db.fetchall("SELECT * FROM node_samples WHERE node_id = 1")) == 2
     assert panel.db.fetchone("SELECT * FROM node_hourly WHERE node_id = 1")["n"] == 2
     assert panel.db.fetchone("SELECT * FROM app_hourly WHERE app_id = ?", [app_id])["mem_max"] == 80 * 1024**2
-    assert resources.node_free(1) == 2048 and resources.node_free(2) is None
+    info = resources.suggest(panel.db.fetchall("SELECT * FROM nodes"))["info"]
+    assert info[1]["free"] == 2048 and info[2]["free"] is None
     old = time.time() - 3 * 3600  # wykres potrzebuje co najmniej dwóch przedziałów
     panel.db.insert("node_samples", node_id=1, ts=old, cpu=5, ram=50, disk=30)
     panel.db.insert("node_hourly", node_id=1, hour=int(old // 3600) - 30, n=1, cpu_sum=5, ram_sum=50, cpu_max=5, ram_max=50, disk_max=30)
@@ -492,3 +493,25 @@ def test_leftover_after_broken_move_is_swept(admin, nodes):
     assert count == 1 and job.status == "ok", job.lines
     remove = next(c for c in nodes[1].calls if c[0] == "JOB" and c[1] == "/api/apps/web/remove")
     assert remove[2] == {"delete_data": False}
+
+
+def test_suggests_where_to_deploy(admin, nodes):
+    """Podpowiedź węzła: wolny RAM po wdrożeniu minus tłok; bez świeżych danych, miejsca albo dysku — nie polecamy."""
+    panel = admin.app.state.panel
+    rows = panel.db.fetchall("SELECT * FROM nodes ORDER BY id")
+
+    def reading(node_id, free, running, **more):
+        box = [{"name": f"c{i}", "state": "running"} for i in range(running)] + [{"name": "stary", "state": "exited"}]
+        resources.LATEST[node_id] = {"ts": time.time(), "host": host(free_mb=free, **more), "apps": {}, "containers": box}
+
+    assert resources.suggest(rows) == {"best": None, "info": {1: {"free": None, "running": None}, 2: {"free": None, "running": None}}}
+    reading(1, 2000, 30), reading(2, 1500, 3)  # więcej wolnego RAM-u, ale 30 kontenerów
+    assert resources.suggest(rows)["best"] == 2
+    reading(1, 4000, 30)
+    assert resources.suggest(rows)["best"] == 1 and resources.suggest(rows)["info"][1] == {"free": 4000, "running": 30}
+    reading(1, 4000, 1, disk=97)
+    assert resources.suggest(rows)["best"] == 2 and resources.suggest(rows, 1490)["best"] is None
+    for page in ("/apps/new", "/apps/docker-run", "/apps/marketplace/apps-catalog:postgres/install"):
+        text = admin.get(page).text
+        assert "Polecany" in text and "1500 MB" in text and "res.node" not in text and "res.best" not in text, page
+    assert "node: '2'" in admin.get("/apps/new").text and 'value="2" selected' in admin.get("/apps/docker-run").text

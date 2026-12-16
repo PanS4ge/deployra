@@ -198,7 +198,8 @@
       "stop": "Stop {name}",
       "handover_commit": "Switching {name} to the new version",
       "handover_abort": "Aborting the deploy of {name}",
-      "inplace": "In-place update of {name}"
+      "inplace": "In-place update of {name}",
+      "hostnet": "Gateway on the host network"
     },
     "join_rejected": "the gateway rejected the join ({code}): {error}",
     "log": {
@@ -338,6 +339,28 @@
     "probe": {
       "ip_only": "give an IP address",
       "not_private": "route test only to private addresses and the node's subnets"
+    },
+    "hostnet": {
+      "not_gateway": "{name} is not a Deployra gateway",
+      "not_shared": "Gateway {name} already has its own network — nothing to change",
+      "node_inside": "A Deployra node ({name}) runs in the same network and can't move itself. Start it with network_mode: host first",
+      "port_mapped": "UDP port {host} on the server leads to {port} in the container. On the host network it has to be the same number — set port {host} in the WireGuard server",
+      "start": "Gateway {gateway} shares the network of container {owner}. Moving to the host network: {names}. Connected clients: {online}",
+      "swapping": "Stopping {owner} and starting the containers on the host network. The panel may lose connectivity for a moment",
+      "waiting": "Waiting up to {seconds} s for the WireGuard server and the clients to return (connected before: {count})",
+      "back": "The WireGuard server is running, clients back: {count}/{total}",
+      "dead": "Containers that didn't start: {names}",
+      "nobody": "None of the {count} previously connected clients came back",
+      "iface_down": "Interface {iface} didn't come up",
+      "restoring": "Restoring the previous state with container {owner}. Reason: {reason}",
+      "restored": "Previous state restored",
+      "stack_note": "The stack file {stack} still points to the network of container {owner}. Before you deploy it again, set network_mode: host and cap_add: [NET_ADMIN] in it",
+      "done": "Done. {owner} is stopped and won't start on its own — remove it once you're sure everything works"
+    },
+    "memory": {
+      "not_app": "{name} isn't a Deployra app",
+      "in_use": "{name} is using {used} MB right now, so the limit can't go lower",
+      "unsupported": "Docker on this node doesn't allow changing RAM limits (common in LXC)"
     }
   },
   "srv": {

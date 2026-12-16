@@ -1,0 +1,19 @@
+<form class="stack" style="gap: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px; margin-bottom: 6px" hx-post="/apps/{{ app.id }}/config/attach" hx-target="#app-config" hx-swap="innerHTML" x-data>
+  {% if names | length > 1 %}
+  <div class="field"><label>{{ t("cfg.container") }}</label>
+    <select class="select" name="container" hx-get="/apps/{{ app.id }}/config/attach" hx-trigger="change" hx-target="#cfg-attach" hx-swap="innerHTML">
+      {% for n in names %}<option value="{{ n }}" {{ "selected" if n == container }}>{{ n }}</option>{% endfor %}</select></div>
+  {% endif %}
+  {% if error %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ error }}</div></div>{% endif %}
+  {% if found %}
+  <div class="small muted">{{ t("cfg.found") }}</div>
+  <div class="row" style="gap: 6px; flex-wrap: wrap">
+    {% for p in found %}<button type="button" class="btn sm ghost mono" data-path="{{ p }}" @click="$root.querySelector('[name=path]').value = $el.dataset.path; $root.requestSubmit()"><i class="bi bi-file-earmark-code"></i> {{ p }}</button>{% endfor %}
+  </div>
+  {% endif %}
+  <div class="field"><label>{{ t("cfg.path") }}</label>
+    <div class="row" style="gap: 8px"><input class="input mono" name="path" placeholder="/app/config.json" style="flex: 1" autocomplete="off" spellcheck="false" required>
+      <button class="btn primary"><span class="spin"></span><i class="bi bi-link-45deg"></i> {{ t("cfg.attach_button") }}</button>
+      <button type="button" class="btn ghost" @click="$root.remove()">{{ t("common.cancel") }}</button></div>
+    <div class="hint">{{ t("cfg.formats") }}</div></div>
+</form>

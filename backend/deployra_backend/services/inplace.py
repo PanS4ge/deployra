@@ -62,6 +62,9 @@ def new_config(info: dict, image_config: dict | None, image: str) -> tuple[dict,
 
     networks = (info.get("NetworkSettings") or {}).get("Networks") or {}
     mode = host.get("NetworkMode") or "default"
+    if mode.startswith("container:"):  # `inspect` pokazuje ustawienia właściciela sieci, a Docker nie przyjmie ich przy tworzeniu
+        for key in ("Hostname", "Domainname", "ExposedPorts"):
+            config.pop(key, None)
     if mode in ("host", "none") or mode.startswith("container:"):
         return config, {}
     primary = "bridge" if mode == "default" else mode

@@ -25,16 +25,17 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 
 | Area | What you get |
 |---|---|
-| **Apps** | wizard: Docker image, docker-compose, static site (ZIP + SFTP), Git repository (Dockerfile build, GitHub/Gitea webhook) · domain, Cloudflare DNS record, Let's Encrypt and a test through the tunnel in one step · rollback · optional **zero downtime** · build-time variables, `.env` editor, shared variables · scheduled tasks (cron) inside the container |
+| **Apps** | wizard: Docker image, **a pasted `docker run` command**, docker-compose, static site (ZIP + SFTP), Git repository (Dockerfile build, GitHub/Gitea webhook) · domain, Cloudflare DNS record, Let's Encrypt and a test through the tunnel in one step · rollback · optional **zero downtime** · build-time variables, `.env` editor, shared variables · scheduled tasks (cron) inside the container · **quick settings**: attach a JSON/YAML/TOML/`.env` file from the container and change chosen values from the app page |
+| **App Store** | one-click databases, plus a search over a thousand projects from [selfh.st](https://selfh.st/apps/): the panel finds the install command in the project's repository and fills in the wizard with it |
 | **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks · file manager (whole folders too: upload and download as ZIP) · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
 | **Proxmox** | a backend on the Proxmox host shows **every LXC container running Docker** — no agent inside each CT |
 | **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app · **step-by-step diagnostics** of a domain (DNS, certificate, route to the app, HTTPS from outside — each problem with a fix) and **self-healing HTTPS** (domains without a certificate get one automatically) |
 | **Import from NPM** | from `database.sqlite` (including access list passwords) or through the API; map old targets to nodes; move certificates or reissue them |
 | **Tunnel** | WireGuard hub, join nodes with a token, LAN subnet routing (NAS, Home Assistant…), nodes can reach each other · several gateways, including plain nginx without WireGuard · nodes behind an **external WireGuard** (wg-easy) |
-| **WireGuard server** (instead of wg-easy) | VPN clients for people and devices in the gateway: configs and QR codes, enable/disable, expiry dates, traffic · import from wg-easy with a safe cutover (checks the gateway first, rolls back to wg-easy on failure) |
+| **WireGuard server** (instead of wg-easy) | VPN clients for people and devices in the gateway: configs and QR codes, enable/disable, expiry dates, traffic · runs on the gateway, no extra container |
 | **Cloudflare** | per-host A/AAAA records (no wildcard needed), wildcard certificates (DNS-01), **Cloudflare Tunnel** (cloudflared — no public IP, no open ports) |
 | **Visits** | unique and returning visitors per domain, Cloudflare-style charts — no cookies, no bots, counted on the gateway from nginx logs |
-| **Vulnerabilities (CVE)** | scans the software in containers (PHP, Node, Python, nginx, databases… from image metadata) and app dependencies (composer.lock, package-lock.json, poetry.lock…) against OSV.dev, flags ones exploited in the wild (CISA KEV), alerts and a one-click fix (redeploy with a fresh image) — no API key |
+| **Vulnerabilities (CVE)** | scans the software in containers (PHP, Node, Python, nginx, databases… from image metadata) and app dependencies (composer.lock, package-lock.json, poetry.lock…) against OSV.dev, flags ones exploited in the wild (CISA KEV), alerts and a one-click fix (redeploy with a fresh image), hide the ones you don't care about — no API key |
 | **App updates** | new builds of the same tag (`php:8.3-apache`, `ghost:5-alpine`) and newer versions of pinned tags (`grafana:11.2.0` → `11.3.0`) — an arrow on the app icon or automatic updates, chosen in settings and per app |
 | **Traffic & security** | top IP addresses with country and ISP (DB-IP Lite), suspicious addresses (floods, scanners, vulnerability probes), bans in nginx and the firewall (ipset), optional auto-ban with an allowlist |
 | **Uptime** (à la Uptime Kuma) | monitors for apps, containers, nodes and URLs, 24 h / 7 d / 30 d uptime, notifications (panel, Discord, ntfy, Slack) |
@@ -43,10 +44,12 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Languages** | Polish and English — every user picks their own in the account menu; a new language is a single JSON file |
 | **Apps from files** | upload a ZIP (or use SFTP) and Deployra runs it: PHP + Apache, Python (script, Flask, FastAPI, Django), Node.js (script, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — dependencies installed automatically |
 | **Resources & alerts** | CPU / RAM / disk history per node and per app, thresholds with duration, OOM and restart-loop detection, notifications to the panel, webhook, Discord, Slack, Telegram, ntfy, Gotify, Pushover or email — you pick the channels per rule |
+| **RAM sharing** | optional per node: Deployra watches usage and, without restarts, takes unused limits back from some apps and gives more to those that run short |
+| **Accounts for friends** | an account with assigned servers only, or with an allowance: a friend sets up e.g. Minecraft on their own, within the number of servers, RAM, domains and nodes you choose |
 | **Moving apps** | one click moves an app with its files, volumes and SFTP accounts to another node; the domain switches over, a failed move rolls back; optional automatic moves off a node that runs out of RAM |
 | **Backups** | panel state and **app databases** (PostgreSQL, MySQL/MariaDB, MongoDB) on a schedule to S3/R2/MinIO, SFTP, FTP or disk — with retention, download and restore |
 | **Map** | a graph of the whole infrastructure: panel → gateways → nodes → LXC containers → apps → domains, with the state of each element |
-| **Plugins** | app templates for the wizard (Uptime Kuma, Vaultwarden, Gitea, n8n, Grafana, WordPress… built in), language packs, Python code with its own pages and event handlers |
+| **Plugins** | app templates for the wizard (PostgreSQL, MariaDB, MySQL, Redis, MongoDB built in), language packs, Python code with its own pages and event handlers |
 | **Updates** | the panel checks for releases, shows an “Update available” banner and on “Update” replaces nodes, every gateway and itself in the background (or does it on its own if you enable auto-update) · node services (ingress, static sites) get their images refreshed from the same table |
 
 ## Quick start
@@ -77,8 +80,15 @@ with only the gateway on the VPS: `deploy/panel-node.compose.yml` — the panel 
 
 ### 2. Node (e.g. a home server)
 
-In the panel: **Nodes → Add node → Through the tunnel** — you get a token and a ready `node.compose.yml` (that single file is enough,
-no need to clone the repo). Or from the repository:
+In the panel: **Nodes → Add node**. Choose how the panel should reach it and you get one command to paste on the server:
+
+- **a server with a public address**: the panel connects directly;
+- **a server without a public IP**: through the gateway's WireGuard tunnel, e.g. a home server behind NAT;
+- **a server in your VPN**: the WireGuard client is created together with the node, and the command saves its config and brings the tunnel
+  up. The domain then leads to the Deployra gateway, and from there through the tunnel to the server. A server with no internet access
+  also needs that tunnel as its way out.
+
+From the repository, without clicking (the panel gives you the token):
 
 ```bash
 DEPLOYRA_GATEWAY=vps.example.com:51821 DEPLOYRA_JOIN=dplr1.… docker compose -f deploy/node.compose.yml up -d

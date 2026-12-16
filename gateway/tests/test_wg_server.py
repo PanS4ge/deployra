@@ -136,3 +136,12 @@ def test_net_admin_is_read_from_capabilities(tmp_path):
     (tmp_path / "self" / "status").write_text("CapEff:\t00000000a80435fb\n")
     assert net_admin(tmp_path) is True
     assert net_admin(tmp_path / "brak") is None
+
+
+def test_deferred_state_waits_for_the_next_start(srv):
+    """`defer`: bramka tylko zapisuje serwer — interfejs wstaje dopiero po odtworzeniu jej kontenera we własnej sieci."""
+    server = srv.server
+    status = server.put(body(defer=True))
+    assert status["deferred"] and status["enabled"] and not status["up"]
+    server.up_all()
+    assert server.status()["up"]

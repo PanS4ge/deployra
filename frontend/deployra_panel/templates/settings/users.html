@@ -15,7 +15,7 @@
         <img class="avatar" src="{{ gravatar(u.email, 64, panel.db.setting('gravatar_default', 'identicon')) }}" alt="" referrerpolicy="no-referrer">
         <div style="flex: 1; min-width: 0"><div class="name trunc">{{ u.name }} {{ u.surname }}</div><div class="small muted trunc">{{ u.email }}</div></div>
         {% if u.totp_secret %}<span class="badge ok" title="2FA"><i class="bi bi-shield-check"></i></span>{% endif %}
-        {% if u.scoped %}<span class="badge info">{{ t("servers.scoped_badge") }}</span>{% elif P.FULL_ACCESS in perms %}<span class="badge violet">{{ t("users.full_access") }}</span>{% endif %}
+        {% if u.quota %}<span class="badge info">{{ t("guest.badge") }}</span>{% elif u.scoped %}<span class="badge info">{{ t("servers.scoped_badge") }}</span>{% elif P.FULL_ACCESS in perms %}<span class="badge violet">{{ t("users.full_access") }}</span>{% endif %}
       </div>
       <div class="card-body row between">
         <span class="small muted">{{ t("users.summary", count=perms | length, since=u.created_at | dt) }}</span>
@@ -44,14 +44,30 @@
         <div class="field"><label>{{ t("common.email") }}</label><input class="input" name="email" type="email" value="{{ u.email }}" autocomplete="{{ 'username' if u.id and u.id == user.id else 'off' }}" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required></div>
         <div class="field"><label>{{ t("common.password") }}</label><input class="input" name="password" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" placeholder="{{ t('common.leave_empty_to_keep') if u.id else t('users.min_password') }}"></div>
         {% if u.id and u.id == user.id %}<div class="field"><label>{{ t("users.current_password") }}</label><input class="input" name="current_password" type="password" autocomplete="current-password"></div>{% endif %}
-        <div class="field full">
+        {% set q = u.quota or {} %}
+        <div class="field full" x-data="{ mode: '{{ '2' if u.quota else ('1' if u.scoped else '0') }}' }" @change="$dispatch('account-mode', mode)">
           <label>{{ t("servers.mode") }}</label>
-          <select class="select" name="scoped" {{ "disabled" if u.id == user.id or u.undeletable or not has(user, P.ALLOW_MODIFYING_USERS) }}>
+          <select class="select" name="scoped" x-model="mode" {{ "disabled" if u.id == user.id or u.undeletable or not has(user, P.ALLOW_MODIFYING_USERS) }}>
             <option value="0">{{ t("servers.mode_full") }}</option>
-            <option value="1" {{ "selected" if u.scoped }}>{{ t("servers.mode_scoped") }}</option>
+            <option value="1" {{ "selected" if u.scoped and not u.quota }}>{{ t("servers.mode_scoped") }}</option>
+            <option value="2" {{ "selected" if u.quota }}>{{ t("guest.mode") }}</option>
           </select>
+          <fieldset class="stack" x-show="mode === '2'" :disabled="mode !== '2'" x-cloak style="gap: 14px; margin: 12px 0 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px">
+            <div class="row" style="gap: 12px; flex-wrap: wrap">
+              <label class="field" style="flex: 1 1 120px"><span>{{ t("guest.q_servers") }}</span><input class="input" type="number" name="quota_servers" min="1" max="50" value="{{ q.servers or 1 }}"></label>
+              <label class="field" style="flex: 1 1 120px"><span>{{ t("guest.q_memory") }}</span><input class="input" type="number" name="quota_memory" min="128" step="any" value="{{ q.memory_mb or 2048 }}"></label>
+              <label class="field" style="flex: 1 1 120px"><span>{{ t("guest.q_cpus") }}</span><input class="input" type="number" name="quota_cpus" min="0" step="any" value="{{ q.cpus or '' }}" placeholder="{{ t('guest.no_limit') }}"></label>
+            </div>
+            <div class="stack" style="gap: 6px"><span>{{ t("guest.q_domains") }}</span>
+              {% for d in zones %}<label class="check small"><input type="checkbox" name="quota_domain" value="{{ d }}" {{ "checked" if d in (q.domains or []) }}><span class="sw"></span><span class="mono">{{ d }}</span></label>{% endfor %}
+              <input class="input mono" name="quota_domains" value="{{ (q.domains or []) | reject('in', zones) | join(', ') }}" placeholder="{{ t('guest.q_domains_other') }}"></div>
+            <div class="stack" style="gap: 6px"><span>{{ t("guest.q_nodes") }}</span>
+              {% for n in nodes %}<label class="check small"><input type="checkbox" name="quota_node" value="{{ n.id }}" {{ "checked" if n.id in (q.nodes or []) }}><span class="sw"></span><span>{{ n.name }}</span></label>{% endfor %}
+              <span class="small muted">{{ t("guest.q_nodes_hint") }}</span></div>
+            <label class="check"><input type="checkbox" name="quota_pick_node" value="1" {{ "checked" if q.pick_node }}><span class="sw"></span><span>{{ t("guest.q_pick") }}</span></label>
+          </fieldset>
         </div>
-        <div class="field full">
+        <div class="field full" x-data="{ full: {{ 'false' if u.scoped else 'true' }} }" x-show="full" @account-mode.window="if ($event.target.closest('form') === $el.closest('form')) full = $event.detail === '0'">
           <div class="row between" style="margin-bottom: 8px">
             <label style="margin: 0; font-weight: 600">{{ t("users.permissions") }}</label>
             {% if u.id == user.id %}<span class="muted small">{{ t("users.own_permissions") }}</span>{% endif %}

@@ -104,3 +104,9 @@
   </span>
 {%- endmacro %}
 
+{# Wybór węzła: wolny RAM, liczba kontenerów i znaczek przy najlepszym miejscu (resources.suggest) #}
+{% macro node_room(id, picks) -%}
+{%- set i = picks.info.get(id) or {} -%}
+{%- if i.free is not none and i.free is defined %}{{ t("res.node_room", mb=i.free, count=i.running if i.running is not none else "—") }}{% else %}{{ t("res.node_unknown") }}{% endif -%}
+{%- endmacro %}
+{% macro node_best(id, picks) -%}{% if picks.best == id %}<span class="badge ok" title="{{ t('res.best_hint') }}"><i class="bi bi-stars"></i> {{ t("res.best") }}</span>{% endif %}{%- endmacro %}

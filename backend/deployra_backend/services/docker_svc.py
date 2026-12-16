@@ -61,6 +61,7 @@ def list_containers(client: Any) -> list[dict]:
                     for m in c.get("Mounts") or []
                 ],
                 "networks": sorted(((c.get("NetworkSettings") or {}).get("Networks") or {}).keys()),
+                "network_mode": (c.get("HostConfig") or {}).get("NetworkMode"),  # `container:<id>` — dzieli sieć z innym kontenerem
             }
         )
     return sorted(out, key=lambda c: c["name"])

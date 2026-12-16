@@ -20,7 +20,7 @@ from ..i18n import catalog, t
 from ..deps import current_user, require
 from ..permissions import GROUPS, LABELS, RISKY, Permission, encode, grantable, has, parse
 from ..security import SESSION_COOKIE
-from ..services import cloudflared, db_backups, dns
+from ..services import cloudflared, db_backups, dns, guest
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -127,7 +127,8 @@ def users_page(request: Request, panel: Panel = Depends(get_panel), user: dict =
     if not any(has(user, p) for p in USER_ADMIN):  # bez zarządzania kontami: tylko własne konto (zmiana hasła, imienia)
         rows = [r for r in rows if r["id"] == user["id"]]
     return render(request, "settings/users.html", title=t("nav.users"), tab="users", users=rows, labels=LABELS, risky=RISKY,
-                  parse=parse, grantable=grantable, groups=GROUPS)  # fmt: skip
+                  parse=parse, grantable=grantable, groups=GROUPS, zones=guest.known_domains(panel),
+                  nodes=panel.db.fetchall("SELECT id, name FROM nodes WHERE status = 'paired' ORDER BY name"))  # fmt: skip
 
 
 USER_ADMIN = (Permission.ALLOW_CREATING_USERS_SETTING, Permission.ALLOW_MODIFYING_USERS, Permission.ALLOW_DELETING_USERS)
@@ -182,12 +183,18 @@ async def save_user(request: Request, panel: Panel = Depends(get_panel), user: d
     if target and target["id"] == user["id"]:
         final = current  # własnych uprawnień się nie zmienia
     # konto „tylko przypisane serwery” — nie dla siebie samego ani pierwszego administratora; bez pełnego dostępu
-    scoped = form.get("scoped") == "1" and has(user, Permission.ALLOW_MODIFYING_USERS)
+    mode = str(form.get("scoped") or "")
+    scoped = mode in ("1", "2") and has(user, Permission.ALLOW_MODIFYING_USERS)
     if target and (target["id"] == user["id"] or target.get("undeletable")):
         scoped = bool(target.get("scoped"))
     if scoped:
         final.discard(Permission.FULL_ACCESS)
     values["scoped"] = int(scoped)
+    if has(user, Permission.ALLOW_MODIFYING_USERS) and mode and not (target and target["id"] == user["id"]):  # „2”: sam postawi sobie serwer
+        try:
+            values["quota"] = guest.quota_from_form(panel, form) if scoped and mode == "2" else None
+        except ValueError as exc:
+            return toast(str(exc), "err", status=400)
     values["permissions"] = encode(final)
     if password:
         values["password_hash"] = await run_in_threadpool(hash_password, password)
@@ -232,6 +239,7 @@ def delete_user(request: Request, user_id: int, panel: Panel = Depends(get_panel
     if target["id"] == user["id"]:
         return toast(t("msg.delete_self"), "err", status=400)
     panel.sessions.destroy_for_user(target["id"])
+    panel.db.execute("UPDATE apps SET owner_id = NULL WHERE owner_id = ?", [target["id"]])  # serwery zostają, przejmuje je administrator
     panel.db.delete("users", target["id"])
     return redirect(request, "/settings/users", t("msg.user_deleted", email=target["email"]))
 

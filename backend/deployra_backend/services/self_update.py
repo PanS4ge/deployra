@@ -279,6 +279,7 @@ def clone(info: dict, image_config: dict | None, image: str, add_caps: list[str]
     if mode.startswith("container:"):
         config.pop("Hostname", None)
         config.pop("Domainname", None)
+        config.pop("ExposedPorts", None)
     elif config.get("Hostname") == info["Id"][:12]:  # domyślny hostname = skrócone ID starego kontenera
         config.pop("Hostname", None)
     config["HostConfig"] = host

@@ -150,6 +150,12 @@ async def tick(panel: Any, tracker: alerts.Tracker) -> None:
             usage["ts"] = ts
             LATEST[node["id"]] = usage
             await asyncio.to_thread(store, panel, node, usage, apps, ts)
+            from . import ram_balance
+
+            try:
+                await ram_balance.tick(panel, node, usage, apps, ts)
+            except Exception as exc:  # noqa: BLE001 — podział RAM-u nie może zatrzymać alertów
+                logger.error(f"RAM {node['name']}: {type(exc).__name__}: {exc}")
         fired = await alerts.evaluate_node(panel, tracker, node, usage, apps, ts)
         if "node_ram" in fired and alerts.settings(panel)["node_ram"]["auto_move"]:
             from . import migrate
@@ -201,10 +207,27 @@ def container_counts(node_id: int, max_age: float = 180) -> dict[str, int] | Non
     return {"running": sum(c.get("state") == "running" for c in containers), "total": len(containers)}
 
 
-def node_free(node_id: int) -> int | None:
-    """Wolny RAM węzła (MB) z ostatniego odczytu — do kreatora."""
-    cached = LATEST.get(node_id)
-    return free_mb(cached.get("host") or {}) if cached else None
+CONTAINER_WEIGHT = 48  # tyle MB „kosztuje” w ocenie każdy działający kontener: ma zapas na wzrost i zabiera procesor
+DEFAULT_NEED = 256  # aplikacja bez limitu RAM
+
+
+def score(free: int, running: int, need_mb: int) -> int:
+    """Im więcej, tym lepsze miejsce: wolny RAM po wdrożeniu minus tłok."""
+    return free - need_mb - running * CONTAINER_WEIGHT
+
+
+def suggest(nodes: list[dict[str, Any]], need_mb: int | None = None) -> dict[str, Any]:
+    """Podpowiedź do kreatora: {best: id węzła albo None, info: {id: {free, running}}}. Węzeł bez świeżego odczytu,
+    z pełnym dyskiem albo bez miejsca na aplikację nie jest polecany."""
+    need, info, ranked = need_mb or DEFAULT_NEED, {}, []
+    for node in nodes:
+        counts = container_counts(node["id"])
+        host = (LATEST.get(node["id"]) or {}).get("host") or {}
+        free = free_mb(host)
+        info[node["id"]] = {"free": free, "running": counts["running"] if counts else None}
+        if counts and free is not None and free - need >= MIN_FREE_MB and (host.get("disk") or 0) < DISK_FULL:
+            ranked.append((score(free, counts["running"], need), node["id"]))
+    return {"best": max(ranked)[1] if ranked else None, "info": info}
 
 
 async def better_nodes(panel: Any, exclude: int, need_mb: int) -> list[tuple[dict[str, Any], int]]:

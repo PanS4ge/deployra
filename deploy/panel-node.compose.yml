@@ -1,4 +1,6 @@
 # ─── Panel + węzeł na jednej maszynie (bramka osobno, na VPS-ie) ──────────────────────────────
+# WERSJA Z REPOZYTORIUM (ustawienia w deploy/.env). Do wklejenia w Portainerze jest deploy/stacks/panel-node.yml.
+#
 # Np. domowy serwer: panel i aplikacje w jednym miejscu, a VPS trzyma tylko bramkę (gateway.compose.yml).
 # Panel sam paruje węzeł z tej maszyny — kod parowania przechodzi przez wspólny wolumen, nic nie przepisujesz.
 # Ruch z internetu: domena → bramka na VPS-ie → tunel WireGuard panelu → aplikacje na tej maszynie.

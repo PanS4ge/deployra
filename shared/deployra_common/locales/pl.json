@@ -198,7 +198,8 @@
       "stop": "Zatrzymanie {name}",
       "handover_commit": "Przełączenie {name} na nową wersję",
       "handover_abort": "Wycofanie wdrożenia {name}",
-      "inplace": "Aktualizacja {name} w miejscu"
+      "inplace": "Aktualizacja {name} w miejscu",
+      "hostnet": "Bramka na sieci hosta"
     },
     "join_rejected": "bramka odrzuciła dołączenie ({code}): {error}",
     "log": {
@@ -338,6 +339,28 @@
     "probe": {
       "ip_only": "podaj adres IP",
       "not_private": "test trasy tylko do adresów prywatnych i podsieci węzła"
+    },
+    "hostnet": {
+      "not_gateway": "{name} to nie jest bramka Deployry",
+      "not_shared": "Bramka {name} ma już własną sieć — nie ma czego zmieniać",
+      "node_inside": "W tej samej sieci działa węzeł Deployry ({name}) — nie może przestawić sam siebie. Uruchom go najpierw z network_mode: host",
+      "port_mapped": "Port UDP {host} na serwerze prowadzi do {port} w kontenerze. W sieci hosta to musi być ten sam numer — ustaw w serwerze WireGuard port {host}",
+      "start": "Bramka {gateway} dzieli sieć z kontenerem {owner}. Na sieć hosta przechodzą: {names}. Połączonych klientów: {online}",
+      "swapping": "Zatrzymuję {owner} i uruchamiam kontenery w sieci hosta. Panel może na chwilę stracić łączność",
+      "waiting": "Czekam do {seconds} s na serwer WireGuard i powrót klientów (połączonych było: {count})",
+      "back": "Serwer WireGuard działa, klienci wrócili: {count}/{total}",
+      "dead": "Nie wstały kontenery: {names}",
+      "nobody": "Żaden z {count} połączonych wcześniej klientów nie wrócił",
+      "iface_down": "Interfejs {iface} nie wstał",
+      "restoring": "Przywracam poprzedni stan z kontenerem {owner}. Powód: {reason}",
+      "restored": "Poprzedni stan przywrócony",
+      "stack_note": "Plik stacka {stack} nadal kieruje do sieci kontenera {owner}. Zanim wdrożysz go ponownie, ustaw w nim network_mode: host i cap_add: [NET_ADMIN]",
+      "done": "Gotowe. {owner} jest zatrzymany i nie wstanie sam — usuń go, gdy upewnisz się, że wszystko działa"
+    },
+    "memory": {
+      "not_app": "{name} nie jest aplikacją Deployry",
+      "in_use": "{name} używa teraz {used} MB, więc limit nie może być niższy",
+      "unsupported": "Docker na tym węźle nie pozwala zmieniać limitu RAM (częste w LXC)"
     }
   },
   "srv": {

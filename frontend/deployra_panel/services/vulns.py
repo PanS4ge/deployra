@@ -35,7 +35,7 @@ KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulner
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "unknown": 0}
 LEVELS = {"critical": "critical", "high": "high", "important": "high", "moderate": "medium", "medium": "medium", "low": "low"}
-DEFAULTS = {"enabled": True, "interval_hours": 6, "alert_severity": "high"}
+DEFAULTS = {"enabled": True, "interval_hours": 6, "alert_severity": "high", "banner": True}
 INTERVALS = (1, 3, 6, 12, 24)
 FIRST_SCAN = 180
 TICK = 600
@@ -58,10 +58,44 @@ def settings(panel: Any) -> dict[str, Any]:
     return {**DEFAULTS, **(panel.db.setting("vuln_settings") or {})}
 
 
-def save_settings(panel: Any, enabled: bool, interval_hours: int, alert_severity: str) -> None:
+def save_settings(panel: Any, enabled: bool, interval_hours: int, alert_severity: str, banner: bool = True) -> None:
     if interval_hours not in INTERVALS or alert_severity not in SEVERITIES[:4]:
         raise ValueError(t("vuln.bad_settings"))
-    panel.db.set_setting("vuln_settings", {"enabled": enabled, "interval_hours": interval_hours, "alert_severity": alert_severity})
+    panel.db.set_setting("vuln_settings", {"enabled": enabled, "interval_hours": interval_hours, "alert_severity": alert_severity, "banner": banner})
+
+
+# --- ukrywanie na stałe: aplikacja, kontener albo program wszędzie -------------------------------
+
+
+def target_key(row: dict) -> str:
+    """Aplikacja (razem z jej kontenerami) albo pojedynczy kontener — klucz reguły „nie pokazuj”."""
+    return f"app:{row['app_id']}" if row["app_id"] else f"ct:{row['node_id']}:{row['endpoint']}:{row['container']}"
+
+
+def package_key(row: dict) -> str:
+    return f"pkg:{row['ecosystem']}:{row['package']}"
+
+
+def muted(panel: Any) -> list[dict[str, str]]:
+    return panel.db.setting("vuln_muted") or []
+
+
+def mute(panel: Any, key: str, label: str) -> None:
+    """W przeciwieństwie do „Ignoruj” obejmuje też przyszłe podatności. Skan działa dalej — wystarczy zdjąć regułę."""
+    if key.split(":", 1)[0] not in ("app", "ct", "pkg"):
+        raise ValueError(t("vuln.bad_settings"))
+    panel.db.set_setting("vuln_muted", [m for m in muted(panel) if m["key"] != key] + [{"key": key, "label": label[:190]}])
+    for row in panel.db.fetchall("SELECT * FROM vuln_findings WHERE status = 'open'"):
+        if key in (target_key(row), package_key(row)):
+            silence(panel, row["id"])
+
+
+def unmute(panel: Any, key: str) -> None:
+    panel.db.set_setting("vuln_muted", [m for m in muted(panel) if m["key"] != key])
+
+
+def is_muted(keys: set[str], row: dict) -> bool:
+    return bool(keys) and (target_key(row) in keys or package_key(row) in keys)
 
 
 def status(panel: Any) -> dict[str, Any]:
@@ -188,6 +222,7 @@ class Target:
     package: str
     version: str
     source: str
+    image: str = ""  # obraz kontenera ("" — zależności z pliku lock)
     owner: str = ""  # "deployra" — kontener samej Deployry (aktualizuje go aktualizator, nie „Napraw”)
 
     @property
@@ -250,7 +285,7 @@ def targets(panel: Any, node: dict, inventory: dict) -> list[Target]:
             mine = "deployra" if deployra_container(container) else ""
             for sw in container.get("software") or []:
                 out.append(Target(node["id"], ep["id"], container["name"], app["id"] if app else None, app["name"] if app else container["name"],
-                                  sw["ecosystem"], sw["name"], str(sw["version"]), sw.get("source") or "", mine))  # fmt: skip
+                                  sw["ecosystem"], sw["name"], str(sw["version"]), sw.get("source") or "", container.get("image") or "", mine))  # fmt: skip
     by_slug = {app["slug"]: app for app in apps}
     for slug, packages in (inventory.get("apps") or {}).items():
         app = by_slug.get(slug)
@@ -402,7 +437,7 @@ def store(panel: Any, findings: dict[tuple, dict], covered: set[tuple[int, str]]
         target: Target = found["target"]
         values = {"label": target.label[:190], "app_id": target.app_id, "version": target.version[:190], "severity": found["severity"],
                   "score": found["score"], "vulns": found["vulns"], "fixed": found["fixed"], "kev": int(found["kev"]), "last_seen": now,
-                  "owner": target.owner or None}  # fmt: skip
+                  "owner": target.owner or None, "image": target.image[:190] or None}  # fmt: skip
         row = existing.pop(key, None)
         if row is None:
             row_id = panel.db.insert("vuln_findings", node_id=target.node_id, endpoint=target.endpoint, container=target.container,
@@ -454,13 +489,14 @@ def _alerting(panel: Any, row: dict) -> bool:
 async def notify(panel: Any, events: list[tuple[str, dict]]) -> None:
     from . import alerts
 
+    hidden = {m["key"] for m in muted(panel)}
     active = {r["target_id"]: r for r in panel.db.fetchall("SELECT * FROM alerts WHERE rule = 'vulnerability' AND status IN ('firing', 'ignored')")}
     for kind, row in events:
         alert = active.get(row["id"])
         if kind == "resolved":
             if alert:
                 await alerts.resolve(panel, alert, t("vuln.alert_resolved", package=row["package"]))
-        elif not alert and _alerting(panel, row):
+        elif not alert and _alerting(panel, row) and not is_muted(hidden, row):
             await alerts.fire(panel, "vulnerability", "vuln", row["id"], alert_name(row), row.get("score"), alert_text(row),
                               {"package": row["package"], "version": row["version"], "fixed": row.get("fixed"),
                                "cves": [e["cve"] for e in row.get("vulns") or [] if e["cve"]][:20]})  # fmt: skip
@@ -556,10 +592,14 @@ async def loop(panel: Any) -> None:
 
 
 def listing(panel: Any, state: str = "open", app_id: int | None = None) -> list[dict]:
-    sql, params = "SELECT * FROM vuln_findings WHERE status = ?", [state]
+    """`open` bez pozycji ukrytych na stałe; `muted` — tylko te ukryte."""
+    sql, params = "SELECT * FROM vuln_findings WHERE status = ?", ["open" if state == "muted" else state]
     if app_id is not None:
         sql, params = sql + " AND app_id = ?", [*params, app_id]
     rows = panel.db.fetchall(sql, params)
+    if state in ("open", "muted"):
+        hidden = {m["key"] for m in muted(panel)}
+        rows = [r for r in rows if is_muted(hidden, r) == (state == "muted")]
     return sorted(rows, key=lambda r: (-r["kev"], -RANK.get(r["severity"], 0), -(r["score"] or 0), r["label"], r["package"]))
 
 
@@ -572,10 +612,14 @@ def counts(rows: list[dict]) -> dict[str, int]:
 
 
 def banner(panel: Any) -> dict[str, Any]:
-    """Licznik w menu (wysokie i gorsze) i pasek u góry panelu (krytyczne albo wykorzystywane w atakach, bez „ignoruj”)."""
-    rows = panel.db.fetchall("SELECT label, severity, kev FROM vuln_findings WHERE status = 'open' AND (severity IN ('critical', 'high') OR kev = 1)")
+    """Licznik w menu (wysokie i gorsze) i pasek u góry panelu (krytyczne albo wykorzystywane w atakach). Bez ukrytych
+    i bez tych, na które nie ma jeszcze lekarstwa — pasek ma mówić o tym, co da się zrobić."""
+    hidden = {m["key"] for m in muted(panel)}
+    kinds = {a["id"]: a for a in panel.db.fetchall("SELECT id, kind FROM apps")}
+    rows = [r for r in panel.db.fetchall("SELECT * FROM vuln_findings WHERE status = 'open' AND (severity IN ('critical', 'high') OR kev = 1)")
+            if not is_muted(hidden, r) and verdict(r, kinds.get(r["app_id"])) != "waiting"]  # fmt: skip
     urgent = [r for r in rows if r["severity"] == "critical" or r["kev"]]
-    show = bool(urgent) and float(panel.db.setting("vuln_banner_snooze") or 0) <= time.time()
+    show = bool(urgent) and settings(panel)["banner"] and float(panel.db.setting("vuln_banner_snooze") or 0) <= time.time()
     return {"high": len(rows), "show": show, "count": len(urgent), "targets": len({r["label"] for r in urgent}),
             "kev": sum(1 for r in urgent if r["kev"])}  # fmt: skip
 
@@ -588,6 +632,51 @@ PRODUCT_REPOS = {
     "rabbitmq": {"rabbitmq"}, "haproxy": {"haproxy"}, "grafana": {"grafana"}, "gitea": {"gitea"}, "keycloak": {"keycloak"},
     "drupal": {"drupal"}, "joomla": {"joomla"}, "mediawiki": {"mediawiki"}, "redmine": {"redmine"},
 }  # fmt: skip
+# nowa gałąź bazy nie czyta starych plików danych (albo przerabia je nieodwracalnie) — tu wersję zmienia człowiek, po kopii
+DATA_STORES = {"postgresql", "mariadb", "mysql", "mongodb"}
+
+
+def local_image(image: str | None) -> bool:
+    """Obraz zbudowany na węźle (albo sam identyfikator) — nie ma skąd pobrać nowszego."""
+    image = image or ""
+    return not image or image.startswith(("sha256:", "deployra/")) or bool(re.fullmatch(r"[0-9a-f]{12,64}", image))
+
+
+def verdict(row: dict, app: dict | None) -> str:
+    """Co da się zrobić z pozycją:
+    `fix` — „Napraw” (świeży albo nowszy obraz), `update` — aktualizacja Deployry, `branch` — wersję musi zmienić człowiek,
+    `waiting` — nie ma jeszcze poprawki: próbowaliśmy i najnowszy obraz nadal ją ma albo nikt jej nie wydał."""
+    if row.get("owner") == "deployra":
+        from deployra_common.updates import is_newer
+
+        tag = str(row.get("image") or "").rpartition(":")[2]
+        return "update" if is_newer(__version__, tag) else "waiting"
+    if row.get("suggest"):
+        return "fix"
+    if not row.get("fixed"):
+        return "waiting"
+    runtime = bool(app) and app["kind"] == "runtime"  # wersję języka podnosi nowe wydanie Deployry
+    newer_only, partial = stuck(row), branch_fix(row)
+    if row.get("attempted_version") == row["version"]:
+        return "branch" if newer_only and not runtime else "waiting"
+    if row["container"] and newer_only and not (partial and not stuck(row, partial)):
+        return "waiting" if runtime else "branch"
+    if not app:
+        return "fix" if row["endpoint"] == "local" and not local_image(row.get("image")) else "branch"
+    return "fix" if row["container"] or app["kind"] == "git" else "branch"  # plik lock: zależności zmienia autor aplikacji
+
+
+def attempted(panel: Any, rows: list[dict]) -> list[dict]:
+    """Po naprawie i skanie: pozycje, które zostały w tej samej wersji, dostają znacznik — „Napraw” nic tu więcej nie da."""
+    left = []
+    for row in rows:
+        now_row = panel.db.get("vuln_findings", row["id"])
+        if now_row and now_row["status"] == "open" and now_row["version"] == row["version"]:
+            panel.db.update("vuln_findings", row["id"], attempted_version=row["version"], attempted_at=time.time())
+            left.append(now_row)
+    return left
+
+
 _TAG = re.compile(r"^(v?)(\d+(?:\.\d+){0,3})((?:[-_][A-Za-z0-9.]+)*)$")
 
 
@@ -617,7 +706,8 @@ def suggest_tag(tag: str, fixed: str, tags: list[str]) -> str | None:
 
 
 async def suggest(panel: Any, transport: httpx.AsyncBaseTransport | None = None) -> None:
-    """Dla pozycji łatanych dopiero w nowszej gałęzi szuka w rejestrze obrazu aplikacji z poprawką (to zrobi „Napraw”)."""
+    """Dla pozycji łatanych dopiero w nowszej gałęzi szuka w rejestrze obrazu z poprawką (to zrobi „Napraw”): aplikacje
+    z obrazu i compose oraz zwykłe kontenery. Bazy danych tylko w obrębie gałęzi — nowa nie czyta starych plików."""
     from . import app_updates
     from .deploy import load
 
@@ -629,11 +719,14 @@ async def suggest(panel: Any, transport: httpx.AsyncBaseTransport | None = None)
         for row in rows:
             image = None
             app = panel.db.get("apps", row["app_id"]) if row["app_id"] else None
-            if app and app["kind"] == "image" and row["ecosystem"] == "Bitnami" and new_branch(row["version"], row["fixed"]):
-                try:
-                    current = load(panel, app)[0].source.image or ""
-                except Exception:  # noqa: BLE001
-                    current = ""
+            changeable = row.get("owner") != "deployra" and (not app or app["kind"] in ("image", "compose"))
+            if changeable and row["ecosystem"] == "Bitnami" and stuck(row):
+                current = row.get("image") or ""
+                if app and app["kind"] == "image":
+                    try:
+                        current = load(panel, app)[0].source.image or ""
+                    except Exception:  # noqa: BLE001
+                        current = ""
                 ref = app_updates.parse_ref(current)
                 if ref and ref.repo.rsplit("/", 1)[-1] in PRODUCT_REPOS.get(row["package"], set()):
                     key = (ref.registry, ref.repo)
@@ -643,6 +736,8 @@ async def suggest(panel: Any, transport: httpx.AsyncBaseTransport | None = None)
                         except (httpx.HTTPError, ValueError):
                             tag_cache[key] = []
                     tag = suggest_tag(ref.tag, row["fixed"], tag_cache[key])
+                    if tag and row["package"] in DATA_STORES and _data_line(row["package"], tag) != _data_line(row["package"], row["version"]):
+                        tag = None
                     image = app_updates.with_tag(current, tag) if tag else None
             if image != row.get("suggest"):
                 panel.db.update("vuln_findings", row["id"], suggest=image)
@@ -653,6 +748,29 @@ def new_branch(version: str, fixed: str | None) -> bool:
     return bool(fixed) and vkey(version)[0][:2] != vkey(fixed)[0][:2]
 
 
+def _data_line(package: str, version: str) -> tuple[int, ...]:
+    """Gałąź bazy, w której pliki danych są zgodne: PostgreSQL od 10 — pierwsza liczba, reszta — dwie pierwsze."""
+    nums = _nums(version)
+    return nums[:1] if package == "postgresql" and nums and nums[0] >= 10 else nums[:2]
+
+
+def stuck(row: dict, fixed: str | None = None) -> bool:
+    """Świeży obraz tego samego tagu nie da poprawki, trzeba zmienić tag. W oficjalnym obrazie programu decyduje dokładność
+    tagu: `redis:7` przejdzie z 7.2 na 7.4, `php:8.0-apache` nie wyjdzie poza 8.0, a `php:8.3.12` nie zmieni się wcale."""
+    from . import app_updates
+
+    version, fixed = row["version"], fixed or row["fixed"]
+    if not fixed:
+        return False
+    ref = app_updates.parse_ref(row.get("image") or "")
+    if not ref or ref.repo.rsplit("/", 1)[-1] not in PRODUCT_REPOS.get(row["package"], set()):
+        return new_branch(version, fixed)
+    if row["package"] in DATA_STORES and _data_line(row["package"], version) != _data_line(row["package"], fixed):
+        return True
+    depth = len(_nums(ref.tag))
+    return _nums(version)[:depth] != _nums(fixed)[:depth]
+
+
 def branch_fix(row: dict) -> str | None:
     """Gdy część dziur łata dopiero nowsza gałąź: najwyższa poprawka w obecnej gałęzi (3.13.17 → 3.13.18, reszta w 3.15.0)."""
     if not new_branch(row["version"], row["fixed"]):
@@ -661,15 +779,19 @@ def branch_fix(row: dict) -> str | None:
     return max(same, key=vkey) if same else None
 
 
-def group(rows: list[dict]) -> list[dict]:
+def group(rows: list[dict], apps: dict[int, dict] | None = None) -> list[dict]:
     """Wiersze pogrupowane po kontenerze/aplikacji (kolejność: najgroźniejsze najpierw)."""
+    apps = apps or {}
     groups: dict[tuple, dict] = {}
     for row in rows:  # aplikacja (jej kontenery i pliki lock) albo pojedynczy kontener spoza aplikacji
         key = ("app", row["app_id"]) if row["app_id"] else (row["node_id"], row["endpoint"], row["container"])
         entry = groups.setdefault(key, {"label": row["label"], "app_id": row["app_id"], "node_id": row["node_id"], "endpoint": row["endpoint"],
-                                        "container": row["container"], "owner": row.get("owner"), "rows": []})  # fmt: skip
-        entry["rows"].append({**row, "new_branch": new_branch(row["version"], row["fixed"]), "branch_fix": branch_fix(row)})
+                                        "container": row["container"], "owner": row.get("owner"), "key": target_key(row), "rows": []})  # fmt: skip
+        entry["rows"].append({**row, "verdict": verdict(row, apps.get(row["app_id"])), "new_branch": stuck(row), "branch_fix": branch_fix(row)})
         entry["owner"] = entry["owner"] or row.get("owner")
         if row["container"] and not entry["container"]:
             entry["container"] = row["container"]
+    for entry in groups.values():
+        states = {r["verdict"] for r in entry["rows"]}
+        entry["verdict"] = next(v for v in ("fix", "update", "branch", "waiting") if v in states)
     return list(groups.values())

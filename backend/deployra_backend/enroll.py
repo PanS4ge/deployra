@@ -86,9 +86,9 @@ def ensure_pairing_code(ctx: Any) -> str | None:
     state = ctx.state
     if state.paired or state.get("join"):
         return None
-    code = state.get("pairing_code")
-    if not code:
-        code = pairing.new_code()
+    given = pairing.normalize_code(ctx.config.pair_code) if ctx.config.pair_code.strip() else None
+    code = given or state.get("pairing_code") or pairing.new_code()
+    if code != state.get("pairing_code"):
         state.update(pairing_code=code)
     publish_code(ctx, code)
     return code

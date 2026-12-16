@@ -14,6 +14,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import ValidationError
 
 from deployra_common import envfile
 from deployra_common.client import RemoteError
@@ -23,7 +24,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user
 from ..i18n import t
 from ..security import SESSION_COOKIE
-from ..services import access, deploy, relay, resources
+from ..services import access, deploy, guest, relay, resources
 from ..web import redirect, render, templates, toast
 from .jobs import job_sse, line_html
 
@@ -40,6 +41,12 @@ def _grant(grant_id: int, request: Request, panel: Panel = Depends(get_panel), u
         return access.grant(panel, user, grant_id)
     except LookupError:
         raise HTTPException(404, t("servers.not_found")) from None
+
+
+def _with_quota(user: dict = Depends(current_user)) -> dict[str, Any]:
+    if not user.get("scoped") or not user.get("quota"):
+        raise HTTPException(403, t("guest.no_quota"))
+    return user
 
 
 def _need(row: dict[str, Any], perm: str) -> None:
@@ -69,7 +76,30 @@ async def servers(request: Request, panel: Panel = Depends(get_panel), user: dic
             row["usage"] = ((latest or {}).get("apps") or {}).get(app["slug"])
         elif latest:
             row["usage"] = next((c for c in latest.get("containers") or [] if c.get("name") == row["container"]), None)
-    return render(request, "servers/list.html", title=t("servers.my_servers"), rows=rows)
+    return render(request, "servers/list.html", title=t("servers.my_servers"), rows=rows, left=guest.left(panel, user), quota=user.get("quota"))
+
+
+@router.get("/servers/new")
+def new_server(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
+    """Konto z przydziałem stawia własny serwer (administrator ma zwykły kreator aplikacji)."""
+    count = guest.left(panel, user)
+    if not count:
+        return redirect(request, "/servers", t("guest.limit", count=user["quota"]["servers"]), "warn")
+    return render(request, "servers/new.html", title=t("guest.new"), quota=user["quota"], left=count, offers=guest.offers(panel),
+                  nodes=guest.allowed_nodes(panel, user["quota"]))  # fmt: skip
+
+
+@router.post("/servers/new")
+async def create_server(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
+    from .minecraft import panel_url
+
+    try:
+        grant_id, _ = await guest.create(panel, user, await request.form(), panel_url(request, panel))
+    except ValidationError as exc:
+        return toast("\n".join(e["msg"].removeprefix("Value error, ") for e in exc.errors()), "err", status=400)
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+    return redirect(request, f"/servers/{grant_id}")
 
 
 @router.get("/servers/{grant_id}")
@@ -92,6 +122,20 @@ def server_resources(request: Request, row: dict = Depends(_grant), panel: Panel
     latest = resources.LATEST.get(row["node"]["id"]) or {}
     current = next((c for c in latest.get("containers") or [] if c.get("name") == row["container"]), None)
     return render(request, "partials/app_resources.html", app=None, current=current, mem_chart=None, cpu_chart=None)
+
+
+@router.post("/servers/{grant_id}/delete")
+async def delete_server(request: Request, row: dict = Depends(_grant), panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    """Tylko serwer, który to konto samo postawiło — przypisanych przez administratora nie usunie."""
+    app = row["app"]
+    if not app or app.get("owner_id") != user["id"]:
+        raise HTTPException(403, t("guest.not_yours"))
+    running = panel.jobs.get(app.get("last_job") or "")
+    if running and not running.done:
+        return toast(t("msg.deploy_running"), "warn", status=409)
+    job = panel.jobs.start("remove", t("guest.removing", name=app["name"]), lambda job: deploy.remove(panel, job, app["id"], True))
+    panel.db.update("apps", app["id"], last_job=job.id)
+    return redirect(request, "/servers", t("guest.removing", name=app["name"]))
 
 
 @router.post("/servers/{grant_id}/power/{action}")
@@ -227,6 +271,7 @@ async def save_env(request: Request, row: dict = Depends(_grant), panel: Panel =
     spec, options = deploy.load(panel, app)
     try:
         env, scopes = envfile.parse(str(form.get("env") or ""))
+        guest.check_env(env, spec.env)
         spec = spec.model_copy(update={"env": env, "env_scopes": scopes})
         type(spec).model_validate(spec.model_dump())
     except ValueError as exc:
