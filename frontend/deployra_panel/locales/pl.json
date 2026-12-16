@@ -3485,7 +3485,7 @@
     "data_path": "Folder z danymi",
     "data_path_hint": "Co aplikacja zapisze w tym folderze, zostanie po ponownym wdrożeniu.",
     "bad_data_path": "Folder z danymi to pełna ścieżka w kontenerze, np. /app/data",
-    "old_node": "Ten węzeł ma za starą Deployrę. Administrator musi go zaktualizować do wersji 4.0.4 albo nowszej.",
+    "old_node": "Ten węzeł ma za starą Deployrę. Administrator musi go zaktualizować do wersji 4.0.5 albo nowszej.",
     "no_open_port": "Na tym węźle skończyły się otwarte porty. Wybierz domenę zamiast portu albo poproś administratora o kolejny.",
     "port_hint": "Deployra przekaże go aplikacji jako $PORT. Puste = bot albo skrypt, bez adresu.",
     "inside": "Dla Twoich innych aplikacji:"

@@ -3485,7 +3485,7 @@
     "data_path": "Data folder",
     "data_path_hint": "Anything the app saves in this folder stays after a redeploy.",
     "bad_data_path": "The data folder is a full path in the container, e.g. /app/data",
-    "old_node": "This node runs an old Deployra. The administrator has to update it to 4.0.4 or newer.",
+    "old_node": "This node runs an old Deployra. The administrator has to update it to 4.0.5 or newer.",
     "no_open_port": "This node has run out of open ports. Choose a domain instead of a port or ask the administrator for another one.",
     "port_hint": "Deployra passes it to the app as $PORT. Empty = a bot or script, with no address.",
     "inside": "For your other apps:"

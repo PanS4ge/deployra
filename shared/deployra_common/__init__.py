@@ -1,3 +1,3 @@
 """Wspólny kod Deployry: panel (frontend), Deployra-WG (gateway) i backend (węzeł)."""
 
-__version__ = "4.0.4"
+__version__ = "4.0.5"
