@@ -27,7 +27,7 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 |---|---|
 | **Aplikacje** | kreator: obraz Dockera, **wklejone polecenie `docker run`**, docker-compose, strona statyczna (ZIP + SFTP), repozytorium Git (build z Dockerfile, webhook GitHub/Gitea) · domena, rekord DNS w Cloudflare, Let's Encrypt i test przez tunel w jednym kroku · rollback · opcjonalnie **bez przestojów** · zmienne na etapie budowania, edytor `.env`, zmienne współdzielone · zadania cykliczne (cron) w kontenerze · **internet przez WireGuard**: przełącznik na stronie aplikacji kieruje ruch wychodzący kontenera przez Twój plik `wg0.conf` albo serwer WireGuard bramki, a gdy tunel padnie, aplikacja traci internet zamiast pokazać IP węzła (nie dotyczy stacków compose) · **szybkie ustawienia**: podpinasz plik JSON/YAML/TOML/`.env` z kontenera i zmieniasz wybrane wartości ze strony aplikacji |
 | **App Store** | bazy danych jednym kliknięciem, a dalej wyszukiwarka ponad tysiąca projektów z [selfh.st](https://selfh.st/apps/): panel znajduje polecenie instalacji w repozytorium projektu i wypełnia nim kreator |
-| **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP) · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
+| **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP; działa też w kontenerze, który się wywalił: przeglądasz, edytujesz i wgrywasz pliki, a potem uruchamiasz go ponownie) · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
 | **Proxmox** | backend na hoście Proxmoxa pokazuje **każdy kontener LXC z Dockerem** — bez instalowania agenta w każdym CT |
 | **Proxy** (zamiast NPM) | hosty proxy, przekierowania, hosty 404, streamy TCP/UDP, listy dostępu, własne lokacje, surowy `advanced` nginx z automatycznym rollbackiem · HTTP/3 (QUIC) · **logowanie Deployra** przed dowolną aplikacją · **diagnostyka domeny krok po kroku** (DNS, certyfikat, droga do aplikacji, HTTPS z zewnątrz — każdy problem z podpowiedzią) i **samonaprawa HTTPS** (domena bez certyfikatu dostaje go sama) |
 | **Import z NPM** | z pliku `database.sqlite` (razem z hasłami list dostępu) albo przez API; mapowanie starych adresów na węzły; certyfikaty przenoszone albo wystawiane na nowo |
@@ -325,7 +325,8 @@ instaluje zależności (`pip`, `npm`, `bundle`, `go build`, `cargo`…), a aplik
 | Bun · Deno · Go · Rust | `bun run index.ts` · `deno run main.ts` · `go build` · `cargo build` | 3000 · 8000 · 8080 · 8080 |
 | Ruby · Java · .NET · shell | `rackup` · `java -jar *.jar` · `dotnet App.dll` · `sh run.sh` | 9292 · 8080 · 8080 · — |
 
-Bez portu = proces w tle (bot, worker, skrypt), bez domeny. Polecenie startowe i instalacji można nadpisać.
+Bez portu = proces w tle (bot, worker, skrypt), bez domeny. Polecenie startowe i instalacji można nadpisać, a dla Pythona, Flaska,
+FastAPI, Node.js, Buna, Ruby i shella wystarczy wpisać **plik startowy** (np. `bot.py`).
 `data/` (trwałe dane, np. SQLite) i `.deployra/` (pamięć podręczna) zostają przy wgraniu nowego ZIP-a; nowy ZIP wdraża aplikację
 ponownie (PHP widzi zmiany od razu).
 

@@ -27,7 +27,7 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 |---|---|
 | **Apps** | wizard: Docker image, **a pasted `docker run` command**, docker-compose, static site (ZIP + SFTP), Git repository (Dockerfile build, GitHub/Gitea webhook) · domain, Cloudflare DNS record, Let's Encrypt and a test through the tunnel in one step · rollback · optional **zero downtime** · build-time variables, `.env` editor, shared variables · scheduled tasks (cron) inside the container · **internet through WireGuard**: a switch on the app page sends the container's outgoing traffic through your `wg0.conf` or the gateway's WireGuard server, and if the tunnel drops, the app goes offline instead of showing the node's IP (not for compose stacks) · **quick settings**: attach a JSON/YAML/TOML/`.env` file from the container and change chosen values from the app page |
 | **App Store** | one-click databases, plus a search over a thousand projects from [selfh.st](https://selfh.st/apps/): the panel finds the install command in the project's repository and fills in the wizard with it |
-| **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks · file manager (whole folders too: upload and download as ZIP) · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
+| **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks · file manager (whole folders too: upload and download as ZIP; also in a container that crashed: browse, edit and upload files, then start it again) · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
 | **Proxmox** | a backend on the Proxmox host shows **every LXC container running Docker** — no agent inside each CT |
 | **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app · **step-by-step diagnostics** of a domain (DNS, certificate, route to the app, HTTPS from outside — each problem with a fix) and **self-healing HTTPS** (domains without a certificate get one automatically) |
 | **Import from NPM** | from `database.sqlite` (including access list passwords) or through the API; map old targets to nodes; move certificates or reissue them |
@@ -329,7 +329,8 @@ The files land in `/srv/deployra/sites/<slug>` on the node (also reachable over 
 | Bun · Deno · Go · Rust | `bun run index.ts` · `deno run main.ts` · `go build` · `cargo build` | 3000 · 8000 · 8080 · 8080 |
 | Ruby · Java · .NET · shell | `rackup` · `java -jar *.jar` · `dotnet App.dll` · `sh run.sh` | 9292 · 8080 · 8080 · — |
 
-No port = a background process (bot, worker, script) without a domain. The start and install commands can be overridden.
+No port = a background process (bot, worker, script) without a domain. The start and install commands can be overridden, and for Python, Flask,
+FastAPI, Node.js, Bun, Ruby and shell you can just enter the **entry file** (e.g. `bot.py`).
 `data/` (persistent data, e.g. SQLite) and `.deployra/` (caches) survive a new ZIP; a new ZIP redeploys the app (PHP picks changes up live).
 
 ## Zero-downtime deploys
