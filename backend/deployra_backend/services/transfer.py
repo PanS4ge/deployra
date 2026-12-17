@@ -21,7 +21,7 @@ from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import AppSpec, check_slug
 
-from . import apps, compose, docker_svc, runtime, static_sites
+from . import apps, compose, docker_svc, runtime, static_sites, vpn
 from .vitals import format_bytes
 
 HELPER_IMAGE = "alpine:3.20"
@@ -101,8 +101,14 @@ def set_running(ctx: Any, job: Job, slug: str, kind: str, running: bool) -> None
             compose.action(job, root, slug, "start" if running else "stop")
         return
     existing = docker_svc.find_container(ctx.docker, apps.container_name(slug))
+    tunnel = docker_svc.find_container(ctx.docker, vpn.container_name(slug)) if existing else None
+    if tunnel and running:  # aplikacja korzysta z jego sieci, więc tunel wstaje pierwszy
+        ctx.docker.api.start(tunnel["Id"])
+        vpn.armed(ctx.docker, tunnel["Id"])
     if existing:
         (ctx.docker.api.start if running else ctx.docker.api.stop)(existing["Id"])
+        if tunnel and not running:  # po przeniesieniu ten sam klucz działa na nowym węźle — dwa tunele by się przerywały
+            ctx.docker.api.stop(tunnel["Id"])
         job.log(tr("node.transfer.started" if running else "node.transfer.stopped", name=apps.container_name(slug)))
 
 

@@ -164,6 +164,7 @@ def parse_client_conf(text: str) -> dict[str, Any]:
     peers: list[dict[str, Any]] = []
     section = None
     ignored: list[str] = []
+    dns: list[str] = []
     for raw in text.replace("\r\n", "\n").splitlines():
         line = raw.split("#", 1)[0].strip()
         if not line:
@@ -182,6 +183,8 @@ def parse_client_conf(text: str) -> dict[str, Any]:
             raise ValueError(tr("gw.ext.bad_conf", error=line))
         if key in CLIENT_IGNORED:
             ignored.append(key)
+            if key == "dns":  # tunel węzła i bramki go nie używa, tunel aplikacji (AppVpn) — tak
+                dns += [v.strip() for v in value.split(",") if v.strip()]
         elif key in ("address", "allowedips"):
             target.setdefault(key, []).extend(v.strip() for v in value.split(",") if v.strip())
         else:
@@ -202,6 +205,7 @@ def parse_client_conf(text: str) -> dict[str, Any]:
         "private_key": interface["privatekey"],
         "addresses": interface["address"],
         "mtu": mtu,
+        "dns": dns,
         "peer": {
             "public_key": peer.get("publickey", ""),
             "preshared_key": peer.get("presharedkey") or None,

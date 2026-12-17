@@ -243,6 +243,51 @@ class AppSource(BaseModel):
         return self
 
 
+class AppVpn(BaseModel):
+    """Internet aplikacji przez WireGuard: kontener `deployra-vpn-<slug>` trzyma tunel, a aplikacja dzieli z nim sieć."""
+
+    private_key: str
+    address: str  # IPv4 aplikacji w sieci VPN
+    public_key: str  # klucz serwera
+    preshared_key: str | None = None
+    endpoint: str  # host:port serwera
+    dns: list[str] = Field(default_factory=lambda: ["1.1.1.1"], min_length=1, max_length=4)  # pytany przez tunel
+    mtu: int | None = Field(default=None, ge=576, le=9000)
+    internet_only: bool = False  # bez dostępu do sieci prywatnych za tunelem (innych klientów VPN, sieci lokalnej serwera)
+
+    @field_validator("private_key", "public_key", "preshared_key")
+    @classmethod
+    def _key(cls, v: str | None) -> str | None:
+        from . import wg
+
+        if v is not None and not wg.valid_key(v):
+            raise ValueError(tr("srv.vpn.bad_key"))
+        return v
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, v: str) -> str:
+        return str(ipaddress.IPv4Interface(v).ip)
+
+    @field_validator("dns")
+    @classmethod
+    def _dns(cls, v: list[str]) -> list[str]:
+        return [str(ipaddress.IPv4Address(ip)) for ip in v]
+
+    @field_validator("endpoint")
+    @classmethod
+    def _endpoint(cls, v: str) -> str:
+        host, _, port = v.strip().rpartition(":")
+        if ":" in host or host.startswith("["):  # sieci Dockera na węzłach są tylko IPv4
+            raise ValueError(tr("srv.vpn.ipv4_endpoint"))
+        if not _UPSTREAM_HOST.match(host) or not port.isdigit() or not 0 < int(port) < 65536:
+            raise ValueError(tr("srv.wg.bad_endpoint", value=repr(v)))
+        return f"{host}:{int(port)}"
+
+
+VPN_KINDS = ("image", "git", "runtime")  # aplikacje z jednym własnym kontenerem
+
+
 class AppSpec(BaseModel):
     slug: str
     source: AppSource
@@ -261,6 +306,7 @@ class AppSpec(BaseModel):
     verify: bool = False  # jednorazowo: po starcie test HTTP (kod < 500), inaczej powrót do poprzedniej wersji
     network: str | None = Field(default=None, pattern=r"^deployra-u\d{1,9}$")  # własna sieć konta z przydziałem zamiast wspólnej
     internal: bool = False  # bez portu na hoście: widzą ją tylko inne aplikacje z tej samej sieci (np. baza)
+    vpn: AppVpn | None = None  # panel dokłada przy wdrożeniu (`app_vpn.effective`); w bazie leży w opcjach aplikacji
     cleanup: bool = False  # jednorazowo: po udanym wdrożeniu usuń stary obraz (gdy nieużywany) i kopię przejętego kontenera
 
     @field_validator("slug")
@@ -302,6 +348,8 @@ class AppSpec(BaseModel):
         static = self.source.kind in ("static", "runtime") or (self.source.kind == "git" and self.source.git_static_dir)
         if static and self.endpoint != "local":
             raise ValueError(tr("srv.schema.static_local"))
+        if self.vpn and (self.source.kind not in VPN_KINDS or self.source.git_static_dir):
+            raise ValueError(tr("srv.vpn.kind"))
         if self.source.kind in ("image", "compose") and not self.container_port:
             raise ValueError(tr("srv.schema.need_port"))
         if self.source.kind == "git" and not self.source.git_static_dir and not self.container_port:

@@ -24,7 +24,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import AppSpec
 
 from ..i18n import t
-from . import alerts, deploy, proxy_state, relay, resources
+from . import alerts, app_vpn, deploy, proxy_state, relay, resources
 from .notify import Message
 
 COOLDOWN = 3600  # automatycznie najwyżej jedna aplikacja na godzinę z jednego węzła
@@ -82,6 +82,7 @@ async def run(panel: Any, job: Job, app_id: int, target_id: int, delete_old: boo
         raise JobFailed(t("move.same_node"))
     if spec.endpoint != "local":
         raise JobFailed(t("move.ct_only"))
+    app_vpn.effective(panel, target, spec, options)  # za stary węzeł: odmowa, zanim cokolwiek stanie
     problem = await resources.capacity_problem(panel, target, spec.memory_mb)
     if problem:
         raise JobFailed(problem)

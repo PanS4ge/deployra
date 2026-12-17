@@ -142,6 +142,7 @@ def app_containers(items: list[dict], app: dict) -> list[dict]:
     """Kontenery aplikacji: etykieta Deployry / app-<slug> / projekt compose, a dla dopisanych ręcznie —
     opublikowany port aplikacji albo nazwa kontenera równa nazwie aplikacji (bez myślników, np. robal_bot ↔ Robal Bot)."""
     slug = app["slug"]
+    items = [c for c in items if c.get("system") != "vpn"]  # tunel aplikacji trzyma jej port, ale aplikacją nie jest
     exact = [c for c in items if c.get("app") == slug or c["name"] == f"app-{slug}" or c.get("stack") == slug]
     if exact:
         return exact

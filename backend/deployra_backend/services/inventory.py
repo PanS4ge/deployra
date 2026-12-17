@@ -22,7 +22,7 @@ from typing import Any
 from . import docker_svc
 
 BITNAMI = "Bitnami"
-SKIP_SYSTEM = ("install", "transfer", "files")  # jednorazowe kontenery Deployry
+SKIP_SYSTEM = ("install", "transfer", "files", "vpn")  # pomocnicze kontenery Deployry
 
 # zmienna oficjalnego obrazu → pakiet Bitnami w OSV
 ENV_PRODUCTS = {

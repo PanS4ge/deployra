@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from deployra_common import envfile
 from deployra_common.client import RemoteError
-from deployra_common.jobs import Job
+from deployra_common.jobs import Job, JobFailed
 from deployra_common.runtimes import RUNTIMES
 from deployra_common.schemas import AppSpec, VolumeMount
 
@@ -24,7 +24,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import app_updates, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst
+from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst
 from ..web import host_access_denied, redirect, render, templates, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -224,6 +224,11 @@ async def _publish(panel: Panel, node: dict, slug: str, tmp: str) -> int:
     return (result or {}).get("files", 0)
 
 
+def _deploying(panel: Panel, app: dict) -> bool:
+    job = panel.jobs.get(app.get("last_job") or "")
+    return app["status"] == "deploying" and bool(job and not job.done)
+
+
 def start_deploy(panel: Panel, app: dict) -> Job:
     return panel.jobs.start("deploy", f"Deploy {app['slug']}", lambda job: deploy.run(panel, job, app["id"]))
 
@@ -301,7 +306,7 @@ async def docker_hub_search(q: str = "") -> list[dict]:
     return results[:8]
 
 
-HELPERS = {"files", "install", "transfer", "updater", "network"}  # jednorazowe pomocniki Deployry — nie pokazujemy
+HELPERS = {"files", "install", "transfer", "updater", "network", "vpn"}  # pomocniki Deployry — nie pokazujemy
 
 
 @router.get("/apps/containers")
@@ -800,6 +805,49 @@ async def ram_fixed(app: dict = Depends(_app), panel: Panel = Depends(get_panel)
     return toast(t("ram.fixed_on") if fixed else t("ram.fixed_off"), extra={"ram-changed": True})
 
 
+@router.get("/apps/{app_id}/vpn")
+async def vpn_card(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                   user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    """Karta „Internet przez WireGuard”; stan tunelu i adres w internecie podaje węzeł."""
+    spec, options = deploy.load(panel, app)
+    current, node, live = app_vpn.settings(options), panel.node(app["node_id"]), None
+    if current.get("on") and node:
+        try:
+            live = await panel.node_client(node).get(f"/api/apps/{app['slug']}/vpn", timeout=25)
+        except (RemoteError, httpx.HTTPError, OSError, LookupError):
+            pass  # węzeł offline albo za stary — karta pokaże, że nie wiadomo
+    client = panel.db.get("wg_clients", current["client_id"]) if current.get("client_id") else None
+    return render(request, "apps/_vpn.html", app=app, supported=app_vpn.supported(spec), current=current, live=live, client=client,
+                  servers=app_vpn.servers(panel) if has(user, Permission.ALLOW_MODIFY_DOCKERS) else [],
+                  busy=_deploying(panel, app))  # fmt: skip
+
+
+@router.post("/apps/{app_id}/vpn")
+async def save_vpn(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                   user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    form = await request.form()
+    on, mode = bool(form.get("on")), "server" if form.get("mode") == "server" else "file"
+    if on and mode == "server" and not has(user, Permission.ALLOW_MODIFY_DOCKERS):  # dodaje klienta, jak zakładka WireGuard
+        return toast(t("vpn.no_permission"), "err", status=403)
+    if _deploying(panel, app):
+        return toast(t("msg.deploy_running"), "warn", status=409)
+    conf = str(form.get("conf") or "")
+    upload_file = form.get("file")
+    if not conf.strip() and getattr(upload_file, "filename", ""):
+        conf = (await upload_file.read(app_vpn.MAX_CONF + 1)).decode("utf-8", errors="replace")
+    if len(conf) > app_vpn.MAX_CONF:
+        return toast(t("vpn.need_conf"), "err", status=400)
+    server_id = str(form.get("server_id") or "")
+    try:
+        changed = await app_vpn.save(panel, app, on, mode, conf, int(server_id) if server_id.isdigit() else 0)
+    except (ValidationError, ValueError, LookupError) as exc:
+        return toast(_errors(exc), "err", status=400)
+    if not changed:
+        return toast(t("msg.saved_plain"))
+    job = start_deploy(panel, panel.db.get("apps", app["id"]))
+    return redirect(request, f"/apps/{app['id']}?job={job.id}", t("msg.saved_deploying"))
+
+
 @router.post("/apps/{app_id}/move")
 async def move(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
                user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
@@ -807,8 +855,7 @@ async def move(request: Request, app: dict = Depends(_app), panel: Panel = Depen
     target = panel.node(int(form.get("node_id") or 0))
     if not target or target["status"] != "paired" or target["id"] == app["node_id"]:
         return toast(t("msg.pick_paired_node"), "err", status=400)
-    running = panel.jobs.get(app.get("last_job") or "")
-    if app["status"] == "deploying" and running and not running.done:
+    if _deploying(panel, app):
         return toast(t("msg.deploy_running"), "warn", status=409)
     delete_old = bool(form.get("delete_old"))
     job = panel.jobs.start("move", t("move.job_title", app=app["slug"], target=target["name"]),
@@ -831,7 +878,7 @@ async def auto_move(request: Request, app: dict = Depends(_app), panel: Panel = 
 @router.post("/apps/{app_id}/deploy")
 async def redeploy(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
              user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
-    if app["status"] == "deploying" and panel.jobs.get(app.get("last_job") or "") and not panel.jobs.get(app["last_job"]).done:
+    if _deploying(panel, app):
         return toast(t("msg.deploy_running"), "warn", status=409)
     job = start_deploy(panel, app)
     return redirect(request, f"/apps/{app['id']}?job={job.id}")
@@ -840,9 +887,13 @@ async def redeploy(request: Request, app: dict = Depends(_app), panel: Panel = D
 @router.post("/apps/{app_id}/rollback")
 async def rollback(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
              user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
-    spec, _ = deploy.load(panel, app)
+    spec, options = deploy.load(panel, app)
     spec = env_groups.effective(panel, app["id"], spec)
     node = panel.node(app["node_id"])
+    try:
+        spec = app_vpn.effective(panel, node, spec, options)
+    except JobFailed as exc:
+        return toast(str(exc), "err", status=400)
 
     async def work(job: Job) -> Any:
         client = panel.node_client(node)
@@ -939,6 +990,10 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
     try:
         spec, options = spec_from_form(form, app["slug"], old_spec)
         options["auto_move"] = bool(old_options.get("auto_move")) and migrate.auto_capable(spec)
+        if "vpn" in old_options:  # osobny przełącznik na stronie aplikacji
+            options["vpn"] = old_options["vpn"]
+            if app_vpn.enabled(options) and not app_vpn.supported(spec):
+                raise ValueError(t("vpn.unsupported"))
         if not panel.db.setting("cloudflare_token"):  # pole DNS jest wtedy wyłączone i nie przychodzi z formularza
             options["dns"] = bool(old_options.get("dns"))
         if spec.endpoint != old_spec.endpoint:

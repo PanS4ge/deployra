@@ -132,6 +132,7 @@ class FakeAPI:
         self.image_labels: dict[str, dict] = {}
         self._files: dict[str, bytes] = {}
         self._exec_commands: dict[str, Any] = {}
+        self.wg_connected, self.vpn_ip = True, "203.0.113.50"  # tunel aplikacji: handshake i adres widoczny w internecie
         if demo:
             vpn = self.create_container("qmcgaw/gluetun:v3", name="vpn", host_config={})["Id"]
             self.start(vpn)
@@ -182,8 +183,15 @@ class FakeAPI:
     def create_host_config(self, **kwargs: Any) -> dict:
         return kwargs
 
+    def create_endpoint_config(self, **kwargs: Any) -> dict:
+        return kwargs
+
+    def create_networking_config(self, endpoints: dict) -> dict:
+        return endpoints
+
     def create_container(self, image: str, command: Any = None, name: str | None = None, environment: Any = None,
-                         labels: Any = None, ports: Any = None, host_config: Any = None, working_dir: str | None = None) -> dict:  # fmt: skip
+                         labels: Any = None, ports: Any = None, host_config: Any = None, working_dir: str | None = None,
+                         networking_config: Any = None) -> dict:  # fmt: skip
         if name and any(c["name"] == name for c in self.containers_.values()):  # jak w Dockerze: nazwy są unikalne
             raise _conflict(f'Conflict. The container name "/{name}" is already in use')
         cid = hashlib.sha256(f"{next(self._ids)}-{name}-{time.time()}".encode()).hexdigest()  # losowe jak w Dockerze
@@ -192,7 +200,7 @@ class FakeAPI:
         self.containers_[cid] = {
             "id": cid, "name": name or cid[:12], "image": image, "state": "created", "ports": bindings, "labels": labels or {},
             "env": environment, "host_config": host_config, "created": int(time.time()), "command": command, "working_dir": working_dir,
-            "oom": False, "restarts": 0,
+            "oom": False, "restarts": 0, "networking": networking_config,
         }  # fmt: skip
         return {"Id": cid}
 
@@ -350,6 +358,10 @@ class FakeAPI:
     def _exec_start_plain(self, exec_id: str) -> bytes:
         cmd = self._exec_commands.get(exec_id, [])
         cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
+        if cmd_str.startswith("wg show"):
+            return f"{'A' * 43}=\t{int(time.time()) if self.wg_connected else 0}\n".encode()
+        if cmd_str.startswith("wget "):
+            return f"{self.vpn_ip}\n".encode()
         if "TARGET" in cmd_str or "printf" in cmd_str:
             return b"dir\t0\tvar\ndir\t0\tetc\nfile\t120\tindex.html\nfile\t45\tconfig.json\n"
         return b"nginx: configuration file /etc/nginx/nginx.conf test is successful\n"

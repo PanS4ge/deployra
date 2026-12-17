@@ -25,7 +25,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.netstat import parse_listening
 from deployra_common.schemas import AppSpec, ContainerSpec, PortMap, VolumeMount, check_slug
 
-from . import compose, docker_svc, git_build, ports, runtime, static_sites
+from . import compose, docker_svc, git_build, ports, runtime, static_sites, vpn
 
 KEEP_BUILDS = 3
 
@@ -281,12 +281,35 @@ def _unpark(client: Any, job: Job, parked: dict, name: str) -> None:
         job.log(tr("node.adopt.restore_failed", error=exc))
 
 
+def _other_networks(info: dict | None, own: str | None) -> list[str]:
+    """Dodatkowe sieci, w których był poprzedni kontener (np. compose stack)."""
+    nets = ((info or {}).get("NetworkSettings") or {}).get("Networks") or {}
+    return [n for n in nets if n not in ("bridge", "host", "none", own)]
+
+
+def _launch(ctx: Any, job: Job, client: Any, spec: AppSpec, container: ContainerSpec, extra: list[str]) -> str:
+    """Uruchamia kontener aplikacji; z `spec.vpn` najpierw tunel, który przejmuje jej sieci i port hosta."""
+    if spec.vpn:
+        tunnel = vpn.start(ctx, job, client, spec.slug, spec.vpn, container.network or ctx.config.docker_network, extra, container.ports,
+                           container_name(spec.slug))  # fmt: skip
+        return docker_svc.run_container(client, container.model_copy(update={"network": f"container:{tunnel}", "ports": []}))
+    cid = docker_svc.run_container(client, container)
+    for name in extra:
+        try:
+            client.api.connect_container_to_network(cid, name)
+        except Exception:  # noqa: BLE001 — sieci mogło już nie być
+            pass
+    return cid
+
+
 def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: int | None, report: dict | None = None) -> str:
     """Zastępuje kontener aplikacji nowym. Poprzedni czeka zatrzymany obok; jeśli nowy nie wstanie (albo nie przejdzie
-    testu HTTP), wraca dokładnie poprzedni kontener — z jego portami, zmiennymi i wolumenami, nie odtworzony z ustawień."""
+    testu HTTP), wraca dokładnie poprzedni kontener — z jego portami, zmiennymi i wolumenami, nie odtworzony z ustawień.
+    Tak samo poprzedni tunel WireGuard, jeśli aplikacja go miała."""
     client = ctx.docker_for(spec.endpoint)
     name = container_name(spec.slug)
     existing = docker_svc.find_container(client, name)
+    old_tunnel = docker_svc.find_container(client, vpn.container_name(spec.slug))
     existing_info = None
     if existing:
         try:
@@ -305,36 +328,31 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
         except Exception:
             pass
 
-    parked = None
+    with_networks = client.api.inspect_container(old_tunnel["Id"]) if old_tunnel else existing_info  # z tunelem sieci trzyma on
+    parked = parked_tunnel = None
     if existing:
         job.log(tr("node.app.stopping_previous", image=client.api.inspect_container(existing["Id"])["Config"]["Image"]))
         parked = _park(client, name)
     cid = None
     try:
+        parked_tunnel = _park(client, vpn.container_name(spec.slug))  # trzyma port hosta, więc schodzi przed startem nowej wersji
         container_spec = _container_spec(ctx, spec, image, host_port, existing_info=existing_info)
         if host_port:
             job.log(tr("node.app.starting", name=name, image=image, host_port=host_port, port=container_spec.ports[0].container if container_spec.ports else spec.container_port))
         else:
             job.log(tr("node.app.starting_worker", name=name, image=image))
-        cid = docker_svc.run_container(client, container_spec)
-        # Podłącz dodatkowe sieci, w których był poprzedni kontener (np. compose stack)
-        if existing_info and not spec.network:
-            nets = list((existing_info.get("NetworkSettings") or {}).get("Networks", {}).keys())
-            for net_name in nets:
-                if net_name not in ("bridge", "host", "none", container_spec.network):
-                    try:
-                        client.api.connect_container_to_network(cid, net_name)
-                    except Exception:
-                        pass
+        extra = [] if spec.network else _other_networks(with_networks, container_spec.network)
+        cid = _launch(ctx, job, client, spec, container_spec, extra)
         if _wait_running(client, cid, ctx.wait_seconds):
             real = check_listen_port(ctx, job, client, cid, container_spec.ports[0].container if container_spec.ports else None)
             if real and container_spec.ports:  # zły port w ustawieniach — kontener od nowa, z portem, na którym aplikacja słucha
                 client.api.remove_container(cid, force=True)
                 cid = None
+                vpn.remove(client, spec.slug)
                 spec = spec.model_copy(update={"container_port": real})
                 container_spec = _container_spec(ctx, spec, image, host_port, existing_info=existing_info)
                 job.log(tr("node.app.starting", name=name, image=image, host_port=host_port, port=real))
-                cid = docker_svc.run_container(client, container_spec)
+                cid = _launch(ctx, job, client, spec, container_spec, extra)
                 if report is not None:
                     report["container_port"] = real
                 if not _wait_running(client, cid, ctx.wait_seconds):
@@ -344,6 +362,8 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
                     raise JobFailed(tr("node.app.failed"))
             if _verified(ctx, job, spec, client, cid, host_port):
                 job.log(tr("node.app.running"))
+                if parked_tunnel:
+                    client.api.remove_container(parked_tunnel["id"], force=True)
                 if parked:
                     client.api.remove_container(parked["id"], force=True)
                     if spec.cleanup and parked["image"] != image:
@@ -361,6 +381,14 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
                 client.api.remove_container(cid, force=True)
             except Exception:  # noqa: BLE001 — już go nie ma
                 pass
+        try:
+            vpn.remove(client, spec.slug)  # nowy tunel; poprzedni czeka pod inną nazwą
+        except Exception as exc:  # noqa: BLE001 — poprzednia wersja ma wrócić mimo wszystko
+            job.log(tr("node.adopt.restore_failed", error=exc))
+        if parked_tunnel:  # pierwszy, bo aplikacja korzysta z jego sieci
+            _unpark(client, job, parked_tunnel, vpn.container_name(spec.slug))
+            if parked_tunnel["running"]:
+                vpn.armed(client, parked_tunnel["id"])
         if parked:
             _unpark(client, job, parked, name)
         raise
@@ -561,7 +589,8 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
     previous = ctx.state.get("apps", {}).get(spec.slug, {})
     if previous.get("endpoint", "local") != spec.endpoint and previous.get("host_port"):
         raise JobFailed(tr("node.app.other_endpoint"))
-    base = {"kind": kind, "endpoint": spec.endpoint, "upstream_host": endpoint.ip if endpoint.kind == "lxc" else None}
+    base = {"kind": kind, "endpoint": spec.endpoint, "upstream_host": endpoint.ip if endpoint.kind == "lxc" else None,
+            "vpn": vpn.record(spec.vpn)}  # fmt: skip
     if spec.network:  # wolumeny konta z przydziałem znikają razem z aplikacją
         base["own_volumes"] = [v.source for v in spec.volumes if v.source.startswith(f"{spec.network}-{spec.slug}-")]
     if endpoint.kind == "lxc":
@@ -592,6 +621,9 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
     if internal:
         spec = spec.model_copy(update={"zero_downtime": False, "host_port": None})
         ports.release(ctx.state, spec.slug)
+    if spec.zero_downtime and (spec.vpn or previous.get("vpn")):  # dwa tunele z tym samym kluczem przerywałyby sobie połączenie
+        job.log(tr("node.vpn.no_handover"))
+        spec = spec.model_copy(update={"zero_downtime": False})
     if spec.zero_downtime and kind in ("image", "git", "runtime"):  # z portem (bez portu — wyżej)
         return _handover_deploy(ctx, job, spec, base, previous)
 
@@ -665,7 +697,7 @@ def rollback(ctx: Any, job: Job, slug: str, spec: AppSpec) -> dict:
     if info.get("kind") not in ("image", "git") or not previous:
         raise JobFailed(tr("node.app.no_previous"))
     cid = replace_container(ctx, job, spec, previous, info["host_port"])
-    return _record(ctx, slug, image=previous, previous_image=info.get("image"), container=cid)
+    return _record(ctx, slug, image=previous, previous_image=info.get("image"), container=cid, vpn=vpn.record(spec.vpn))
 
 
 def remove(ctx: Any, job: Job, slug: str, delete_data: bool) -> None:
@@ -690,6 +722,8 @@ def remove(ctx: Any, job: Job, slug: str, delete_data: bool) -> None:
     if leftover:
         client.api.remove_container(leftover["Id"], force=True, v=delete_data)
         job.log(tr("node.app.container_removed", name=next_name(slug)))
+    if client and vpn.remove(client, slug):
+        job.log(tr("node.app.container_removed", name=vpn.container_name(slug)))
     ports.release_spare(ctx.state, slug)
     if kind == "static" or (kind == "git" and info.get("host_port") == ctx.state.get("static_port")):
         static_sites.remove_site(ctx, slug, delete_files=delete_data)

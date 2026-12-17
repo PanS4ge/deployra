@@ -1,0 +1,48 @@
+{# Przełącznik „Internet przez WireGuard”. `current` — zapisane ustawienia, `live` — stan z węzła (None: nie wiadomo). #}
+{% set on = current.on | default(false) %}
+<div class="card-head"><h3><i class="bi bi-shield-lock"></i> {{ t("vpn.title") }}</h3><span class="spacer"></span>
+  {% if on and not busy %}
+  {% if live and live.online %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("vpn.online") }}</span>
+  {% elif live and live.active %}<span class="badge err">{{ t("vpn.offline") }}</span>
+  {% elif live %}<span class="badge warn">{{ t("vpn.not_applied") }}</span>
+  {% else %}<span class="badge">{{ t("common.no_data") }}</span>{% endif %}
+  {% endif %}
+</div>
+{% if busy %}<div hx-get="/apps/{{ app.id }}/vpn" hx-trigger="load delay:4s" hx-target="#app-vpn" hx-swap="innerHTML"></div>{% endif %}{# po wdrożeniu pokaże stan tunelu #}
+{% if not supported %}
+<div class="card-body small muted">{{ t("vpn.unsupported") }}</div>
+{% else %}
+{% set mode = current.mode or ("server" if servers else "file") %}
+<form class="card-body stack" hx-post="/apps/{{ app.id }}/vpn" hx-encoding="multipart/form-data" hx-swap="none" hx-confirm="{{ t('vpn.confirm', name=app.name) }}"
+      x-data="{ on: {{ 'true' if on else 'false' }}, mode: '{{ mode }}' }">
+  <label class="check"><input type="checkbox" name="on" value="1" x-model="on"><span class="sw"></span><span>{{ t("vpn.switch") }}</span></label>
+  {% if on and live and not busy %}
+  {% if live.online and live.ip %}<div class="small">{{ t("vpn.ip") }} <code>{{ live.ip }}</code></div>
+  {% elif live.online %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ t("vpn.no_internet") }}</div></div>
+  {% elif live.active %}<div class="callout err"><i class="bi bi-x-octagon"></i><div class="small">{{ t("vpn.offline_text", endpoint=live.endpoint) }}</div></div>
+  {% else %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ t("vpn.not_applied_text") }}</div></div>{% endif %}
+  {% endif %}
+  <div class="stack" x-show="on" {% if not on %}x-cloak{% endif %}>
+    <div class="seg">
+      <label><input type="radio" name="mode" value="server" x-model="mode"><span>{{ t("vpn.mode_server") }}</span></label>
+      <label><input type="radio" name="mode" value="file" x-model="mode"><span>{{ t("vpn.mode_file") }}</span></label>
+    </div>
+    <div class="stack" x-show="mode === 'server'" {% if mode != "server" %}x-cloak{% endif %}>
+      {% if servers %}
+      <select class="select" name="server_id" aria-label="{{ t('vpn.server') }}">
+        {% for s in servers %}<option value="{{ s.id }}" {{ "selected" if client and client.server_id == s.id }}>{{ s.name }} · {{ s.host }}</option>{% endfor %}
+      </select>
+      <div class="small muted">{{ t("vpn.server_hint") }}</div>
+      {% else %}<div class="small muted">{{ t("vpn.no_servers") }} <a href="/wireguard">WireGuard</a></div>{% endif %}
+    </div>
+    <div class="stack" x-show="mode === 'file'" {% if mode != "file" %}x-cloak{% endif %}>
+      {% if current.conf %}<div class="small">{{ t("vpn.conf_saved") }} <code>{{ current.conf.endpoint }}</code></div>{% endif %}
+      <input class="input" type="file" name="file" accept=".conf,text/plain" aria-label="{{ t('vpn.file') }}">
+      <details><summary class="small">{{ t("vpn.paste") }}</summary>
+        <textarea class="textarea mono" name="conf" rows="8" style="margin-top: 8px" spellcheck="false" autocomplete="off" aria-label="{{ t('vpn.paste') }}" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = 10.0.0.2/32&#10;&#10;[Peer]&#10;PublicKey = …&#10;Endpoint = vpn.example.com:51820"></textarea></details>
+    </div>
+    <div class="small muted">{{ t("vpn.hint") }}</div>
+  </div>
+  <div class="row" style="justify-content: flex-end"><button class="btn primary sm" {{ "disabled" if busy }}><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>
+</form>
+{% endif %}

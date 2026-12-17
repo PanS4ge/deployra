@@ -335,7 +335,7 @@ def ensure_network(client: Any, name: str) -> None:
 
 def run_container(client: Any, spec: ContainerSpec) -> str:
     """Tworzy i uruchamia kontener z bezpiecznej specyfikacji. Zwraca id."""
-    if spec.network:
+    if spec.network and not spec.network.startswith("container:"):
         ensure_network(client, spec.network)
     port_bindings: dict[str, Any] = {}
     exposed = []

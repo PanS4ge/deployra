@@ -18,7 +18,7 @@ from deployra_common.server import receive_verified_upload
 from ..context import Context, get_ctx
 from deployra_common.runtimes import KEEP_DIRS
 
-from ..services import adopt, apps, compose, inplace, sftp_users, static_sites, transfer
+from ..services import adopt, apps, compose, inplace, sftp_users, static_sites, transfer, vpn
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -91,6 +91,13 @@ def list_apps(ctx: Context = Depends(get_ctx)) -> dict:
 @router.post("/apps/deploy")
 async def deploy(spec: AppSpec, ctx: Context = Depends(get_ctx)) -> dict:
     return job_response(ctx.jobs.start("deploy", tr("node.job.deploy", name=spec.slug), lambda job: apps.deploy(ctx, job, spec)))
+
+
+@router.get("/apps/{slug}/vpn")
+def vpn_status(slug: str, ctx: Context = Depends(get_ctx)) -> dict:
+    """Tunel WireGuard aplikacji: czy działa i pod jakim IP widać ją w internecie."""
+    check_slug(slug)
+    return vpn.status(ctx, slug)
 
 
 @router.post("/apps/{slug}/handover/commit")

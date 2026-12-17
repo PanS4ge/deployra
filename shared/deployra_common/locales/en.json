@@ -108,6 +108,18 @@
     }
   },
   "node": {
+    "vpn": {
+      "building": "Building the WireGuard tunnel image (only the first time on this node)",
+      "starting": "Connecting the app to the WireGuard server {endpoint}",
+      "connected": "✔ The tunnel works. The app reaches the internet from {ip}",
+      "no_internet": "The WireGuard server answers, but there is no internet through it. Check that the server forwards traffic (NAT)",
+      "no_dns": "Cannot resolve the WireGuard server {host}. Check Endpoint in the .conf file",
+      "not_started": "The WireGuard tunnel container did not start (log above)",
+      "no_handshake": "The WireGuard server {endpoint} does not answer. Check that it is running, that its UDP port is open and that the keys in the .conf file are current",
+      "no_handover": "With WireGuard the app has a short break during a deploy: two versions cannot use one key at the same time",
+      "log_restart": "The WireGuard tunnel of {slug} was down, starting it",
+      "log_reattach": "Reattaching {slug} to its WireGuard tunnel"
+    },
     "adopt": {
       "already": "This container already is a Deployra app",
       "bad_spec": "The spec doesn't match the adopted app",
@@ -378,6 +390,11 @@
     }
   },
   "srv": {
+    "vpn": {
+      "bad_key": "Bad WireGuard key (check PrivateKey, PublicKey and PresharedKey)",
+      "ipv4_endpoint": "The WireGuard server endpoint must be an IPv4 address or a name",
+      "kind": "Internet through WireGuard works only for apps with a single container of their own (image, Git with a Dockerfile, files)"
+    },
     "auth": {
       "bad_signature": "invalid signature",
       "bad_ts": "invalid timestamp",

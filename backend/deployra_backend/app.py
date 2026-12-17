@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -40,10 +41,23 @@ async def ensure_sftp(ctx: Context) -> None:
         logger.error(tr("node.log.sftp_failed", error=exc))
 
 
+async def _keep_vpn(ctx: Context) -> None:
+    """Pilnuje tuneli WireGuard aplikacji (po restarcie serwera, padzie tunelu, zmianie IP serwera VPN)."""
+    from .services import vpn
+
+    while True:
+        await asyncio.sleep(vpn.INTERVAL)
+        try:
+            await asyncio.to_thread(vpn.keep_up, ctx)
+        except Exception as exc:  # noqa: BLE001 — pętla ma żyć tak długo jak węzeł
+            logger.warning(f"vpn: {exc}")
+
+
 def create_app(ctx: Context, *, start_services: bool = True, bind_host: str = "") -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         ctx.bind_host = bind_host
+        keeper = None
         if start_services:
             ctx.vitals.start()
             from .services import self_update, transfer
@@ -52,7 +66,10 @@ def create_app(ctx: Context, *, start_services: bool = True, bind_host: str = ""
             transfer.cleanup(ctx.config)  # paczki po przerwanych przenosinach
             if ctx.state.get("sftp_users"):  # asyncssh to ~20 MB RAM — ładujemy dopiero, gdy są konta
                 await ensure_sftp(ctx)
+            keeper = asyncio.create_task(_keep_vpn(ctx))
         yield
+        if keeper:
+            keeper.cancel()
         ctx.vitals.stop()
         if ctx.sftp:
             await ctx.sftp.stop()

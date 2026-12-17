@@ -108,6 +108,18 @@
     }
   },
   "node": {
+    "vpn": {
+      "building": "Buduję obraz tunelu WireGuard (tylko za pierwszym razem na tym węźle)",
+      "starting": "Łączę aplikację z serwerem WireGuard {endpoint}",
+      "connected": "✔ Tunel działa. Aplikacja wychodzi do internetu z adresu {ip}",
+      "no_internet": "Serwer WireGuard odpowiada, ale nie ma przez niego internetu. Sprawdź, czy serwer przepuszcza ruch dalej (NAT)",
+      "no_dns": "Nie znam adresu serwera WireGuard {host}. Sprawdź Endpoint w pliku .conf",
+      "not_started": "Kontener tunelu WireGuard nie wystartował (log wyżej)",
+      "no_handshake": "Serwer WireGuard {endpoint} nie odpowiada. Sprawdź, czy działa, czy port UDP jest otwarty i czy klucze w pliku .conf są aktualne",
+      "no_handover": "Z WireGuardem aplikacja ma krótką przerwę przy wdrożeniu: dwie wersje nie mogą korzystać z jednego klucza naraz",
+      "log_restart": "Tunel WireGuard aplikacji {slug} nie działał, uruchamiam go",
+      "log_reattach": "Podpinam aplikację {slug} do tunelu WireGuard na nowo"
+    },
     "adopt": {
       "already": "Ten kontener już jest aplikacją Deployry",
       "bad_spec": "Specyfikacja nie pasuje do przejmowanej aplikacji",
@@ -378,6 +390,11 @@
     }
   },
   "srv": {
+    "vpn": {
+      "bad_key": "Zły klucz WireGuard (sprawdź PrivateKey, PublicKey i PresharedKey)",
+      "ipv4_endpoint": "Endpoint serwera WireGuard musi być adresem IPv4 albo nazwą",
+      "kind": "Internet przez WireGuard działa tylko dla aplikacji z jednym własnym kontenerem (obraz, Git z Dockerfile, pliki)"
+    },
     "auth": {
       "bad_signature": "zły podpis",
       "bad_ts": "zły znacznik czasu",

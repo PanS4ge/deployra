@@ -14,7 +14,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import AppSpec
 
 from ..db import now
-from . import certs, dns, env_groups, proxy_state, relay
+from . import app_vpn, certs, dns, env_groups, proxy_state, relay
 from ..i18n import t
 
 
@@ -121,6 +121,7 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         raise JobFailed(t("guest.old_node", version="4.0.4"))
     if spec.internal and not node_since(node, INTERNAL_SINCE):  # starszy węzeł wystawiłby bazę na port
         raise JobFailed(t("guest.old_node", version="4.1.0"))
+    spec = app_vpn.effective(panel, node, spec, options)
     first = app["status"] == "new"
     panel.db.update("apps", app_id, status="deploying", last_job=job.id, last_error=None)
     inplace = None
@@ -142,6 +143,7 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
                 spec = env_groups.effective(panel, app_id, merged)
                 # stary kontener znika dopiero, gdy nowy działa (i odpowiada, jeśli aplikacja ma domenę)
                 spec = spec.model_copy(update={"refresh_image": refresh, "verify": bool(merged.domains), "cleanup": True})
+                spec = app_vpn.effective(panel, node, spec, options)
                 adopt_container = cid
         if first and not adopt_container and not inplace:  # ochrona przed przepełnieniem — ponowne wdrożenie już nie pyta (świadoma decyzja)
             from . import resources
@@ -153,6 +155,8 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
             from . import ram_balance
 
             spec = spec.model_copy(update={"memory_mb": ram_balance.start_limit(panel, node, app, spec.memory_mb)})
+        if inplace and spec.vpn:  # cudzy kontener zostaje przy swojej sieci — nie udajemy, że tunel działa
+            raise JobFailed(t("vpn.foreign", name=inplace["name"]))
         if inplace:
             from urllib.parse import quote
 
@@ -232,7 +236,7 @@ async def foreign_container(client: Any, app: dict) -> dict | None:
     if any(c.get("state") == "running" for c in owned):  # zatrzymana pozostałość po nieudanym wdrożeniu nie przesłania obcego
         return None
     found = [c for c in items if c not in owned and not c.get("app")
-             and _matches_foreign_container(c, slug, port, domains)]
+             and c.get("system") != "vpn" and _matches_foreign_container(c, slug, port, domains)]
     if not found:
         return None
     if len(found) > 1:
@@ -484,6 +488,7 @@ async def remove(panel: Any, job: Job, app_id: int, delete_data: bool) -> None:
         panel.db.delete("sites", app["site_id"])
         await _push(panel, job)
     await dns.remove_records(panel, -app_id)  # rekordy gry (bez hosta proxy) — zapisane pod ujemnym numerem aplikacji
+    await app_vpn.forget_app(panel, load(panel, app)[1])
     panel.db.delete("apps", app_id)
     panel.db.execute("DELETE FROM app_config_files WHERE app_id = ?", [app_id])
     from . import access, databases
