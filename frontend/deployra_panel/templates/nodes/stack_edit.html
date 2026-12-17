@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block crumbs %}<div class="crumbs"><a href="/nodes/{{ node.id }}">{{ node.name }}</a> / <a href="/nodes/{{ node.id }}/stacks{{ epq }}">{{ t("stacks.crumb") }}</a> /</div>{% endblock %}
 {% block content %}
-<form class="stack" hx-post="/nodes/{{ node.id }}/stacks/save{{ epq }}" hx-swap="none">
+<form class="stack" hx-post="/nodes/{{ node.id }}/stacks/save{{ epq }}" hx-swap="none" hx-encoding="multipart/form-data">
   <div class="card">
     <div class="card-body form-grid">
       <div class="field">
         <label>{{ t("stacks.name") }}</label>
-        <input class="input mono" name="name" value="{{ stack.name }}" {% if not new %}readonly{% endif %} required pattern="[a-z0-9][a-z0-9_-]*" placeholder="{{ t('stacks.name_placeholder') }}">
+        <input class="input mono" name="name" value="{{ stack.name }}" {% if not new %}readonly{% endif %} required pattern="[a-z0-9][a-z0-9_\-]*" placeholder="{{ t('stacks.name_placeholder') }}">
       </div>
       <div class="field" style="justify-content: flex-end">
         <label class="check"><input type="checkbox" name="pull" value="1"><span class="sw"></span><span>{{ t("stacks.pull_before") }}</span></label>
@@ -25,6 +25,13 @@
 {% endfor %}</textarea>
         <div class="hint small muted">{{ t("stacks.env_hint") }}</div>
       </div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-folder2-open"></i> {{ t("stacks.files_title") }}</h3></div>
+    <div class="card-body stack">
+      {% if files_since %}<div class="callout warn"><i class="bi bi-arrow-up-circle"></i><div class="small">{{ t("stacks.files_old_node", node=node.name, version=files_since) }}</div></div>
+      {% else %}{% include "partials/stack_files.html" %}{% endif %}
     </div>
   </div>
   <div class="row" style="justify-content: flex-end">

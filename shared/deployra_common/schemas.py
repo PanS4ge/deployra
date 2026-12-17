@@ -539,6 +539,7 @@ class ProxyState(BaseModel):
     access_lists: list[AccessList] = Field(default_factory=list)
     default_page: Literal["404", "deployra", "passthrough"] = "deployra"
     default_upstream: Upstream | None = None
+    default_html: str | None = Field(default=None, max_length=600_000)  # własna strona 404 (starsza bramka pokaże `default_page`)
     panel_auth: PanelAuth | None = None  # brak = panel nieosiągalny dla bramki; listy z logowaniem zamykają dostęp
 
 

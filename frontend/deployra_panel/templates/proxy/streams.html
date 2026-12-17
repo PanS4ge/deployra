@@ -43,6 +43,14 @@
   <table class="table">
     <thead><tr><th>{{ t("streams.gateway_port") }}</th><th>{{ t("proxy.target") }}</th><th>{{ t("streams.protocol") }}</th><th></th></tr></thead>
     <tbody>
+    {% if sftp_port %}
+      <tr>
+        <td class="mono">{{ sftp_port }}</td>
+        <td class="small"><i class="bi bi-folder-symlink"></i> {{ t("streams.sftp_entry") }}</td>
+        <td>TCP</td>
+        <td class="actions">{% if has(user, P.ALLOW_PROXY) %}<button class="btn icon sm ghost" hx-post="/proxy/sftp-entry/off" hx-swap="none" hx-confirm="{{ t('streams.sftp_off_confirm') }}" data-danger><i class="bi bi-trash"></i></button>{% endif %}</td>
+      </tr>
+    {% endif %}
     {% for s in streams %}
       <tr>
         <td class="name mono">:{{ s.listen_port }}</td>
@@ -50,7 +58,7 @@
         <td>{% if s.tcp %}<span class="badge">TCP</span>{% endif %} {% if s.udp %}<span class="badge">UDP</span>{% endif %}</td>
         <td class="actions">{% if has(user, P.ALLOW_PROXY) %}<button class="btn icon sm ghost" hx-post="/proxy/streams/{{ s.id }}/delete" hx-swap="none" hx-confirm="{{ t('streams.delete_confirm', port=s.listen_port) }}" data-danger><i class="bi bi-trash"></i></button>{% endif %}</td>
       </tr>
-    {% else %}<tr><td colspan="4" class="muted">{{ t("streams.empty") }}</td></tr>{% endfor %}
+    {% else %}{% if not sftp_port %}<tr><td colspan="4" class="muted">{{ t("streams.empty") }}</td></tr>{% endif %}{% endfor %}
     </tbody>
   </table>
   </div>

@@ -92,6 +92,15 @@ def test_default_page_passthrough_and_cosmic():
 
 
 
+def test_default_page_from_uploaded_file():
+    html = "<!doctype html><p>$host \"x\" } ;</p>"
+    files = nginx_driver.render(ProxyState(default_html=html), lambda cid: False, ipv6=False)
+    conf = files["http/00-default.conf"]
+    assert files["http/default-page.html"] == html and "$host \"x\"" not in conf  # treść nie miesza się z konfiguracją
+    assert "error_page 404 /__deployra_404.html;" in conf and "internal;" in conf and "return 404;" in conf
+    assert "alias /etc/nginx/deployra/http/default-page.html;" in conf
+
+
 def _fake_reloader(ctl_dir, verdict, stop):
     while not stop.is_set():
         for req in ctl_dir.glob("*.request"):

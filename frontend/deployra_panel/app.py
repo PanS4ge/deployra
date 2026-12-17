@@ -55,6 +55,9 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
         panel.db.execute("UPDATE scheduled_task_runs SET status = 'failed', output = ? WHERE status = 'running'", [i18n.t("tasks.cancelled")])
         await run_in_threadpool(updates.finish_pending, panel)
         await run_in_threadpool(notify.migrate_legacy_webhook, panel)
+        from .services import sftp_access
+
+        await sftp_access.boot(panel)
         panel.plugins.start(app)
         tasks = [asyncio.create_task(db_backups.loop(panel))]  # harmonogramy kopii baz (sprawdzenie co minutę)
         if panel.config.local_node:
@@ -78,6 +81,7 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
         yield
         for task in tasks:
             task.cancel()
+        await sftp_access.stop_gate(panel)
         await panel.aclose()
 
     app = FastAPI(title="Deployra", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)

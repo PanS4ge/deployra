@@ -203,6 +203,11 @@
     "share": "Udział"
   },
   "apps": {
+    "sftp_port_busy": "port {port} jest już zajęty na bramce — wybierz inny albo zwolnij go",
+    "sftp_gate_failed": "panel nie może otworzyć portu {port}: {error}",
+    "sftp_change_port": "Zmień publiczny port",
+    "sftp_change_port_hint": "Może być dowolny wolny port, który przepuszcza firewall bramki. Jest jeden dla wszystkich aplikacji i węzłów.",
+    "stack_files_old_node": "Ten węzeł jest za stary na wgrywanie plików do compose. Zaktualizuj go do wersji {version}.",
     "access_missing": "Nie ma takiej listy dostępu",
     "access_no_domain": "Aplikacja nie ma domeny — nie ma czego zabezpieczać",
     "actions": "Akcje",
@@ -422,7 +427,18 @@
     "sftp_login": "Login",
     "sftp_password": "Hasło",
     "sftp_password_once": "Pokazane tylko teraz — zapisz je w kliencie (FileZilla, WinSCP).",
-    "sftp_hint": "Połącz się przez SFTP (np. FileZilla: protokół SFTP) — widzisz tylko pliki tego projektu.",
+    "sftp_hint": "W FileZilli wklej te dane w pasku na górze i kliknij „Szybkie połączenie”. Widzisz tylko pliki tego projektu.",
+    "sftp_intro": "Dostęp do plików z FileZilli lub WinSCP, bez WireGuarda. Po kliknięciu dostaniesz gotowy adres, login i hasło.",
+    "sftp_password_hidden": "ukryte — zgubione? Kliknij „Nowe hasło”",
+    "sftp_private": "Ten adres działa tylko w sieci WireGuard albo lokalnej.",
+    "sftp_no_gateway": "Ten adres działa tylko w sieci WireGuard albo lokalnej. Żeby wystawić SFTP do internetu, podłącz bramkę z publicznym adresem.",
+    "sftp_make_public": "Włącz dostęp z internetu",
+    "sftp_ready": "Serwer SFTP odpowiada pod tym adresem.",
+    "sftp_silent_gateway": "Panel nie dostał odpowiedzi z {host}:{port}. Jeśli program też się nie połączy, otwórz port {port}/TCP w firewallu serwera bramki (także w panelu dostawcy, np. Oracle: Security List).",
+    "sftp_silent": "Panel nie dostał odpowiedzi z {host}:{port}. Jeśli program też się nie połączy, otwórz port {port}/TCP na węźle albo zmień port w zakładce SFTP węzła.",
+    "sftp_open_failed": "Konto działa, ale nie udało się otworzyć dostępu z internetu: {error}",
+    "files_browser": "Otwórz pliki w przeglądarce",
+    "files_browser_hint": "Bez hasła i programów.",
     "sftp_create": "Utwórz konto",
     "sftp_reset": "Nowe hasło",
     "sftp_reset_confirm": "Nadać nowe hasło? Stare przestanie działać.",
@@ -1572,6 +1588,12 @@
     "files_no_container": "Aplikacja nie ma teraz kontenera z plikami — uruchom ją albo wgraj pliki ZIP-em."
   },
   "settings": {
+    "default_page_old_gateway": "Zapisano, ale bramka {name} jest za stara na własną stronę i pokazuje domyślną. Zaktualizuj ją do {version}.",
+    "default_page_custom": "Własna strona (plik HTML)",
+    "default_page_custom_hint": "Jeden plik .html do 512 KB, ze stylami i obrazkami w środku. Pokazuje go sama bramka, bez osobnego kontenera.",
+    "default_page_uploaded": "Wgrana strona: {size}. Wybierz plik, żeby ją podmienić.",
+    "default_page_no_file": "Wybierz plik .html z własną stroną",
+    "default_page_bad_file": "Strona musi być plikiem HTML w UTF-8, do 512 KB",
     "acme_email": "E-mail do Let's Encrypt",
     "acme_staging": "Tryb testowy Let's Encrypt (staging)",
     "base_domain": "Domena bazowa aplikacji",
@@ -1670,6 +1692,7 @@
     "code_log": "Kod konfiguracji panelu: {code} — wpisz go na stronie /setup przy zakładaniu konta administratora"
   },
   "sftp": {
+    "shared_hint": "To wspólny adres SFTP Deployry dla wszystkich węzłów: login wybiera właściwy. Działa z hasłem; kluczem SSH zalogujesz się tylko bezpośrednio na węźle.",
     "account": "Konto SFTP",
     "chroot_hint": "Każde konto widzi tylko katalog swojej strony (chroot). Pliki są od razu serwowane przez nginx węzła.",
     "create_site_first": "najpierw utwórz stronę statyczną",
@@ -1678,7 +1701,7 @@
     "empty": "Brak kont.",
     "fingerprint": "Odcisk klucza",
     "how_to_connect": "Jak się połączyć",
-    "in_tunnel": "(w tunelu — z zewnątrz dodaj stream na bramce)",
+    "private_hint": "Adres działa tylko w sieci WireGuard albo lokalnej. Dostęp z internetu włączysz na stronie aplikacji, w karcie z plikami.",
     "keys": "Klucze",
     "login": "Login",
     "node_address": "adres węzła",
@@ -1742,6 +1765,14 @@
     "flow_node_addr": "węzeł"
   },
   "stacks": {
+    "files": "Wgraj pliki",
+    "files_title": "Pliki do compose",
+    "files_hint": "Kilka plików albo ZIP z folderami. Trafią obok compose.yml, więc użyjesz ich jako <code>build: .</code> albo <code>./conf:/etc/conf</code>. Pliki o tej samej nazwie zostaną nadpisane, reszta zostaje.",
+    "files_now": "Pliki na węźle: {count}",
+    "files_send": "Wgraj i wdróż",
+    "files_none": "Wybierz pliki do wgrania",
+    "files_bad_zip": "Nie udało się otworzyć ZIP-a — plik jest uszkodzony",
+    "files_old_node": "Węzeł {node} jest za stary na wgrywanie plików do compose. Zaktualizuj go do wersji {version}.",
     "app": "aplikacja",
     "crumb": "stacki",
     "ct_warning": "Stacki w CT: pliki compose leżą na hoście Proxmoxa, więc montowania ścieżek względnych (<code>./dane:/data</code>) nie zadziałają — używaj wolumenów nazwanych.",
@@ -1804,6 +1835,9 @@
     "dead": "padła"
   },
   "streams": {
+    "sftp_entry": "Wspólne SFTP Deployry (login wybiera węzeł)",
+    "sftp_off": "Wspólne SFTP wyłączone.",
+    "sftp_off_confirm": "Wyłączyć dostęp SFTP z internetu? Konta zostają.",
     "delete_confirm": "Usunąć stream :{port}?",
     "empty": "Brak streamów. Pamiętaj o otwarciu portu na firewallu VPS.",
     "gateway_port": "Port bramki",

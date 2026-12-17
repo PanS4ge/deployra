@@ -486,6 +486,7 @@
       "up_failed": "wg-quick up failed: {error}"
     },
     "host": {
+      "include": "a file pulled in by include/extends (the panel can't check it)",
       "path": "host path {path} gives access to the node's system",
       "network": "network “{network}” gives the container the node's network",
       "shared_network": "network “{network}” shares the network of another container",

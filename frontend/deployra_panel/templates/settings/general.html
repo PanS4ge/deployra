@@ -1,6 +1,6 @@
 {% extends "settings/_layout.html" %}
 {% block settings %}
-<form class="stack" hx-post="/settings" hx-swap="none">
+<form class="stack" hx-post="/settings" hx-swap="none" hx-encoding="multipart/form-data">
   <div class="card set-section">
     <div class="card-head"><h3><i class="bi bi-globe2"></i> {{ t("settings.section_domains") }}</h3></div>
     <div class="set-row">
@@ -47,19 +47,24 @@
   <div class="card set-section" x-data="{ mode: '{{ s.default_page or 'deployra' }}' }">
     <div class="card-head"><h3><i class="bi bi-signpost-split"></i> {{ t("settings.default_page") }}</h3></div>
     <div class="set-row">
-      <div class="set-label"><b>{{ t("settings.section_unknown_hosts") }}</b><div class="hint" x-show="mode === 'passthrough'" x-cloak>{{ t("settings.default_page_passthrough_hint") }}</div></div>
+      <div class="set-label"><b>{{ t("settings.section_unknown_hosts") }}</b><div class="hint" x-show="mode === 'passthrough'" x-cloak>{{ t("settings.default_page_passthrough_hint") }}</div><div class="hint" x-show="mode === 'custom'" x-cloak>{{ t("settings.default_page_custom_hint") }}</div></div>
       <div class="set-control">
         <select class="select" name="default_page" x-model="mode">
           <option value="deployra" {{ "selected" if s.default_page == "deployra" or not s.default_page }}>{{ t("settings.default_page_cosmic") }}</option>
           <option value="404" {{ "selected" if s.default_page == "404" }}>{{ t("settings.default_page_404") }}</option>
+          <option value="custom" {{ "selected" if s.default_page == "custom" }}>{{ t("settings.default_page_custom") }}</option>
           <option value="passthrough" {{ "selected" if s.default_page == "passthrough" }}>{{ t("settings.default_page_passthrough") }}</option>
         </select>
+        <div class="stack" style="gap: 6px" x-show="mode === 'custom'" x-cloak>
+          <input class="input" type="file" name="default_page_file" accept=".html,.htm" :disabled="mode !== 'custom'" aria-label="{{ t('settings.default_page_custom') }}">
+          {% if s.default_page_html %}<div class="small muted"><i class="bi bi-check-circle"></i> {{ t("settings.default_page_uploaded", size=s.default_page_html | length | bytes) }}</div>{% endif %}
+        </div>
         <select class="select" name="default_page_target" x-show="mode === 'passthrough'" x-cloak>
           <option value="">{{ t("settings.default_page_select_app") }}</option>
           {% if apps %}
           <optgroup label="{{ t('nav.apps') }}">
             {% for a in apps %}
-            <option value="app:{{ a.id }}" {{ "selected" if s.default_page_target == 'app:' ~ a.id }}>{{ a.name }} ({{ a.domains | join(', ') if a.domains else (':' ~ a.port if a.port else '') }})</option>
+            <option value="app:{{ a.id }}" {{ "selected" if s.default_page_target == 'app:' ~ a.id }}>{{ a.name }} ({{ a.domains | join(', ') if a.domains else (':' ~ a.host_port if a.host_port else '') }})</option>
             {% endfor %}
           </optgroup>
           {% endif %}

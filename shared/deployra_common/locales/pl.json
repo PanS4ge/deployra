@@ -486,6 +486,7 @@
       "up_failed": "wg-quick up nie powiodło się: {error}"
     },
     "host": {
+      "include": "plik dołączony przez include/extends (panel nie może go sprawdzić)",
       "path": "ścieżka hosta {path} daje dostęp do systemu węzła",
       "network": "sieć „{network}” daje kontenerowi sieć węzła",
       "shared_network": "sieć „{network}” współdzieli sieć z innym kontenerem",

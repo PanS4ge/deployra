@@ -1,0 +1,14 @@
+{# Pliki obok compose.yml. `stack_dir_files` — lista z węzła (przy edycji), `files_off` — warunek Alpine wyłączający pole. #}
+<div class="field">
+  <label><i class="bi bi-upload"></i> {{ t("stacks.files") }}</label>
+  <input class="input" type="file" name="stack_files" multiple {% if files_off %}:disabled="{{ files_off }}"{% endif %}>
+  <div class="hint">{{ t("stacks.files_hint") | safe }}</div>
+</div>
+{% if stack_dir_files and stack_dir_files.files %}
+<details class="small">
+  <summary style="cursor: pointer">{{ t("stacks.files_now", count=stack_dir_files.files | length ~ ("+" if stack_dir_files.more else "")) }}</summary>
+  <div class="mono" style="margin-top: 6px; max-height: 220px; overflow: auto; overflow-wrap: anywhere">
+    {% for f in stack_dir_files.files %}<div class="row between" style="gap: 10px"><span>{{ f.path }}</span><span class="muted">{{ f.size | bytes }}</span></div>{% endfor %}
+  </div>
+</details>
+{% endif %}

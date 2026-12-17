@@ -18,7 +18,7 @@ from deployra_common.server import receive_verified_upload
 from ..context import Context, get_ctx
 from deployra_common.runtimes import KEEP_DIRS
 
-from ..services import adopt, apps, compose, inplace, sftp_users, static_sites, transfer, vpn
+from ..services import adopt, apps, compose, inplace, sftp_users, stack_uploads, static_sites, transfer, vpn
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -74,6 +74,29 @@ async def remove_stack(name: str, volumes: bool = False, ep: str = "local", ctx:
     compose.check_name(name)
     _, root, env = _stack_target(ctx, ep)
     return job_response(ctx.jobs.start("stack", tr("node.job.stack_remove", name=name), lambda job: compose.remove(job, root, name, volumes, env)))
+
+
+@router.get("/stack-files/{name}")
+def list_stack_files(name: str, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
+    return stack_uploads.list_files(compose.stacks_root(ctx.config.stacks_dir, ep), name)
+
+
+@upload_router.post("/stack-files/{name}")
+async def upload_stack_files(name: str, request: Request, flatten: bool = False, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
+    """ZIP z plikami użytkownika do katalogu stacka (przed wdrożeniem albo do istniejącego)."""
+    compose.check_name(name)
+    _, root, _ = _stack_target(ctx, ep)
+    max_bytes = ctx.config.max_upload_mb * 1024 * 1024
+    with tempfile.TemporaryDirectory(dir=ctx.config.srv_dir) as tmp:
+        archive = Path(tmp) / "upload.zip"
+        await receive_verified_upload(request, str(archive), max_bytes)
+        try:
+            count = await asyncio.to_thread(stack_uploads.add_zip, root, name, archive, max_bytes * 4, flatten)
+        except JobFailed as exc:
+            raise HTTPException(400, str(exc)) from None
+        except Exception as exc:  # zipfile.BadZipFile itd.
+            raise HTTPException(400, tr("node.unpack_failed", error=exc)) from None
+    return {"files": count}
 
 
 # --- aplikacje -----------------------------------------------------------------

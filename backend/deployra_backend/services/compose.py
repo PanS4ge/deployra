@@ -18,6 +18,7 @@ _STACK_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 COMPOSE_FILE = "compose.yml"
 OVERRIDE_FILE = "deployra.override.yml"
 ENV_FILE = ".env"
+CHANGED_FILE = ".deployra-files"  # znacznik: od ostatniego startu doszły pliki użytkownika
 
 
 def check_name(name: str) -> str:
@@ -114,9 +115,16 @@ def stacks_root(base: Path, endpoint: str) -> Path:
 
 def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str, str] | None = None) -> None:
     stack_dir = stacks_dir / check_name(name)
-    if pull:
-        run_streaming(job, compose_cmd(stack_dir, name, "pull"), cwd=stack_dir, env=env)
-    run_streaming(job, compose_cmd(stack_dir, name, "up", "-d", "--remove-orphans"), cwd=stack_dir, env=env)
+    services = parse_compose((stack_dir / COMPOSE_FILE).read_text(encoding="utf-8"))["services"]
+    builds = any(isinstance(s, dict) and s.get("build") for s in services.values())
+    changed = stack_dir / CHANGED_FILE
+    extra = ["--build"] if builds else []
+    if changed.exists():  # zmieniony plik konfiguracji kontener czyta dopiero po utworzeniu od nowa
+        extra.append("--force-recreate")
+    if pull:  # obrazu budowanego z plików stacka nie ma w żadnym rejestrze
+        run_streaming(job, compose_cmd(stack_dir, name, "pull", *(["--ignore-buildable"] if builds else [])), cwd=stack_dir, env=env)
+    run_streaming(job, compose_cmd(stack_dir, name, "up", "-d", "--remove-orphans", *extra), cwd=stack_dir, env=env)
+    changed.unlink(missing_ok=True)
 
 
 def action(job: Job, stacks_dir: Path, name: str, verb: str, env: dict[str, str] | None = None) -> None:

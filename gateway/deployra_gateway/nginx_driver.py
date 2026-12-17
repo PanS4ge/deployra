@@ -395,8 +395,20 @@ def render_stream(stream: Stream, ipv6: bool, bans: list[str] = ()) -> str:
     return "\n\n".join(out) + "\n"
 
 
-def render_default(ipv6: bool, page: str, root: str = ROOT, default_upstream: Upstream | None = None, quic: bool = False) -> str:
-    if page == "passthrough" and default_upstream:
+CUSTOM_FILE, CUSTOM_URI = "http/default-page.html", "/__deployra_404.html"  # własna strona dla nieznanych hostów
+
+
+def render_default(ipv6: bool, page: str, root: str = ROOT, default_upstream: Upstream | None = None, quic: bool = False,
+                   custom: bool = False) -> str:  # fmt: skip
+    extra = ""
+    if custom:  # treść w osobnym pliku: w `return` nginx podstawiałby zmienne ze znaków $
+        body = "return 404;"
+        extra = (
+            f"\n    error_page 404 {CUSTOM_URI};\n    location = {CUSTOM_URI} {{\n        internal;\n        types {{ }}\n"
+            f'        default_type "text/html; charset=utf-8";\n        add_header Cache-Control "no-store" always;\n'
+            f"        alias {root}/{CUSTOM_FILE};\n    }}"
+        )
+    elif page == "passthrough" and default_upstream:
         target_url = _upstream_url(default_upstream)
         body = (
             f"include {root}/snippets/proxy.conf;\n"
@@ -413,7 +425,7 @@ def render_default(ipv6: bool, page: str, root: str = ROOT, default_upstream: Up
     https += ["server_name _;", "ssl_reject_handshake on;"]
     return (
         "# Deployra: serwer domyślny\n"
-        "server {\n" + _ind("\n".join(http)) + f"\n    location / {{\n        {body}\n    }}\n}}\n\n"
+        "server {\n" + _ind("\n".join(http)) + f"{extra}\n    location / {{\n        {body}\n    }}\n}}\n\n"
         "server {\n" + _ind("\n".join(https)) + "\n}\n"
     )
 
@@ -427,8 +439,10 @@ def render(
     quic = http3 and any(s.enabled and s.http3 and s.cert_id is not None and cert_ready(s.cert_id) for s in state.sites)
     files: dict[str, str] = {
         "http/00-bans.conf": render_bans(list(bans)),
-        "http/00-default.conf": render_default(ipv6, state.default_page, root, state.default_upstream, quic=quic),
+        "http/00-default.conf": render_default(ipv6, state.default_page, root, state.default_upstream, quic=quic, custom=bool(state.default_html)),
     }
+    if state.default_html:
+        files[CUSTOM_FILE] = state.default_html
     for site in state.sites:
         if not site.enabled:
             continue

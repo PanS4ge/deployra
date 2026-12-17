@@ -24,7 +24,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst
+from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst, sftp_access, stack_files
 from ..web import host_access_denied, redirect, render, templates, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -399,6 +399,8 @@ async def create_app(request: Request, panel: Panel = Depends(get_panel), user: 
         upload = await _save_upload(panel, form.get("file")) if spec.source.kind in ("static", "runtime") else None
         if upload:  # pliki trafiają na węzeł przed pierwszym wdrożeniem — zamiast plików startowych
             await _publish(panel, node, spec.slug, upload)
+        if spec.source.kind == "compose":
+            await stack_files.send(panel, node, spec.slug, stack_files.chosen(form), spec.source.compose or "", spec.endpoint)
         app_id = deploy.create_app_row(panel, name or slug, node["id"], spec, options)
         env_groups.set_attached(panel, app_id, group_ids)
     except (ValidationError, ValueError) as exc:
@@ -939,6 +941,37 @@ async def upload(request: Request, file: UploadFile, app: dict = Depends(_app), 
     return toast(t("msg.published_files", count=count))
 
 
+@router.get("/apps/{app_id}/stack-files")
+async def stack_files_card(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                           user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    """Karta plików aplikacji compose (ładowana osobno — lista przychodzi z węzła)."""
+    spec, _ = deploy.load(panel, app)
+    node = panel.node(app["node_id"])
+    return render(request, "apps/_stack_files.html", app=app, files_since=None if stack_files.supported(node) else stack_files.since_text(),
+                  stack_dir_files=await stack_files.listing(panel, node, app["slug"], spec.endpoint))
+
+
+@router.post("/apps/{app_id}/stack-files")
+async def stack_files_upload(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                             user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    if app["kind"] != "compose":
+        return toast(t("msg.upload_static_only"), "err", status=400)
+    spec, _ = deploy.load(panel, app)
+    if denied := host_access_denied(user, _host_problems(spec)):  # compose z `include` wciągnąłby wgrany plik bez kontroli
+        return denied
+    try:
+        count = await stack_files.send(panel, panel.node(app["node_id"]), app["slug"], stack_files.chosen(await request.form()),
+                                       spec.source.compose or "", spec.endpoint)  # fmt: skip
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+    except RemoteError as exc:
+        return toast(str(exc.detail), "err", status=400)
+    if not count:
+        return toast(t("stacks.files_none"), "err", status=400)
+    job = start_deploy(panel, app)
+    return redirect(request, f"/apps/{app['id']}?job={job.id}", t("msg.published_redeploy", count=count))
+
+
 @router.post("/apps/env-editor")
 async def env_editor(request: Request):
     """Edytor zmiennych bez zapisu: dodanie / usunięcie wiersza albo przejście między polami a plikiem .env."""
@@ -1216,7 +1249,7 @@ def _sftp_login(app: dict) -> str:
     return re.sub(r"[^a-z0-9_.-]", "-", app["slug"].lower())[:32]
 
 
-async def _sftp_card(request: Request, panel: Panel, app: dict, password: str | None = None):
+async def _sftp_card(request: Request, panel: Panel, app: dict, password: str | None = None, warning: str | None = None):
     node = panel.node(app["node_id"]) or {}
     info, error = None, None
     try:
@@ -1225,8 +1258,19 @@ async def _sftp_card(request: Request, panel: Panel, app: dict, password: str | 
         error = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
     login = _sftp_login(app)
     account = next((u for u in (info or {}).get("users", []) if u["username"] == login), None)
-    host = node.get("proxy_address") or (httpx.URL(node.get("api_url") or "http://?").host)
-    return render(request, "apps/_sftp.html", app=app, info=info, error=error, login=login, account=account, host=host, password=password)
+    addr = sftp_access.address(panel, node, info["port"]) if info and info.get("enabled") else None
+    answers = await sftp_access.responds(addr["host"], addr["port"]) if account and addr and addr["public"] else None
+    return render(request, "apps/_sftp.html", app=app, info=info, error=error, login=login, account=account, addr=addr, answers=answers,
+                  password=password, warning=warning)
+
+
+async def _sftp_open(panel: Panel, port: int | None = None) -> str | None:
+    """Włącza wspólne wejście SFTP (albo zmienia jego port); zwraca tekst problemu albo None."""
+    try:
+        await sftp_access.open_entry(panel, port)
+    except Exception as exc:  # noqa: BLE001 — konto już działa, więc karta ma pokazać hasło i powód
+        return str(getattr(exc, "detail", None) or exc or type(exc).__name__)
+    return None
 
 
 @router.get("/apps/{app_id}/sftp")
@@ -1244,7 +1288,17 @@ async def sftp_password(request: Request, app: dict = Depends(_app), panel: Pane
         await panel.node_client(panel.node(app["node_id"])).put(f"/api/sftp/{_sftp_login(app)}", json={"slug": app["slug"], "password": password})
     except Exception as exc:  # noqa: BLE001
         return toast(t("apps.sftp_failed", error=getattr(exc, "detail", None) or exc), "err", status=400)
-    return await _sftp_card(request, panel, app, password)
+    sftp_access.forget(panel)
+    needs = sftp_access.address(panel, panel.node(app["node_id"]), 0)["can_open"] and has(user, Permission.ALLOW_PROXY)
+    warning = await _sftp_open(panel) if needs else None
+    return await _sftp_card(request, panel, app, password, warning)
+
+
+@router.post("/apps/{app_id}/sftp/public")
+async def sftp_public(request: Request, port: int | None = Form(None), app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                      user: dict = Depends(require(Permission.ALLOW_PROXY))):  # fmt: skip
+    """Dostęp z internetu dla istniejącego konta albo zmiana publicznego portu SFTP (wspólnego dla wszystkich węzłów)."""
+    return await _sftp_card(request, panel, app, warning=await _sftp_open(panel, port))
 
 
 @router.post("/apps/{app_id}/sftp/delete")
@@ -1252,6 +1306,7 @@ async def sftp_delete(request: Request, app: dict = Depends(_app), panel: Panel 
                       user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
     try:
         await panel.node_client(panel.node(app["node_id"])).delete(f"/api/sftp/{_sftp_login(app)}")
+        sftp_access.forget(panel)
     except Exception as exc:  # noqa: BLE001
         return toast(t("apps.sftp_failed", error=getattr(exc, "detail", None) or exc), "err", status=400)
     return await _sftp_card(request, panel, app)

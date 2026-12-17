@@ -27,6 +27,7 @@ from ..web import redirect, render, toast
 router = APIRouter(dependencies=[Depends(current_user)])
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 GENERAL_KEYS = ("panel_domain", "base_domain", "acme_email", "default_page", "default_page_target", "gravatar_default", "image_prefix", "language")
+MAX_PAGE = 512 * 1024  # własna strona 404 jedzie na bramkę w każdym stanie proxy
 
 
 @router.get("/settings")
@@ -41,6 +42,18 @@ def general(request: Request, panel: Panel = Depends(get_panel), user: dict = De
 @router.post("/settings")
 async def save_general(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
     form = await request.form()
+    page = form.get("default_page_file")
+    if getattr(page, "filename", ""):
+        raw = await page.read(MAX_PAGE + 1)
+        try:
+            html = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            html = ""
+        if len(raw) > MAX_PAGE or not html.strip() or "\0" in html:
+            return toast(t("settings.default_page_bad_file"), "err", status=400)
+        panel.db.set_setting("default_page_html", html)
+    elif form.get("default_page") == "custom" and not panel.db.setting("default_page_html"):
+        return toast(t("settings.default_page_no_file"), "err", status=400)
     for key in GENERAL_KEYS:
         value = str(form.get(key) or "").strip()
         if key == "base_domain":
@@ -57,6 +70,8 @@ async def save_general(request: Request, panel: Panel = Depends(get_panel), user
     from ..services import proxy_state
 
     await proxy_state.push(panel)
+    if form.get("default_page") == "custom" and (old := await proxy_state.gateways_older_than(panel, (4, 3, 0))):
+        return toast(t("settings.default_page_old_gateway", name=", ".join(old), version="4.3.0"), "warn")
     return toast(t("msg.settings_saved"))
 
 

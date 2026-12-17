@@ -203,6 +203,11 @@
     "share": "Share"
   },
   "apps": {
+    "sftp_port_busy": "port {port} is already in use on the gateway — pick another one or free it",
+    "sftp_gate_failed": "the panel can't open port {port}: {error}",
+    "sftp_change_port": "Change the public port",
+    "sftp_change_port_hint": "Any free port that the gateway's firewall lets through. It is shared by all apps and nodes.",
+    "stack_files_old_node": "This node is too old for compose file uploads. Update it to version {version}.",
     "access_missing": "No such access list",
     "access_no_domain": "The app has no domain — nothing to protect",
     "actions": "Actions",
@@ -422,7 +427,18 @@
     "sftp_login": "Login",
     "sftp_password": "Password",
     "sftp_password_once": "Shown only now — save it in your client (FileZilla, WinSCP).",
-    "sftp_hint": "Connect over SFTP (e.g. FileZilla: SFTP protocol) — you see only this project's files.",
+    "sftp_hint": "In FileZilla, paste these into the bar at the top and click Quickconnect. You see only this project's files.",
+    "sftp_intro": "File access from FileZilla or WinSCP, without WireGuard. One click gives you the address, login and password.",
+    "sftp_password_hidden": "hidden — lost it? Click “New password”",
+    "sftp_private": "This address works only inside the WireGuard or local network.",
+    "sftp_no_gateway": "This address works only inside the WireGuard or local network. To reach SFTP from the internet, connect a gateway with a public address.",
+    "sftp_make_public": "Allow access from the internet",
+    "sftp_ready": "The SFTP server responds at this address.",
+    "sftp_silent_gateway": "The panel got no answer from {host}:{port}. If your client can't connect either, open port {port}/TCP in the gateway server's firewall (also at your provider, e.g. Oracle: Security List).",
+    "sftp_silent": "The panel got no answer from {host}:{port}. If your client can't connect either, open port {port}/TCP on the node or change the port in the node's SFTP tab.",
+    "sftp_open_failed": "The account works, but access from the internet could not be opened: {error}",
+    "files_browser": "Open files in the browser",
+    "files_browser_hint": "No password or extra software.",
     "sftp_create": "Create account",
     "sftp_reset": "New password",
     "sftp_reset_confirm": "Set a new password? The old one stops working.",
@@ -1572,6 +1588,12 @@
     "files_no_container": "The app has no container with files right now — start it or upload a ZIP."
   },
   "settings": {
+    "default_page_old_gateway": "Saved, but gateway {name} is too old for your own page and shows the default one. Update it to {version}.",
+    "default_page_custom": "Your own page (HTML file)",
+    "default_page_custom_hint": "One .html file up to 512 KB, with styles and images inside. The gateway serves it itself, without a separate container.",
+    "default_page_uploaded": "Uploaded page: {size}. Choose a file to replace it.",
+    "default_page_no_file": "Choose an .html file with your page",
+    "default_page_bad_file": "The page must be an HTML file in UTF-8, up to 512 KB",
     "acme_email": "Email for Let's Encrypt",
     "acme_staging": "Let's Encrypt test mode (staging)",
     "base_domain": "Base domain for apps",
@@ -1670,6 +1692,7 @@
     "code_log": "Panel setup code: {code} — enter it on the /setup page when creating the administrator account"
   },
   "sftp": {
+    "shared_hint": "This is Deployra's shared SFTP address for all nodes: the login picks the right one. It works with a password; SSH keys work only directly on the node.",
     "account": "SFTP account",
     "chroot_hint": "Each account only sees its site's directory (chroot). Files are served by the node's nginx right away.",
     "create_site_first": "create a static site first",
@@ -1678,7 +1701,7 @@
     "empty": "No accounts.",
     "fingerprint": "Key fingerprint",
     "how_to_connect": "How to connect",
-    "in_tunnel": "(in the tunnel — add a stream on the gateway for outside access)",
+    "private_hint": "This address works only inside the WireGuard or local network. Turn on internet access on the app page, in the files card.",
     "keys": "Keys",
     "login": "Username",
     "node_address": "node address",
@@ -1742,6 +1765,14 @@
     "flow_node_addr": "node"
   },
   "stacks": {
+    "files": "Upload files",
+    "files_title": "Compose files",
+    "files_hint": "Several files, or a ZIP with folders. They land next to compose.yml, so you can use them as <code>build: .</code> or <code>./conf:/etc/conf</code>. Files with the same name are overwritten, the rest stay.",
+    "files_now": "Files on the node: {count}",
+    "files_send": "Upload and deploy",
+    "files_none": "Choose files to upload",
+    "files_bad_zip": "Could not open the ZIP — the file is damaged",
+    "files_old_node": "Node {node} is too old for compose file uploads. Update it to version {version}.",
     "app": "app",
     "crumb": "stacks",
     "ct_warning": "Stacks in a CT: compose files live on the Proxmox host, so relative path mounts (<code>./data:/data</code>) won't work — use named volumes.",
@@ -1804,6 +1835,9 @@
     "dead": "dead"
   },
   "streams": {
+    "sftp_entry": "Deployra's shared SFTP (the login picks the node)",
+    "sftp_off": "Shared SFTP is off.",
+    "sftp_off_confirm": "Turn off SFTP access from the internet? The accounts stay.",
     "delete_confirm": "Delete stream :{port}?",
     "empty": "No streams. Remember to open the port on the VPS firewall.",
     "gateway_port": "Gateway port",

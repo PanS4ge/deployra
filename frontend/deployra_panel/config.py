@@ -21,6 +21,7 @@ class Config:
     data_dir: Path = field(default_factory=lambda: Path(_env("DEPLOYRA_DATA", "./data")).resolve())
     host: str = field(default_factory=lambda: _env("DEPLOYRA_BIND", "127.0.0.1"))
     port: int = field(default_factory=lambda: int(_env("DEPLOYRA_PORT", "8080")))
+    sftp_port: int = field(default_factory=lambda: int(_env("DEPLOYRA_SFTP_PORT", "2022")))  # wspólne wejście SFTP (za bramką)
     db_url: str = field(default_factory=lambda: _env("DEPLOYRA_DB", ""))
     wg_mode: str = field(default_factory=lambda: _env("DEPLOYRA_WG", "auto"))  # auto | off
     wg_iface: str = field(default_factory=lambda: _env("DEPLOYRA_WG_IFACE", "wg0"))

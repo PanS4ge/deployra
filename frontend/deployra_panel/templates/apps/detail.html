@@ -122,6 +122,12 @@
     <div class="card-body small muted">…</div>
   </div>
   {% endif %}
+  {% if spec.source.kind == "compose" and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+  <div class="card" hx-get="/apps/{{ app.id }}/stack-files" hx-trigger="load" hx-swap="innerHTML">
+    <div class="card-head"><h3><i class="bi bi-folder2-open"></i> {{ t("stacks.files_title") }}</h3></div>
+    <div class="card-body small muted">…</div>
+  </div>
+  {% endif %}
   {% if spec.source.kind in ("static", "git", "runtime") %}
   <div class="card">
     <div class="card-head"><h3><i class="bi bi-file-earmark-zip"></i> {{ t("apps.site_files") }}</h3></div>

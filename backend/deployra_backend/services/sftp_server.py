@@ -7,6 +7,7 @@ exec i przekierowań portów.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,9 @@ from deployra_common.i18n import tr
 from deployra_common.passwords import verify_password
 from deployra_common.schemas import check_slug
 
+FAIL_DELAY = 1.0  # sekundy
+
+
 class _Server(asyncssh.SSHServer):
     def __init__(self, service: "SftpService") -> None:
         self.service = service
@@ -28,9 +32,13 @@ class _Server(asyncssh.SSHServer):
     def password_auth_supported(self) -> bool:
         return True
 
-    def validate_password(self, username: str, password: str) -> bool:
+    async def validate_password(self, username: str, password: str) -> bool:
+        """Serwer bywa wystawiony do internetu: hasła liczą się w wątku (nie blokują API węzła), a po złym jest pauza."""
         user = self.service.user(username)
-        return bool(user and verify_password(password, user.get("hash")))
+        if user and await asyncio.to_thread(verify_password, password, user.get("hash")):
+            return True
+        await asyncio.sleep(FAIL_DELAY)
+        return False
 
     def public_key_auth_supported(self) -> bool:
         return True
@@ -74,6 +82,7 @@ class SftpService:
             server_host_keys=[self._host_key()],
             sftp_factory=self._sftp_factory,
             allow_scp=False,
+            login_timeout=30,
             agent_forwarding=False,
             x11_forwarding=False,
             server_version="Deployra",

@@ -17,7 +17,7 @@ from ..db import now
 from ..i18n import t
 from ..deps import current_user, require
 from ..permissions import Permission, has
-from ..services import certs as certs_svc
+from ..services import certs as certs_svc, sftp_access
 from ..services import dns, proxy_state
 from ..web import redirect, render, toast
 
@@ -68,7 +68,7 @@ def proxy_index(request: Request):
 def streams(request: Request, panel: Panel = Depends(get_panel)):
     rows = panel.db.all("streams")
     nodes = {n["id"]: n for n in panel.db.all("nodes")}
-    return render(request, "proxy/streams.html", title=t("msg.title_streams"), tab="streams", streams=rows, nodes=nodes,
+    return render(request, "proxy/streams.html", title=t("msg.title_streams"), tab="streams", streams=rows, nodes=nodes, sftp_port=sftp_access.entry_port(panel),
                   node_list=list(nodes.values()))  # fmt: skip
 
 
@@ -506,6 +506,8 @@ async def save_stream(request: Request, panel: Panel = Depends(get_panel), user:
             raise ValueError(t("msg.port_reserved"))
         if not values["tcp"] and not values["udp"]:
             raise ValueError(t("msg.pick_protocol"))
+        if values["listen_port"] == sftp_access.entry_port(panel):
+            raise ValueError(t("msg.port_used"))
         for other in panel.db.all("streams"):
             if other["id"] != stream_id and other["listen_port"] == values["listen_port"]:
                 raise ValueError(t("msg.port_used"))
@@ -514,6 +516,12 @@ async def save_stream(request: Request, panel: Panel = Depends(get_panel), user:
     _, result = await save_and_push(panel, "streams", stream_id, values)
     message, level = proxy_state.push_message(result)
     return redirect(request, "/proxy/streams", message, level)
+
+
+@router.post("/proxy/sftp-entry/off")
+async def sftp_entry_off(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    message, level = proxy_state.push_message(await sftp_access.close_entry(panel))
+    return redirect(request, "/proxy/streams", t("streams.sftp_off") + " " + message, level)
 
 
 @router.post("/proxy/streams/{stream_id}/delete")

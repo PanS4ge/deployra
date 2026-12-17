@@ -101,6 +101,9 @@ class FakeNodeSftp:
         self.users = [{"username": path.rsplit("/", 1)[1], "slug": json["slug"], "password": True, "keys": 0}]
         return {}
 
+    async def post(self, path, json=None, **kw):
+        return {}
+
     async def delete(self, path, **kw):
         self.users = []
         return {}
@@ -115,7 +118,7 @@ def test_project_sftp_card(admin, monkeypatch):
     node = FakeNodeSftp()
     monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
     card = admin.get(f"/apps/{app_id}/sftp").text
-    assert "135.181.211.5:40334" in card and "whytpy" in card
+    assert "135.181.211.5" not in card  # adres pojawia się razem z kontem
     created = admin.post(f"/apps/{app_id}/sftp").text
     path, body = node.puts[0]
     assert path == "/api/sftp/whytpy" and body["slug"] == "whytpy" and body["password"] in created
@@ -202,3 +205,119 @@ def test_openai_compatible_errors(panel: Panel, monkeypatch):
     assert result["error"] == ai_chat.t("ai.bad_key") and ai_chat.history(77) == []
     monkeypatch.setattr(ai_chat, "_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(500, json={"error": {"message": "boom"}})))
     assert "boom" in asyncio_run(ai_chat.ask(panel, user, "hej"))["error"]
+
+
+def _tunnel_app(panel: Panel, monkeypatch, gateway: str = "203.0.114.7") -> tuple[int, int, FakeNodeSftp, list]:
+    """Aplikacja na węźle widocznym tylko przez WireGuard + bramka; zwraca też listę wysyłek do bramki."""
+    from deployra_panel.services import proxy_state, sftp_access
+
+    panel.db.insert("gateway", name="vps", role="hub", status="active", public_host=gateway, api_url="http://gw:2751",
+                    secret=panel.sealer.seal(b"g" * 32), wg_enabled=1)  # fmt: skip
+    node_id = panel.db.insert("nodes", name="dom", transport="direct", status="paired", api_url="http://10.8.0.32:2750",
+                              proxy_address="10.8.0.32", secret=panel.sealer.seal(b"n" * 32))  # fmt: skip
+    spec = AppSpec(slug="scout", source=AppSource(kind="runtime", runtime="node-script"), container_port=8080)
+    app_id = deploy.create_app_row(panel, "scout", node_id, spec, {})
+    node, pushes = FakeNodeSftp(), []
+
+    async def push(p):
+        pushes.append(proxy_state.build_state(p).streams)
+        return {"status": "applied"}
+
+    async def responds(host, port, timeout=4):
+        return False
+
+    async def free(gateway, port):
+        return False
+
+    monkeypatch.setattr(sftp_access, "port_busy", free)
+    monkeypatch.setattr(panel.config, "sftp_port", 0)  # dowolny wolny port w testach
+    monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
+    monkeypatch.setattr(proxy_state, "push", push)
+    monkeypatch.setattr(sftp_access, "responds", responds)
+    return app_id, node_id, node, pushes
+
+
+def test_sftp_behind_wireguard_uses_shared_entry(admin, monkeypatch):
+    panel = admin.app.state.panel
+    app_id, node_id, node, pushes = _tunnel_app(panel, monkeypatch)
+    assert "10.8.0.32" not in admin.get(f"/apps/{app_id}/sftp").text  # przed założeniem konta nie ma mylącego adresu
+    created = admin.post(f"/apps/{app_id}/sftp").text
+    assert "sftp://scout@203.0.114.7:22200/" in created and "10.8.0.32" not in created
+    assert "22200/TCP" in created  # bramka nie odpowiada: podpowiedź o firewallu
+    [stream] = pushes[-1]
+    assert (stream.listen_port, stream.upstream_host, stream.upstream_port) == (22200, "127.0.0.1", panel.sftp_gate.port)
+    assert "203.0.114.7" in admin.get(f"/nodes/{node_id}/sftp").text
+
+    count = len(pushes)
+    admin.post(f"/apps/{app_id}/sftp")  # nowe hasło nie rusza bramki
+    assert len(pushes) == count
+
+    admin.post(f"/apps/{app_id}/sftp/public", data={"port": 443})  # zarezerwowany: zostaje poprzedni
+    assert len(pushes) == count and pushes[-1][0].listen_port == 22200
+    admin.post(f"/apps/{app_id}/sftp/public", data={"port": 8022})
+    assert [s.listen_port for s in pushes[-1]] == [8022]
+    taken = admin.post("/proxy/streams/save", data={"listen_port": 8022, "upstream_host": "10.0.0.5", "upstream_port": 22, "tcp": "1"})
+    assert taken.status_code == 400 and panel.db.all("streams") == []
+
+    assert "/proxy/sftp-entry/off" in admin.get("/proxy/streams").text
+    admin.post("/proxy/sftp-entry/off")
+    assert pushes[-1] == [] and panel.sftp_gate is None
+
+
+def test_sftp_rejected_by_gateway_keeps_password(admin, monkeypatch):
+    from deployra_panel.services import proxy_state, sftp_access
+
+    panel = admin.app.state.panel
+    app_id, _, node, _ = _tunnel_app(panel, monkeypatch)
+    node.users = [{"username": "scout", "slug": "scout", "password": True, "keys": 0}]
+    assert f"/apps/{app_id}/sftp/public" in admin.get(f"/apps/{app_id}/sftp").text
+    accepted = proxy_state.push
+
+    async def rejected(p):
+        return {"status": "rejected", "message": "port zajęty"}
+
+    monkeypatch.setattr(proxy_state, "push", rejected)
+    page = admin.post(f"/apps/{app_id}/sftp").text
+    assert "port zajęty" in page and node.puts[-1][1]["password"] in page  # hasło nie ginie razem z błędem bramki
+    assert sftp_access.entry_port(panel) is None
+    monkeypatch.setattr(proxy_state, "push", accepted)
+    assert "203.0.114.7" in admin.post(f"/apps/{app_id}/sftp/public").text
+
+
+def test_sftp_refuses_port_used_on_gateway(admin, monkeypatch):
+    from deployra_panel.services import sftp_access
+
+    panel = admin.app.state.panel
+    app_id, _, _, pushes = _tunnel_app(panel, monkeypatch)
+
+    async def busy(gateway, port):
+        return port == 8080
+
+    monkeypatch.setattr(sftp_access, "port_busy", busy)
+    admin.post(f"/apps/{app_id}/sftp/public", data={"port": 8080})
+    assert pushes == [] and sftp_access.entry_port(panel) is None
+
+
+def test_sftp_without_public_gateway(admin, monkeypatch):
+    panel = admin.app.state.panel
+    app_id, _, _, pushes = _tunnel_app(panel, monkeypatch, gateway="10.8.0.1")
+    assert "10.8.0.32" in admin.post(f"/apps/{app_id}/sftp").text
+    assert pushes == [] and panel.db.all("streams") == []
+
+
+def test_sftp_responds_needs_ssh_banner():
+    import asyncio
+
+    from deployra_panel.services import sftp_access
+
+    async def check(banner: bytes) -> bool:
+        async def serve(reader, writer):
+            writer.write(banner)
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        async with server:
+            return await sftp_access.responds("127.0.0.1", server.sockets[0].getsockname()[1])
+
+    assert asyncio.run(check(b"SSH-2.0-Deployra\r\n")) is True
+    assert asyncio.run(check(b"")) is False

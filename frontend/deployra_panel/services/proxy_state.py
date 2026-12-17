@@ -106,8 +106,10 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
             )  # fmt: skip
         except ValidationError as exc:
             logger.warning(f"Stream #{row['id']} pominięty: {exc}")
-    from . import access_accounts
+    from . import access_accounts, sftp_access
 
+    if entry := sftp_access.entry_stream(panel, gateway_id):
+        streams.append(entry)
     acls = []
     for row in db.all("access_lists"):
         mode = access_accounts.mode_of(row)
@@ -131,8 +133,8 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
                 if app:
                     node = nodes.get(app.get("node_id"))
                     host = panel.node_upstream_host(node) if node else None
-                    if host and app.get("port"):
-                        default_upstream = Upstream(scheme="http", host=host, port=int(app["port"]), path="")
+                    if host and app.get("host_port"):
+                        default_upstream = Upstream(scheme="http", host=host, port=int(app["host_port"]), path="")
             elif default_target_raw.startswith("site:"):
                 site_id = int(default_target_raw.removeprefix("site:"))
                 site_row = db.get("sites", site_id)
@@ -157,6 +159,7 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
         access_lists=acls,
         default_page=default_page if default_page in ("404", "deployra", "passthrough") else "deployra",
         default_upstream=default_upstream,
+        default_html=(db.setting("default_page_html") or None) if default_page == "custom" else None,
         panel_auth=forward_auth.panel_auth(panel) if any(a.deployra_login for a in acls) else None,
     )
 
@@ -201,6 +204,22 @@ async def push(panel: Any) -> dict:
         except cloudflared.TunnelError as exc:
             result = {**result, "status": "pending", "ok": False, "message": f"Cloudflare Tunnel: {exc}"}
     return result
+
+
+async def gateways_older_than(panel: Any, since: tuple[int, int, int]) -> list[str]:
+    """Nazwy bramek w wersji starszej niż `since`; nieosiągalne pomija."""
+    from deployra_common.updates import parse_version
+
+    old = []
+    for gw in panel.gateways():
+        client = panel.client_for_gateway(gw) if gw.get("secret") else None
+        try:
+            version = parse_version((await client.get("/api/update", timeout=5)).get("version")) if client else None
+        except Exception:  # noqa: BLE001 — o nieosiągalnej bramce mówi już wynik wysyłki
+            continue
+        if version and tuple(version[:3]) < since:
+            old.append(gateway_label(gw))
+    return old
 
 
 def gateway_label(gw: dict) -> str:

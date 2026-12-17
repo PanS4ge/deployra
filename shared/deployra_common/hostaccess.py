@@ -27,6 +27,8 @@ def _norm(path: str) -> str:
 
 def host_path_problem(source: str, read_only: bool = False) -> str | None:
     """Ścieżka hosta, która daje dostęp do systemu (sama w sobie albo przez to, co zawiera); None = bezpieczna."""
+    if ".." in (source or "").split("/") and not source.strip().startswith("/"):
+        return tr("srv.host.path", path=source.strip())  # względna, ale wychodzi z katalogu stacka
     if not source or not source.strip().startswith("/"):
         return None  # nazwany wolumen albo ścieżka względna stacka
     path = _norm(source)
@@ -75,10 +77,14 @@ def compose_problems(text: str) -> list[str]:
     if not isinstance(data, dict):
         return []
     out: list[str] = []
+    if data.get("include"):  # dołączonego pliku (wgranego albo z sieci) ta kontrola nie widzi
+        out.append(tr("srv.host.include"))
     services = data.get("services") if isinstance(data.get("services"), dict) else {}
     for name, svc in services.items():
         if not isinstance(svc, dict):
             continue
+        if isinstance(svc.get("extends"), dict) and svc["extends"].get("file"):
+            out.append(f"{name}: {tr('srv.host.include')}")
         if svc.get("privileged"):
             out.append(tr("srv.host.privileged", service=name))
         for key in ("network_mode", "pid", "ipc", "userns_mode", "uts", "cgroup"):

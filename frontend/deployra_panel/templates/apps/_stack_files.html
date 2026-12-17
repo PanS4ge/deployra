@@ -1,0 +1,10 @@
+<div class="card-head"><h3><i class="bi bi-folder2-open"></i> {{ t("stacks.files_title") }}</h3></div>
+<div class="card-body stack">
+  {% if files_since %}<div class="callout warn"><i class="bi bi-arrow-up-circle"></i><div class="small">{{ t("apps.stack_files_old_node", version=files_since) }}</div></div>
+  {% else %}
+  <form class="stack" hx-post="/apps/{{ app.id }}/stack-files" hx-encoding="multipart/form-data" hx-swap="none">
+    {% include "partials/stack_files.html" %}
+    <div class="row"><button class="btn primary"><span class="spin"></span><i class="bi bi-upload"></i> {{ t("stacks.files_send") }}</button></div>
+  </form>
+  {% endif %}
+</div>

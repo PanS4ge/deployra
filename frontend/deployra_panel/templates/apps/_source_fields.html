@@ -68,6 +68,7 @@
     <div class="field"><label>{{ t("apps.service_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="80" :disabled="kind !== 'compose'" :required="kind === 'compose'"></div>
   </div>
   <div class="hint small muted">{{ t("apps.compose_port_hint") }}</div>
+  {% if upload_field and not guest_wizard %}{% set files_off = "kind !== 'compose'" %}{% include "partials/stack_files.html" %}{% endif %}
 </div>
 <div class="stack" x-show="kind === 'git'" x-data="{ gstatic: {{ 'true' if src and src.git_static_dir else 'false' }} }">
   <div class="form-grid">

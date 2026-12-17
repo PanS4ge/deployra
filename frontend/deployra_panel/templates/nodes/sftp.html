@@ -12,10 +12,12 @@
     <div class="card-head"><h3><i class="bi bi-info-circle"></i> {{ t("sftp.how_to_connect") }}</h3></div>
     <div class="card-body stack small">
       <dl class="kv">
-        <dt>Host</dt><dd class="mono">{% set detected = (node.info or {}).get("ip") %}{% set up = panel.node_upstream_host(node) %}{{ (detected if (node.proxy_address == 'local' or not up or up == '127.0.0.1') and detected) or (request.url.hostname if (not up or up == '127.0.0.1') and request.url.hostname not in ('127.0.0.1', 'localhost') else up) or t("sftp.node_address") }}{% if node.transport == "tunnel" %} <span class="muted">{{ t("sftp.in_tunnel") }}</span>{% endif %}</dd>
-        <dt>Port</dt><dd class="mono">{{ data.port }}</dd>
+        <dt>Host</dt><dd class="mono">{{ addr.host if addr else t("sftp.node_address") }}</dd>
+        <dt>Port</dt><dd class="mono">{{ addr.port if addr else data.port }}</dd>
         <dt>{{ t("sftp.fingerprint") }}</dt><dd>{{ copy_pill(data.fingerprint or "—") }}</dd>
       </dl>
+      {% if addr and addr.shared %}<div class="dim">{{ t("sftp.shared_hint") }}</div>{% endif %}
+      {% if addr and not addr.public %}<div class="dim">{{ t("sftp.private_hint") }}</div>{% endif %}
       <div class="dim">{{ t("sftp.chroot_hint") }}</div>
       {% if has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
       <form class="row" style="margin-top: 10px; gap: 8px; align-items: flex-end" hx-post="/nodes/{{ node.id }}/sftp/port{{ epq }}" hx-swap="none">
