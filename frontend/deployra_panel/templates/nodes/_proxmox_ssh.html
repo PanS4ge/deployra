@@ -1,0 +1,29 @@
+{% if since %}
+<div class="small muted">{{ t("pve.old_node", version=since) }}</div>
+{% elif error %}
+<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ error }}</div></div>
+{% elif status.connected %}
+{% set c = status.connected %}
+<div class="row between" style="gap: 8px">
+  <div><span class="mono">root@{{ c.host }}{% if c.port != 22 %}:{{ c.port }}{% endif %}</span>
+    {% if c.error %}<span class="badge err">{{ t("pve.state_error") }}</span>{% else %}<span class="badge ok">{{ t("pve.state_ok") }}</span>{% endif %}</div>
+  <div class="row" style="gap: 8px">
+    <a class="btn sm" href="/nodes/{{ node.id }}/proxmox"><i class="bi bi-cpu"></i> {{ t("pve.open") }}</a>
+    <button class="btn sm danger" hx-post="/nodes/{{ node.id }}/proxmox/ssh/disconnect" hx-swap="none" hx-confirm="{{ t('pve.disconnect_confirm') }}"><span class="spin"></span>{{ t("pve.disconnect") }}</button>
+  </div>
+</div>
+{% if c.error %}<div class="callout err"><i class="bi bi-plug"></i><div class="small">{{ c.error }}</div></div>{% endif %}
+<div class="small muted" style="overflow-wrap: anywhere">{{ t("ssh.fingerprint") }}: <span class="mono">{{ c.fingerprint }}</span></div>
+{% else %}
+{% set command = "mkdir -p -m 700 ~/.ssh && echo '" ~ status.public_key ~ "' >> ~/.ssh/authorized_keys && ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" %}
+<div class="small">{{ t("pve.intro") }}</div>
+<div class="field"><label>1. {{ t("pve.step_key") }}</label>
+  <pre class="code-block" style="white-space: pre-wrap; overflow-wrap: anywhere">{{ command }}</pre>
+  <div class="row" style="justify-content: flex-end; margin-top: 6px"><button type="button" class="btn sm" data-copy="{{ command }}"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button></div></div>
+<form class="form-grid" hx-post="/nodes/{{ node.id }}/proxmox/ssh/hostkey" hx-target="#pve-hostkey" hx-swap="innerHTML">
+  <div class="field"><label>2. {{ t("pve.step_host") }}</label><input class="input mono" name="host" placeholder="192.168.1.10" required autocomplete="off" spellcheck="false"></div>
+  <div class="field"><label>{{ t("ssh.port") }}</label><input class="input" name="port" type="number" min="1" max="65535" value="22"></div>
+  <div class="full row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-plug"></i> {{ t("pve.check") }}</button></div>
+</form>
+<div id="pve-hostkey"></div>
+{% endif %}

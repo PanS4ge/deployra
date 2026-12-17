@@ -1,0 +1,6 @@
+<form class="stack" hx-post="/nodes/{{ node.id }}/proxmox/ssh/connect" hx-swap="none" hx-disabled-elt="find button">
+  <input type="hidden" name="host" value="{{ host }}"><input type="hidden" name="port" value="{{ port }}"><input type="hidden" name="fingerprint" value="{{ fingerprint }}">
+  <div class="small">3. {{ t("pve.step_compare") }}</div>
+  <div class="mono small" style="overflow-wrap: anywhere">{{ fingerprint }}</div>
+  <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("pve.accept") }}</button></div>
+</form>

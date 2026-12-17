@@ -138,6 +138,7 @@
       "crashed": "✖ Kontener nie wystartował. Ostatnie logi:",
       "endpoint_down": "⚠ Endpoint {endpoint} niedostępny (CT wyłączony?) — usuwam tylko zapis aplikacji",
       "failed": "aplikacja nie wystartowała",
+      "failed_kept": "Kontener został zatrzymany, ale go nie usuwam. Popraw pliki w „Pliki” i wdróż ponownie.",
       "no_logs": "(brak logów)",
       "no_previous": "brak poprzedniej wersji do przywrócenia",
       "old_build_removed": "Usunięto stary build {tags}",
@@ -311,7 +312,7 @@
       "not_file": "{path} nie jest plikiem",
       "bad_path": "Nieprawidłowa ścieżka",
       "protected": "Nie można usunąć katalogu systemowego {path}",
-      "stopped_only_mounts": "Kontener jest zatrzymany — dostępne są tylko podpięte foldery",
+      "stopped_only_mounts": "Kontener nie działa. Usuwać i zmieniać nazwy można teraz tylko w podpiętych folderach, a edycja i wgrywanie działają wszędzie",
       "read_only": "Folder {path} jest podpięty tylko do odczytu",
       "bad_name": "Nieprawidłowa nazwa — bez ukośników i znaków sterujących",
       "exists": "{name} już istnieje w tym katalogu",
@@ -387,6 +388,20 @@
       "restoring": "Nie udało się. Przywracam poprzedni kontener {name} (zatrzymany)",
       "failed": "{name} nie wstał",
       "done": "{name} znów korzysta z sieci kontenera {owner}"
+    },
+    "pve": {
+      "bad_host": "Zły adres Proxmoxa",
+      "bad_port": "Port SSH: 1–65535",
+      "not_configured": "Ten węzeł nie ma podłączonego Proxmoxa",
+      "is_proxmox": "Ten węzeł sam działa na Proxmoxie, więc SSH nie jest potrzebne",
+      "unreachable": "Brak połączenia SSH z {host}: {error}",
+      "timeout": "Proxmox nie odpowiedział na czas",
+      "denied": "Proxmox {host} odrzucił klucz węzła. Wklej na nim polecenie z kroku 1 i spróbuj ponownie",
+      "key_changed": "Klucz hosta {host} jest inny niż zaufany, więc połączenie zostało przerwane. Jeśli Proxmox był przeinstalowany, odłącz go i podłącz od nowa",
+      "key_mismatch": "Klucz hosta zmienił się w międzyczasie. Sprawdź go jeszcze raz",
+      "not_proxmox": "Na tym serwerze nie ma Proxmoxa (brak /etc/pve)",
+      "scan_failed": "Nie udało się odczytać listy z Proxmoxa: {error}",
+      "action_failed": "{command} nie powiodło się: {error}"
     }
   },
   "srv": {
@@ -428,6 +443,7 @@
       "bad_image": "nieprawidłowa nazwa obrazu",
       "bad_location_path": "nieprawidłowa ścieżka lokacji",
       "bad_name": "nieprawidłowa nazwa: {value}",
+      "bad_entry": "plik startowy: litery, cyfry, kropki, myślniki i ukośniki, bez spacji",
       "bad_runtime": "nieznane środowisko aplikacji",
       "bad_slug": "slug: małe litery, cyfry i myślniki (maks. 40 znaków)",
       "bad_target_path": "nieprawidłowa ścieżka docelowa",

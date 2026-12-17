@@ -215,6 +215,7 @@ class AppSource(BaseModel):
     runtime: str | None = None  # aplikacja z plików: id środowiska z `runtimes.RUNTIMES`
     start_command: str | None = Field(default=None, max_length=2000)  # zamiast domyślnego polecenia środowiska
     install_command: str | None = Field(default=None, max_length=2000)
+    entry: str | None = Field(default=None, max_length=200)  # plik startowy zamiast domyślnego z `Runtime.entry`
 
     @model_validator(mode="after")
     def _check(self) -> "AppSource":
@@ -223,10 +224,12 @@ class AppSource(BaseModel):
         if self.kind == "compose" and not self.compose:
             raise ValueError(tr("srv.schema.need_compose"))
         if self.kind == "runtime":
-            from .runtimes import RUNTIMES
+            from .runtimes import ENTRY_RE, RUNTIMES
 
             if self.runtime not in RUNTIMES:
                 raise ValueError(tr("srv.schema.bad_runtime"))
+            if self.entry and not ENTRY_RE.fullmatch(self.entry):
+                raise ValueError(tr("srv.schema.bad_entry"))
             for command in (self.start_command, self.install_command):
                 if command and chr(0) in command:
                     raise ValueError(tr("srv.schema.no_newlines"))

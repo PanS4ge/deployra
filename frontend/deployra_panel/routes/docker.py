@@ -775,6 +775,7 @@ async def container_files(request: Request, cid: str, path: str | None = None, n
     ctx = {
         "node": node, "cid": cid, "c_name": c_name, "ep": ep, "epa": _q(ep), "cur_path": cur, "crumbs": crumbs, "items": items,
         "error": data.get("error"), "mounts": mounts, "mode": data.get("mode", "container"), "running": data.get("running", True),
+        "can_modify": data.get("can_modify", True), "partial": bool(data.get("partial")),  # starszy węzeł tych pól nie zna
         "self_url": url(cur), "root_url": url("/"), "parent_url": url(parent) if parent else None,
         "fbase": files_base(node["id"], cid), "server": (FILES_VIEW.get() or {}).get("server"),
         "can_write": bool(FILES_VIEW.get()) or has(user, Permission.ALLOW_CONTAINER_FILES_WRITE),

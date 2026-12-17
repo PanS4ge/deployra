@@ -19,13 +19,16 @@ SOCKETS = ("run/docker.sock", "var/run/docker.sock")
 
 
 def _read_kv_conf(path: Path) -> dict[str, str]:
-    data: dict[str, str] = {}
     if not path.is_file():
-        return data
+        return {}
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        return parse_kv(path.read_text(encoding="utf-8", errors="replace"))
     except OSError:
-        return data
+        return {}
+
+
+def parse_kv(text: str) -> dict[str, str]:
+    data: dict[str, str] = {}
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -39,7 +42,10 @@ def _read_kv_conf(path: Path) -> dict[str, str]:
 
 
 def parse_lxc_conf(pve_dir: Path, vmid: int) -> dict[str, Any]:
-    raw = _read_kv_conf(pve_dir / f"{vmid}.conf")
+    return lxc_meta(_read_kv_conf(pve_dir / f"{vmid}.conf"), vmid)
+
+
+def lxc_meta(raw: dict[str, str], vmid: int) -> dict[str, Any]:
     ip = None
     net0 = raw.get("net0", "")
     for part in net0.split(","):
@@ -61,7 +67,10 @@ def parse_lxc_conf(pve_dir: Path, vmid: int) -> dict[str, Any]:
 
 
 def parse_qemu_conf(pve_qemu_dir: Path, vmid: int) -> dict[str, Any]:
-    raw = _read_kv_conf(pve_qemu_dir / f"{vmid}.conf")
+    return qemu_meta(_read_kv_conf(pve_qemu_dir / f"{vmid}.conf"), vmid)
+
+
+def qemu_meta(raw: dict[str, str], vmid: int) -> dict[str, Any]:
     cores = int(raw["cores"]) if raw.get("cores", "").isdigit() else 1
     sockets = int(raw["sockets"]) if raw.get("sockets", "").isdigit() else 1
     return {
@@ -175,19 +184,24 @@ def discover_proxmox_entities(
     return entities
 
 
-def execute_proxmox_action(kind: str, vmid: int, action: str) -> None:
-    """Uruchamia akcję na kontenerze LXC (pct) lub maszynie wirtualnej QEMU (qm)."""
+def action_command(kind: str, vmid: int, action: str) -> list[str]:
+    """Polecenie `pct`/`qm` dla dozwolonej akcji (to samo lokalnie i po SSH)."""
     if kind not in ("lxc", "qemu"):
         raise ValueError(f"Nieznany typ jednostki Proxmoxa: {kind}")
     if action not in ("start", "stop", "reboot", "shutdown"):
         raise ValueError(f"Nieobsługiwana akcja: {action}")
 
-    cmd_tool = "pct" if kind == "lxc" else "qm"
+    return ["pct" if kind == "lxc" else "qm", action, str(int(vmid))]
+
+
+def execute_proxmox_action(kind: str, vmid: int, action: str) -> None:
+    """Uruchamia akcję na kontenerze LXC (pct) lub maszynie wirtualnej QEMU (qm)."""
+    cmd = action_command(kind, vmid, action)
+    cmd_tool = cmd[0]
     bin_path = shutil.which(cmd_tool)
     if not bin_path:
         raise RuntimeError(f"Narzędzie {cmd_tool} nie jest dostępne na tym węźle")
 
-    cmd = [cmd_tool, action, str(vmid)]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         if res.returncode != 0:

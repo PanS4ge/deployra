@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from typing import Any
 from urllib.parse import urlencode, urlparse
 
 import websockets
@@ -65,6 +66,11 @@ async def relay_terminal(websocket: WebSocket, panel: Panel, session: dict, node
 
     await run_in_threadpool(audit.record, panel, "terminal", user=session, ip=websocket.client.host if websocket.client else "",
                             target=f"{node['name']}/{cid}", exec_user=user or None)  # fmt: skip
+    await bridge(websocket, client, path)
+
+
+async def bridge(websocket: WebSocket, client: Any, path: str) -> None:
+    """Przekazuje bajty i sterowanie między przyjętym WebSocketem przeglądarki a WebSocketem węzła."""
     try:
         async with websockets.connect(client.ws_url(path), additional_headers=client.ws_headers(path), max_size=None,
                                       open_timeout=15) as remote:  # fmt: skip

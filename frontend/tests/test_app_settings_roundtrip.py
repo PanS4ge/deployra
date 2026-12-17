@@ -17,6 +17,8 @@ class EditForm(HTMLParser):
         super().__init__(convert_charrefs=True)
         top = re.search(r"kind: '(\w+)', runtime: '([^']*)', rport: '([^']*)',\s*mem: '([^']*)'", html)
         self.ctx = dict(zip(("kind", "runtime", "rport", "mem"), top.groups()))
+        entry = re.search(r"mem: '[^']*', entry: (?:&#34;|\")([^&\"]*)", html)  # plik startowy (`x-model="entry"`)
+        self.ctx["entry"] = entry.group(1) if entry else ""
         found = re.search(r"gstatic: (true|false)", html)
         self.ctx["gstatic"] = bool(found and found.group(1) == "true")
         self.inside, self.textarea, self.data = False, None, {}

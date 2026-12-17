@@ -132,6 +132,7 @@ def _container_spec(
 
 
 PARKED_SUFFIX = "-previous"
+FAILED_SUFFIX = ".failed"  # kropki nie ma w żadnej nazwie aplikacji, więc nie pomyli się z inną
 LISTEN_WAIT = 15.0  # ile sekund czekać, aż aplikacja w kontenerze zacznie słuchać
 PREFERRED_PORTS = (80, 8080, 3000, 8000, 5000, 443)
 
@@ -281,6 +282,60 @@ def _unpark(client: Any, job: Job, parked: dict, name: str) -> None:
         job.log(tr("node.adopt.restore_failed", error=exc))
 
 
+def failed_name(slug: str) -> str:
+    """Kontener aplikacji, która jeszcze nigdy nie wstała. Zostaje zatrzymany, żeby dało się wejść w jego pliki i je poprawić;
+    osobna nazwa sprawia, że następne wdrożenie niczego z niego nie dziedziczy (polecenia, portu, wolumenów)."""
+    return container_name(slug) + FAILED_SUFFIX
+
+
+def drop_failed(client: Any, slug: str) -> None:
+    found = docker_svc.find_container(client, failed_name(slug))
+    if found:
+        client.api.remove_container(found["Id"], force=True)
+
+
+def _keep_failed(client: Any, job: Job, slug: str, cid: str) -> None:
+    """Kontener, który nie wstał, a nie ma poprzedniej wersji: zatrzymujemy go zamiast usuwać."""
+    try:
+        drop_failed(client, slug)  # po poprzedniej nieudanej próbie
+        client.api.stop(cid)
+        client.api.rename(cid, failed_name(slug))
+        job.log(tr("node.app.failed_kept"))
+    except Exception:  # noqa: BLE001 — nie udało się zachować, więc sprzątamy jak zwykle
+        try:
+            client.api.remove_container(cid, force=True)
+        except Exception:  # noqa: BLE001 — już go nie ma
+            pass
+
+
+def _settle_failed(client: Any, slug: str) -> None:
+    """Przed wdrożeniem: kontener naprawiony w plikach i uruchomiony ręcznie staje się zwykłą poprzednią wersją (wróci,
+    gdy nowa nie wstanie), a taki w pętli restartów zatrzymujemy, żeby nie trzymał portu."""
+    found = docker_svc.find_container(client, failed_name(slug))
+    if not found:
+        return
+    if found.get("State") == "running" and not docker_svc.find_container(client, container_name(slug)):
+        client.api.rename(found["Id"], container_name(slug))
+    elif found.get("State") in ("running", "restarting", "paused"):
+        client.api.stop(found["Id"])
+
+
+def _prepare_runtime(ctx: Any, job: Job, spec: AppSpec, client: Any) -> str:
+    """`runtime.prepare`; gdy instalacja zależności się nie uda, a aplikacja nie ma jeszcze kontenera, zostaje nieuruchomiony
+    kontener z jej plikami — bez niego nie dałoby się poprawić np. package.json w przeglądarce plików."""
+    try:
+        return runtime.prepare(ctx, job, spec, client)
+    except JobFailed:
+        if not any(docker_svc.find_container(client, name) for name in (container_name(spec.slug), failed_name(spec.slug))):
+            try:
+                box = _container_spec(ctx, spec, runtime.runtime_of(spec).run_image(), None, name=failed_name(spec.slug))
+                docker_svc.run_container(client, box, start=False)
+                job.log(tr("node.app.failed_kept"))
+            except Exception:  # noqa: BLE001 — np. obrazu jeszcze nie ma; pliki można wgrać ZIP-em
+                pass
+        raise
+
+
 def _other_networks(info: dict | None, own: str | None) -> list[str]:
     """Dodatkowe sieci, w których był poprzedni kontener (np. compose stack)."""
     nets = ((info or {}).get("NetworkSettings") or {}).get("Networks") or {}
@@ -375,8 +430,15 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
         logs = client.api.logs(cid, tail=40).decode(errors="replace")
         job.log(logs.rstrip() or tr("node.app.no_logs"))
         raise JobFailed(tr("node.app.failed"))
-    except BaseException:
-        if cid:
+    except BaseException as exc:
+        if not cid:  # kontener powstał, ale nie dał się uruchomić (np. nie ma takiego polecenia) — poprzedni czeka już pod inną nazwą
+            try:
+                cid = (docker_svc.find_container(client, name) or {}).get("Id")
+            except Exception:  # noqa: BLE001 — Docker nie odpowiada; poprzednia wersja i tak ma wrócić
+                pass
+        if cid and not parked and isinstance(exc, Exception):
+            _keep_failed(client, job, spec.slug, cid)
+        elif cid:
             try:
                 client.api.remove_container(cid, force=True)
             except Exception:  # noqa: BLE001 — już go nie ma
@@ -469,7 +531,7 @@ def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: di
     client = ctx.docker_for(spec.endpoint)
     endpoint = ctx.endpoints.get(spec.endpoint)
     if kind == "runtime":
-        image, extra = runtime.prepare(ctx, job, spec, client), {"runtime": spec.source.runtime}
+        image, extra = _prepare_runtime(ctx, job, spec, client), {"runtime": spec.source.runtime}
     elif kind == "image":
         image = docker_svc.pull_image(client, job, spec.source.image)
         extra = {"previous_image": previous.get("image")}
@@ -501,9 +563,12 @@ def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: di
         job.log(tr("node.app.health_running"))
     if not healthy:
         job.log(client.api.logs(cid, tail=40).decode(errors="replace").rstrip() or tr("node.app.no_logs"))
-        client.api.remove_container(cid, force=True)
+        if docker_svc.find_container(client, container_name(spec.slug)):
+            client.api.remove_container(cid, force=True)
+            job.log(tr("node.app.handover_kept"))
+        else:  # pierwsze wdrożenie — nie ma starej wersji
+            _keep_failed(client, job, spec.slug, cid)
         ports.release_spare(ctx.state, spec.slug)
-        job.log(tr("node.app.handover_kept"))
         raise JobFailed(tr("node.app.failed"))
 
     if kind == "git":
@@ -534,6 +599,7 @@ def commit_handover(ctx: Any, job: Job, slug: str) -> dict:
             client.api.remove_container(old["Id"], force=True)
             job.log(tr("node.app.container_removed", name=name))
         client.api.rename(record["container"], name)
+        drop_failed(client, slug)
         job.log(tr("node.app.handover_done", host_port=record["host_port"]))
         return {"host_port": record["host_port"]}
     finally:
@@ -576,7 +642,12 @@ def deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
     if not lock.acquire(blocking=False):
         raise JobFailed(tr("node.app.busy"))
     try:
-        return _deploy(ctx, job, spec)
+        client = ctx.docker_for(spec.endpoint)
+        _settle_failed(client, spec.slug)
+        result = _deploy(ctx, job, spec)
+        if not result.get("handover"):  # przy przełączaniu ruchu robi to `commit_handover`
+            drop_failed(client, spec.slug)
+        return result
     finally:
         lock.release()
 
@@ -613,7 +684,7 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
 
     if kind == "runtime" and not spec.container_port:  # proces w tle (bot, skrypt) — bez portu i domeny
         ports.release(ctx.state, spec.slug)
-        image = runtime.prepare(ctx, job, spec, client)
+        image = _prepare_runtime(ctx, job, spec, client)
         cid = replace_container(ctx, job, spec, image, None)
         return _record(ctx, spec.slug, **base, host_port=None, image=image, runtime=spec.source.runtime, container=cid)
 
@@ -635,7 +706,7 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
 
     report: dict = {}
     if kind == "runtime":
-        image = runtime.prepare(ctx, job, spec, client)
+        image = _prepare_runtime(ctx, job, spec, client)
         cid = replace_container(ctx, job, spec, image, host_port, report)
         return {**_record(ctx, spec.slug, **base, host_port=host_port, image=image, runtime=spec.source.runtime, container=cid),
                 **report}
@@ -718,10 +789,11 @@ def remove(ctx: Any, job: Job, slug: str, delete_data: bool) -> None:
     if existing:
         client.api.remove_container(existing["Id"], force=True, v=delete_data)
         job.log(tr("node.app.container_removed", name=container_name(slug)))
-    leftover = docker_svc.find_container(client, next_name(slug)) if client else None  # wdrożenie bez przestojów w toku
-    if leftover:
-        client.api.remove_container(leftover["Id"], force=True, v=delete_data)
-        job.log(tr("node.app.container_removed", name=next_name(slug)))
+    for name in (next_name(slug), failed_name(slug)) if client else ():  # wdrożenie bez przestojów w toku i takie, które nie wstało
+        leftover = docker_svc.find_container(client, name)
+        if leftover:
+            client.api.remove_container(leftover["Id"], force=True, v=delete_data)
+            job.log(tr("node.app.container_removed", name=name))
     if client and vpn.remove(client, slug):
         job.log(tr("node.app.container_removed", name=vpn.container_name(slug)))
     ports.release_spare(ctx.state, slug)

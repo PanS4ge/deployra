@@ -15,7 +15,7 @@
         step: {{ 3 if prefill and prefill.notes is defined else 1 }}, kind: '{{ prefill.kind if prefill else 'image' }}', name: {{ (prefill.name if prefill else '') | tojson | forceescape }}, slug: '', slugEdited: false, domains: '', domainsEdited: false,
         base: {{ base_domain | tojson | forceescape }}, node: '{{ node_id if node_id in nodes | map(attribute='id') else nodes[0].id }}', endpoint: '',
         eps: {{ node_eps | tojson | forceescape }}, pipeline: {{ pipeline | tojson | forceescape }},
-        runtime: 'php', rport: '', mem: '{{ prefill.memory_mb if prefill and prefill.memory_mb else '' }}', rts: {{ RUNTIME_META() | tojson | forceescape }},
+        runtime: 'php', rport: '', entry: '', mem:'{{ prefill.memory_mb if prefill and prefill.memory_mb else '' }}', rts: {{ RUNTIME_META() | tojson | forceescape }},
         cport: '{{ prefill.container_port if prefill and prefill.container_port else '' }}', hport: '{{ prefill.host_port or '' if prefill }}', httpsOn: true, image: {{ (prefill.source.image or '' if prefill else '') | tojson | forceescape }},
         names: {{ node_names | tojson | forceescape }}, pools: {{ node_pools | tojson | forceescape }},
         domainList() { return this.domains.split(/[\s,]+/).map(d => d.trim()).filter(Boolean); },
@@ -31,7 +31,7 @@
           const guess = this.kind === 'image' && /nginx|httpd|apache|php|caddy|wordpress/.test(this.image) ? '80' : '';
           if (input) { input.value = guess; } this.cport = guess;
         },
-        pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; this.mem = this.rts[id].memory || ''; },
+        pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; this.entry = ''; this.mem = this.rts[id].memory || ''; },
         get worker() { return this.kind === 'runtime' && !this.rport; },
         slugify(t) { return t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); },
         sync() { if (!this.slugEdited) this.slug = this.slugify(this.name); if (!this.domainsEdited && this.base && this.slug) this.domains = this.slug + '.' + this.base; },

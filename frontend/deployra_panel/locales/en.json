@@ -299,6 +299,8 @@
     "source_question": "Where does the app come from?",
     "ssh_key": "SSH key (deploy key, optional)",
     "start_command": "Start command",
+    "entry_file": "Startup file",
+    "entry_file_hint": "Leave empty to run the default file. A start command under “Commands” takes precedence.",
     "static_dir": "Directory with the site files",
     "static_dir_placeholder": "public or .",
     "static_hint": "After creating it, upload files as a ZIP or via SFTP. All sites on the node are served by a single lightweight <code>nginx:alpine</code>.",
@@ -697,6 +699,9 @@
     "bad_port": "Port must be between 1 and 65535",
     "mounted": "Mounted folders",
     "files_mounts_only": "The container is stopped — mounted folders are available.",
+    "files_offline": "The container isn't running right now, but you can open, edit and upload files. Afterwards start it or deploy the app again.",
+    "files_offline_limit": "Deleting and renaming work only in mounted folders right now.",
+    "files_partial": "This folder is very large, so the list is incomplete. Start the container to see everything.",
     "parent_dir": "Parent directory",
     "refresh": "Refresh",
     "size": "Size",
@@ -3630,5 +3635,24 @@
     "old_node": "The node {node} does not support this yet. Update it to version {version}.",
     "foreign": "The container {name} was not created by Deployra, so its internet cannot go through WireGuard",
     "no_permission": "You do not have access to the WireGuard server. Use a .conf file."
+  },
+  "pve": {
+    "title": "Proxmox over SSH",
+    "intro": "The node logs in to Proxmox over SSH. You will see its LXC containers and virtual machines here, start and stop them, and deploy apps to containers that run Docker. Nothing is installed on Proxmox.",
+    "step_key": "Paste in the Proxmox shell (as root). The command adds this node's key and prints the server fingerprint",
+    "step_host": "Proxmox address as seen from the node",
+    "check": "Check",
+    "step_compare": "Compare with the fingerprint printed by the command from step 1. It must be the same:",
+    "accept": "It matches, connect",
+    "connected": "Proxmox connected. LXC containers: {lxc} (with Docker: {docker}), virtual machines: {qemu}",
+    "disconnected": "Proxmox disconnected, the node's key has been deleted",
+    "not_connected": "Connect Proxmox in the node settings first",
+    "state_ok": "connected",
+    "state_error": "no connection",
+    "open": "Containers and machines",
+    "terminal": "Terminal",
+    "disconnect": "Disconnect",
+    "disconnect_confirm": "Disconnect Proxmox? Apps in its containers will keep running, but the panel will not be able to manage them.",
+    "old_node": "Requires node version {version} or newer. Update the node."
   }
 }

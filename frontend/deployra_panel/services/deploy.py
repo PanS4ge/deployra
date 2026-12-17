@@ -27,7 +27,7 @@ def store(panel: Any, spec: AppSpec, options: dict) -> str:
     return panel.sealer.seal(json.dumps({"spec": spec.model_dump(mode="json"), "options": options}, ensure_ascii=False))
 
 
-ISOLATED_SINCE, INTERNAL_SINCE = (4, 0, 4), (4, 1, 0)
+ISOLATED_SINCE, INTERNAL_SINCE, ENTRY_SINCE = (4, 0, 4), (4, 1, 0), (4, 2, 0)  # ENTRY: plik startowy (zaktualizować przy wydaniu)
 
 
 def node_since(node: dict[str, Any], since: tuple[int, int, int]) -> bool:
@@ -121,6 +121,8 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         raise JobFailed(t("guest.old_node", version="4.0.4"))
     if spec.internal and not node_since(node, INTERNAL_SINCE):  # starszy węzeł wystawiłby bazę na port
         raise JobFailed(t("guest.old_node", version="4.1.0"))
+    if spec.source.entry and not node_since(node, ENTRY_SINCE):  # starszy węzeł uruchomiłby domyślny plik
+        raise JobFailed(t("guest.old_node", version="4.2.0"))
     spec = app_vpn.effective(panel, node, spec, options)
     first = app["status"] == "new"
     panel.db.update("apps", app_id, status="deploying", last_job=job.id, last_error=None)

@@ -117,8 +117,9 @@ def discover_lxc(
 
 class EndpointRegistry:
     def __init__(self, proxmox: bool, client_factory: Any, ttl: float = 20.0, proc: Path = Path("/proc"),
-                 pve_dir: Path = Path("/etc/pve/lxc")) -> None:  # fmt: skip
+                 pve_dir: Path = Path("/etc/pve/lxc"), remote: Any = None) -> None:  # fmt: skip
         self.proxmox = proxmox
+        self.remote = remote  # Proxmox po SSH (services/pve_ssh.py), gdy węzeł sam nim nie jest
         self.client_factory = client_factory  # (socket | None) -> DockerClient
         self.ttl = ttl
         self.proc, self.pve_dir = proc, pve_dir
@@ -129,7 +130,7 @@ class EndpointRegistry:
     def list(self, refresh: bool = False) -> list[Endpoint]:
         host = Endpoint(LOCAL, "Host", "host", None)
         if not self.proxmox:
-            return [host]
+            return [host, *self.remote.endpoints(refresh)] if self.remote else [host]
         # Na Proxmoxie Docker hosta jest opcjonalny (wiele osób go tam nie instaluje)
         host_docker = bool(os.environ.get("DOCKER_HOST")) or Path("/var/run/docker.sock").exists()
         with self._lock:
@@ -141,6 +142,8 @@ class EndpointRegistry:
 
     def get(self, endpoint_id: str | None) -> Endpoint:
         endpoint_id = check_id(endpoint_id)
+        if endpoint_id == LOCAL and not self.proxmox:  # Docker węzła nie czeka na Proxmoxa po SSH
+            return Endpoint(LOCAL, "Host", "host", None)
         for ep in self.list():
             if ep.id == endpoint_id:
                 return ep

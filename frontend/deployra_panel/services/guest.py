@@ -369,7 +369,7 @@ def _app_source(form: Any, kind: str) -> AppSource:
         return AppSource(kind="static")
     if kind == "runtime":
         return AppSource(kind="runtime", runtime=_text(form, "runtime"), start_command=_text(form, "start_command") or None,
-                         install_command=_text(form, "install_command") or None)  # fmt: skip
+                         install_command=_text(form, "install_command") or None, entry=_text(form, "entry") or None)  # fmt: skip
     url = _text(form, "git_url")
     if not url.startswith("https://") and not _text(form, "git_ssh_key"):
         raise ValueError(t("guest.git_https"))

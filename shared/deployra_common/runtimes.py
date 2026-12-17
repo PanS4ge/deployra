@@ -13,9 +13,13 @@ Polecenia działają przez `sh -c` w katalogu aplikacji; `$PORT` to port, na kt�
 from __future__ import annotations
 
 import json
+import posixpath
+import re
 from dataclasses import dataclass, field
 
 KEEP_DIRS = (".deployra", "data")  # zostają przy podmianie plików z ZIP-a
+# plik startowy: nazwa albo ścieżka z podkatalogiem, bez spacji i znaków powłoki (trafia do `sh -c`)
+ENTRY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})*")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 PY_INSTALL = (
@@ -62,6 +66,8 @@ class Runtime:
     requires: str = ""  # wzorzec pliku, bez którego nie ma czego uruchomić (np. "*.jar")
     starter: dict[str, str] = field(default_factory=dict)  # pliki świeżej aplikacji
     port_env: tuple[str, ...] = ("PORT",)  # zmienne, z których serwer bierze port (Spring: SERVER_PORT, ASP.NET: …HTTP_PORTS)
+    entry: str = ""  # domyślny plik startowy; puste = środowisko nie pozwala wybrać pliku
+    entry_start: str = ""  # polecenie dla wybranego pliku: `{entry}` = nazwa pliku, `{module}` = bez rozszerzenia
 
     @property
     def worker(self) -> bool:
@@ -71,6 +77,12 @@ class Runtime:
     def hint(self) -> str:
         """Krótko, co zostanie uruchomione — do kart w kreatorze."""
         return HINTS.get(self.id, self.start)
+
+    def start_for(self, entry: str | None) -> str:
+        """Polecenie startowe dla wybranego pliku; bez wyboru — domyślne."""
+        if not entry or not self.entry_start:
+            return self.start
+        return self.entry_start.replace("{entry}", entry).replace("{module}", module_of(entry))
 
     def run_image(self) -> str:
         """Obraz kontenera aplikacji (dla `base` — tag obrazu zbudowanego na węźle)."""
@@ -101,6 +113,7 @@ RUNTIMES: dict[str, Runtime] = {
         Runtime(
             id="python-script", group="Python", name="Python", icon="filetype-py", image="python:3.13-slim",
             install=PY_INSTALL, start="exec python main.py", port=None, env=PY_ENV, memory_mb=128,
+            entry="main.py", entry_start="exec python {entry}",
             starter={
                 "main.py": "import time\n\nwhile True:\n    print(\"alive\", time.strftime(\"%H:%M:%S\"), flush=True)\n    time.sleep(60)\n",
                 "requirements.txt": "# one package per line, e.g. requests\n",
@@ -110,8 +123,9 @@ RUNTIMES: dict[str, Runtime] = {
             id="python-flask", group="Python", name="Flask", icon="filetype-py", image="python:3.13-slim",
             install=PY_INSTALL, start="exec gunicorn --bind 0.0.0.0:$PORT --workers ${WORKERS:-2} --access-logfile - app:app",
             port=8000, env=PY_ENV, memory_mb=192,
+            entry="app.py", entry_start="exec gunicorn --bind 0.0.0.0:$PORT --workers ${WORKERS:-2} --access-logfile - {module}:app",
             starter={
-                "app.py": "from flask import Flask\n\napp = Flask(__name__)\n\n\n@app.get(\"/\")\ndef index():\n"
+                "app.py":"from flask import Flask\n\napp = Flask(__name__)\n\n\n@app.get(\"/\")\ndef index():\n"
                           f"    return {Q}\n",
                 "requirements.txt": "flask\ngunicorn\n",
             },
@@ -120,6 +134,7 @@ RUNTIMES: dict[str, Runtime] = {
             id="python-fastapi", group="Python", name="FastAPI", icon="filetype-py", image="python:3.13-slim",
             install=PY_INSTALL, start="exec uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'",
             port=8000, env=PY_ENV, memory_mb=192,
+            entry="main.py", entry_start="exec uvicorn {module}:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'",
             starter={
                 "main.py": "from fastapi import FastAPI\nfrom fastapi.responses import HTMLResponse\n\napp = FastAPI()\n\n\n"
                            f"@app.get(\"/\", response_class=HTMLResponse)\ndef index():\n    return {Q}\n",
@@ -159,6 +174,7 @@ RUNTIMES: dict[str, Runtime] = {
         Runtime(
             id="node-script", group="Node.js", name="Node.js", icon="filetype-js", image="node:22-alpine",
             install=NODE_INSTALL, start="exec node index.js", port=None, env=NODE_ENV, memory_mb=128,
+            entry="index.js", entry_start="exec node {entry}",
             starter={
                 "index.js": "setInterval(() => console.log(\"alive\", new Date().toISOString()), 60_000);\nconsole.log(\"started\");\n",
                 "package.json": "{\n  \"name\": \"app\",\n  \"private\": true,\n  \"dependencies\": {}\n}\n",
@@ -189,6 +205,7 @@ RUNTIMES: dict[str, Runtime] = {
             id="bun", group="Bun", name="Bun", icon="lightning-charge", image="oven/bun:1-alpine",
             install="if [ -f package.json ]; then bun install --production; fi", start="exec bun run ${MAIN:-index.ts}",
             port=3000, env={"NODE_ENV": "production", "BUN_INSTALL_CACHE_DIR": "/app/.deployra/bun"}, memory_mb=192,
+            entry="index.ts", entry_start="exec bun run {entry}",
             starter={"index.ts": "Bun.serve({\n  port: Number(process.env.PORT ?? 3000),\n"
                                  f"  fetch: () => new Response({Q}, {{ headers: {{ \"content-type\": \"text/html\" }} }}),\n}});\n"},
         ),
@@ -232,7 +249,7 @@ RUNTIMES: dict[str, Runtime] = {
             id="ruby", group="Ruby", name="Ruby (Rack / Sinatra)", icon="gem", image="ruby:3.3-slim",
             install="if [ -f Gemfile ]; then bundle install; fi", start="exec bundle exec rackup --host 0.0.0.0 --port $PORT",
             port=9292, env={"BUNDLE_PATH": "/app/.deployra/bundle", "BUNDLE_WITHOUT": "development:test", "RACK_ENV": "production"},
-            memory_mb=192,
+            memory_mb=192, entry="config.ru", entry_start="exec bundle exec rackup --host 0.0.0.0 --port $PORT {entry}",
             starter={
                 "config.ru": f"run ->(env) {{ [200, {{ \"content-type\" => \"text/html\" }}, [{Q}]] }}\n",
                 "Gemfile": "source \"https://rubygems.org\"\n\ngem \"rack\"\ngem \"rackup\"\ngem \"webrick\"\n",
@@ -251,7 +268,7 @@ RUNTIMES: dict[str, Runtime] = {
         ),
         Runtime(
             id="shell", group="Shell", name="Shell", icon="terminal", image="alpine:3.20",
-            start="exec sh run.sh", port=None, memory_mb=32,
+            start="exec sh run.sh", port=None, memory_mb=32, entry="run.sh", entry_start="exec sh {entry}",
             starter={"run.sh": "#!/bin/sh\nwhile true; do\n  echo \"alive $(date +%H:%M:%S)\"\n  sleep 60\ndone\n"},
         ),
     )
@@ -275,6 +292,11 @@ HINTS = {
     "dotnet": "dotnet App.dll",
     "shell": "sh run.sh",
 }
+
+
+def module_of(entry: str) -> str:
+    """Moduł dla gunicorn/uvicorn: `src/app.py` → `src.app`."""
+    return posixpath.splitext(entry)[0].replace("/", ".")
 
 
 def get(runtime_id: str | None) -> Runtime | None:

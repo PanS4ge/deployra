@@ -81,11 +81,8 @@ def test_stopped_container_lists_mounts_through_helper(ctx):
     fake = ctx.docker_for("local")
     cid = fake.api.create_container("itzg/minecraft-server", name="mc")["Id"]  # nieuruchomiony = zatrzymany
 
-    root = docker_svc.list_container_files(fake, cid, "/")
-    assert root["mode"] == "mounts" and root["running"] is False
-    assert [i["path"] for i in root["items"]] == ["/data"] and root["items"][0]["type"] == "mount"
-
     inside = docker_svc.list_container_files(fake, cid, "/data")
+    assert inside["mode"] == "offline" and inside["running"] is False and inside["can_modify"] is True
     assert {i["name"] for i in inside["items"]} == {"world", "server.properties"}
     run = fake.api.oneoff_runs[-1]
     assert run["image"] == docker_svc.FILES_HELPER and run["volumes_from"] == [cid]
@@ -111,11 +108,11 @@ def test_stopped_container_reads_bind_from_srv_directly(ctx, monkeypatch):
     assert not fake.api.oneoff_runs  # bez kontenera pomocniczego
 
 
-def test_stopped_container_refuses_paths_outside_mounts(api, ctx):
+def test_stopped_container_deletes_only_in_mounts(api, ctx):
     fake = ctx.docker_for("local")
     cid = fake.api.create_container("nginx:alpine", name="stopped")["Id"]
-    r = api.request("POST", f"/api/containers/{cid}/files/mkdir", json={"path": "/etc/new"})
-    assert r.status_code == 409
+    assert api.request("DELETE", f"/api/containers/{cid}/files?path=/app/stary.txt").status_code == 409
+    assert api.request("POST", f"/api/containers/{cid}/files/rename", json={"path": "/app/a.txt", "name": "b.txt"}).status_code == 409
     r = api.request("POST", f"/api/containers/{cid}/files/mkdir", json={"path": "/data/plugins"})
     assert r.status_code == 200 and fake.api.oneoff_runs[-1]["command"] == ["mkdir", "-p", "--", "/data/plugins"]
 
@@ -255,3 +252,119 @@ def test_rename_refuses_existing_target(ctx, monkeypatch):
     monkeypatch.setattr(docker_svc, "_exec", lambda client, c, cmd: (17, "DEPLOYRA_EXISTS\n"))
     with pytest.raises(ValueError, match="nowa.html"):
         docker_svc.rename_container_path(fake, cid, "/srv/stara.html", "nowa.html")
+
+
+# --- kontener, który się wywalił: pliki poza podpiętymi folderami ---------------------------------
+
+
+def crashed(ctx, name="padl", image="node:22-alpine", **state):
+    """Kontener z plikami w /app; `state` podmienia stan (np. pętla restartów)."""
+    fake = ctx.docker_for("local")
+    cid = fake.api.create_container(image, name=name)["Id"]
+    fake.api._files.update({"/app/package.json": b"{}", "/app/src/index.js": b"throw 1", "/app/src/lib/a.js": b"1"})
+    if state:
+        original = fake.api.inspect_container
+        fake.api.inspect_container = lambda c: {**original(c), "State": state}
+    return fake, cid
+
+
+def test_crashed_container_lists_reads_and_saves_any_file(ctx):
+    fake, cid = crashed(ctx)
+    listing = docker_svc.list_container_files(fake, cid, "/app")
+    assert [(i["name"], i["type"], i["path"]) for i in listing["items"]] == [("src", "dir", "/app/src"), ("package.json", "file", "/app/package.json")]
+    assert listing["mode"] == "offline" and listing["running"] is False and listing["can_modify"] is False and listing["partial"] is False
+    assert {i["name"]: i["is_dir"] for i in docker_svc.list_container_files(fake, cid, "/app/src")["items"]} == {"lib": True, "index.js": False}
+    assert not fake.api.oneoff_runs  # mały folder — bez kontenera pomocniczego
+
+    docker_svc.write_container_file(fake, cid, "/app/src/index.js", "console.log(1)")
+    assert docker_svc.read_container_file(fake, cid, "/app/src/index.js")["content"] == "console.log(1)"
+
+
+def test_restart_loop_is_not_treated_as_running(api, ctx):
+    fake, cid = crashed(ctx, Status="restarting", Running=True, Restarting=True)
+
+    def refuse(*_args, **_kwargs):
+        raise RuntimeError("Container is restarting, wait until the container is running")
+
+    fake.api.exec_create = refuse
+    r = api.request("GET", f"/api/containers/{cid}/files?path=/app")
+    assert r.status_code == 200 and r.json()["running"] is False and len(r.json()["items"]) == 2
+    assert api.request("POST", f"/api/containers/{cid}/files/write", json={"path": "/app/a.txt", "content": "x"}).status_code == 200
+    assert api.request("DELETE", f"/api/containers/{cid}/files?path=/data/stare").status_code == 200  # podpięty folder — przez pomocnika
+    assert api.request("DELETE", f"/api/containers/{cid}/files?path=/app/a.txt").status_code == 409
+
+
+def test_big_folder_comes_from_image_and_changes(ctx, monkeypatch):
+    fake, cid = crashed(ctx)
+    monkeypatch.setattr(docker_svc, "QUICK_LIST", (0, 2.0))
+    fake.api.diff = lambda c: [{"Path": "/app", "Kind": 0}, {"Path": "/app/index.html", "Kind": 2}, {"Path": "/app/package.json", "Kind": 1},
+                               {"Path": "/app/src", "Kind": 1}, {"Path": "/app/src/index.js", "Kind": 1}, {"Path": "/application", "Kind": 1}]
+    listing = docker_svc.list_container_files(fake, cid, "/app")
+    assert {i["name"]: (i["type"], i["size"]) for i in listing["items"]} == {
+        "var": ("dir", 0), "etc": ("dir", 0), "src": ("dir", 0), "config.json": ("file", 45), "package.json": ("file", 2)}
+    run = fake.api.oneoff_runs[-1]
+    assert run["volumes_from"] == [f"{cid}:ro"] and run["image"] != docker_svc.FILES_HELPER
+    assert len(fake.api.containers_) == 1  # pomocnik sprzątnięty
+
+
+def test_big_folder_without_shell_is_partial(ctx, monkeypatch):
+    fake, cid = crashed(ctx)
+    fake.api._files["/app/zzz.bin"] = b"x" * 2_000_000
+    original = fake.api.get_archive
+    # jak Docker: archiwum przychodzi kawałkami
+    fake.api.get_archive = lambda c, p: (lambda r: (iter([r[0][0][i:i + 4096] for i in range(0, len(r[0][0]), 4096)]), r[1]))(original(c, p))
+    monkeypatch.setattr(docker_svc, "QUICK_LIST", (0, 2.0))
+    monkeypatch.setattr(docker_svc, "FULL_LIST", (300_000, 5.0))
+
+    def no_shell(*_args):
+        raise RuntimeError('exec: "sh": executable file not found')
+
+    monkeypatch.setattr(docker_svc, "_image_shell", no_shell)
+    listing = docker_svc.list_container_files(fake, cid, "/app")
+    assert listing["partial"] is True and {i["name"] for i in listing["items"]} >= {"package.json", "src"}
+
+
+def test_archive_listing_follows_links_and_root_names(ctx):
+    import io
+    import tarfile
+
+    def tar(*entries):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as t:
+            for name, kind, linkname in entries:
+                info = tarfile.TarInfo(name)
+                info.type, info.linkname = kind, linkname
+                t.addfile(info)
+        return [out.getvalue()], {"name": "x", "size": 0}
+
+    fake, cid = crashed(ctx)
+    trees = {"/srv/current": tar(("current", tarfile.SYMTYPE, "releases/5")),
+             "/srv/releases/5": tar(("5/", tarfile.DIRTYPE, ""), ("5/.env", tarfile.REGTYPE, ""), ("5/public/", tarfile.DIRTYPE, "")),
+             "/": tar(("/", tarfile.DIRTYPE, ""), ("bin", tarfile.SYMTYPE, "usr/bin"), ("app/", tarfile.DIRTYPE, ""), ("app/x", tarfile.REGTYPE, "")),
+             "/petla": tar(("petla", tarfile.SYMTYPE, "petla"))}
+    fake.api.get_archive = lambda c, path: trees[path]
+    items, complete = docker_svc._list_archive(fake, cid, "/srv/current", docker_svc.QUICK_LIST)
+    assert complete and {(i["path"], i["type"]) for i in items} == {("/srv/current/.env", "file"), ("/srv/current/public", "dir")}
+    items, _ = docker_svc._list_archive(fake, cid, "/", docker_svc.QUICK_LIST)
+    assert {(i["path"], i["type"]) for i in items} == {("/bin", "link"), ("/app", "dir")}
+    with pytest.raises(FileNotFoundError):
+        docker_svc._list_archive(fake, cid, "/petla", docker_svc.QUICK_LIST)
+
+
+def test_mkdir_in_crashed_container_leaves_existing_folders_alone(ctx):
+    import io
+    import tarfile
+
+    fake, cid = crashed(ctx)
+    original, sent = fake.api.get_archive, []
+
+    def archive(c, path):
+        if path not in ("/app", "/app/src"):
+            raise KeyError(path)
+        return original(c, path)
+
+    fake.api.get_archive = archive
+    fake.api.put_archive = lambda c, path, data: sent.append((path, tarfile.open(fileobj=io.BytesIO(data)).getnames()))
+    docker_svc.mkdir_container(fake, cid, "/app/nowy/pod")
+    docker_svc.mkdir_container(fake, cid, "/app/src")  # już jest
+    assert sent == [("/app", ["nowy", "nowy/pod"])]

@@ -14,7 +14,7 @@ from deployra_common.i18n import tr
 from deployra_common.server import BufferBody
 
 from .context import Context
-from .routes import apps_routes, db_routes, docker_routes, system
+from .routes import apps_routes, db_routes, docker_routes, pve_routes, system
 
 
 def _docker_errors() -> tuple[type, type]:
@@ -71,6 +71,7 @@ def create_app(ctx: Context, *, start_services: bool = True, bind_host: str = ""
         if keeper:
             keeper.cancel()
         ctx.vitals.stop()
+        await asyncio.to_thread(ctx.pve.close)
         if ctx.sftp:
             await ctx.sftp.stop()
 
@@ -113,4 +114,6 @@ def create_app(ctx: Context, *, start_services: bool = True, bind_host: str = ""
     app.include_router(apps_routes.router)
     app.include_router(apps_routes.upload_router)
     app.include_router(db_routes.router)
+    app.include_router(pve_routes.router)
+    app.include_router(pve_routes.ws_router)
     return app

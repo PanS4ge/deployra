@@ -197,3 +197,27 @@ def test_files_open_in_app_folder_without_path(panel: Panel, client: TestClient,
     client.get(f"/nodes/{node_id}/containers/cid123/files")
     client.get(f"/nodes/{node_id}/containers/cid123/files?path=/")
     assert asked == ["/data", "/"]  # bez ?path= — folder aplikacji; jawne „/” nadal działa
+
+
+def test_crashed_container_files_are_editable(panel: Panel, client: TestClient, node_id: int, monkeypatch):
+    """Kontener nie działa: pliki da się edytować i wgrywać, a usuwanie jest tylko tam, gdzie węzeł je umie."""
+    answer = {"path": "/app", "mode": "offline", "running": False, "can_modify": False, "partial": True, "mounts": [],
+              "items": [{"name": "index.js", "path": "/app/index.js", "type": "file", "is_dir": False, "size": 3}]}
+
+    class Node(MockFilesNodeClient):
+        async def get(self, path, params=None, **_):
+            return answer if "/files" in path else {"Id": "cid123456789", "Name": "/bot", "State": {"Running": True, "Restarting": True}}
+
+    monkeypatch.setattr(panel, "node_client", lambda n: Node())
+    admin_id = panel.db.insert("users", email="admin@deployra.local", password_hash="hash", name="Admin", permissions="0")
+    sid, _ = panel.sessions.create(admin_id, "127.0.0.1", "pytest")
+    client.cookies.set(SESSION_COOKIE, sid)
+    url = f"/nodes/{node_id}/containers/cid123/files?path=/app"
+    page = client.get(url).text
+    assert "openFile(" in page and "files-upload" in page
+    assert "/files/delete" not in page and "askRename($el" not in page
+    assert "Kontener teraz nie działa" in page and "lista jest niepełna" in page
+
+    answer.update(can_modify=True, partial=False)
+    page = client.get(url).text
+    assert "/files/delete" in page and "askRename($el" in page and "lista jest niepełna" not in page

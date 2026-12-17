@@ -19,6 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "static_port": None,
     "sftp_users": {},  # login -> {"hash", "slug", "keys": []}
     "apps": {},  # slug -> metadane wdrożenia
+    "pve_ssh": None,  # Proxmox obsługiwany po SSH: {host, port, host_key, fingerprint} (services/pve_ssh.py)
     "net_owners": {},  # ID kontenera, z którego sieci korzystają inne -> nazwa (services/netns.py)
 }
 

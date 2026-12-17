@@ -169,7 +169,8 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
         source["git_token"] = token or (keep.git_token if keep else None)
         source["git_ssh_key"] = key or (keep.git_ssh_key if keep else None)
     elif kind == "runtime":
-        source.update(runtime=get("runtime"), start_command=get("start_command") or None, install_command=get("install_command") or None)
+        source.update(runtime=get("runtime"), start_command=get("start_command") or None, install_command=get("install_command") or None,
+                      entry=get("entry") or None)
     port = get("container_port")
     with_container = kind in ("image", "git", "runtime")  # bez kontenera (compose, strona) nie ma wdrożenia bez przestojów
     zero_downtime = bool(form.get("zero_downtime")) and with_container

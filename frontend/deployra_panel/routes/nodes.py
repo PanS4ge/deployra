@@ -456,19 +456,23 @@ async def node_ports(request: Request, node: dict = Depends(node_or_404), ep: st
 @router.get("/nodes/{node_id}/proxmox")
 async def node_proxmox(request: Request, node: dict = Depends(node_or_404), ep: str = "local", panel: Panel = Depends(get_panel)):
     client = panel.node_client(node)
+    error = None
     try:
-        entities = await client.get("/api/proxmox/entities")
+        entities = await client.get("/api/proxmox/entities", timeout=45)  # Proxmox po SSH może odpowiadać wolniej
+    except RemoteError as exc:
+        entities, error = [], exc.detail
     except Exception:
         entities = []
     pve_url = (node.get("info") or {}).get("proxmox_url")
-    return render(request, "nodes/proxmox.html", title=f"{node['name']} · Proxmox VE", node=node, tab="proxmox", entities=entities, proxmox_url=pve_url)
+    return render(request, "nodes/proxmox.html", title=f"{node['name']} · Proxmox VE", node=node, tab="proxmox", entities=entities, proxmox_url=pve_url,
+                  error=error)  # fmt: skip
 
 
 @router.post("/nodes/{node_id}/proxmox/{kind}/{vmid}/action/{action}")
 async def proxmox_action(request: Request, node_id: int, kind: str, vmid: int, action: str, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
                          user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):
     client = panel.node_client(node)
-    await client.post(f"/api/proxmox/{kind}/{vmid}/action/{action}")
+    await client.post(f"/api/proxmox/{kind}/{vmid}/action/{action}", timeout=120)  # łagodne zamykanie trwa do minuty
     return toast(f"Wykonano: {action} na #{vmid}")
 
 

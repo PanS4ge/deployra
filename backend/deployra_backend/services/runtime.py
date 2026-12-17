@@ -158,7 +158,7 @@ def container_extras(cfg: Any, spec: AppSpec) -> dict[str, Any]:
     """Polecenie, katalog roboczy, zmienne i wolumeny kontenera aplikacji."""
     runtime = runtime_of(spec)
     return {
-        "command": ["sh", "-c", (spec.source.start_command or runtime.start).strip()],
+        "command": ["sh", "-c", (spec.source.start_command or runtime.start_for(spec.source.entry)).strip()],
         "working_dir": runtime.mount,
         "env": env_for(runtime, spec.container_port, spec.runtime_env()),
         "volumes": [_mount(cfg, spec, runtime), *spec.volumes],

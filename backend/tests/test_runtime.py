@@ -3,7 +3,7 @@ import zipfile
 
 import pytest
 
-from deployra_common.runtimes import RUNTIMES
+from deployra_common.runtimes import ENTRY_RE, RUNTIMES, module_of
 from deployra_common.schemas import AppSpec
 
 
@@ -56,6 +56,36 @@ def test_flask_app_gets_starter_install_and_mount(api, ctx):
     (root / "app.py").write_text("# moje\n", encoding="utf-8")
     assert deploy(api, {"slug": "hello", "source": {"kind": "runtime", "runtime": "python-flask"}})["job"]["status"] == "ok"
     assert (root / "app.py").read_text() == "# moje\n"
+
+
+@pytest.mark.parametrize("runtime_id", sorted(r.id for r in RUNTIMES.values() if r.entry))
+def test_entry_template_names_the_chosen_file(runtime_id):
+    runtime = RUNTIMES[runtime_id]
+    assert ENTRY_RE.fullmatch(runtime.entry)
+    assert module_of(runtime.entry) in runtime.start_for(runtime.entry)  # domyślny plik daje polecenie z tej listy
+    other = runtime.start_for("zzz/other.py")
+    assert "other" in other and other != runtime.start
+
+
+def test_start_for_without_entry_keeps_default():
+    assert RUNTIMES["python-flask"].start_for("app.py") == RUNTIMES["python-flask"].start
+    assert RUNTIMES["python-flask"].start_for(None) == RUNTIMES["python-flask"].start
+    assert "src.api:app" in RUNTIMES["python-flask"].start_for("src/api.py")
+    assert RUNTIMES["go"].start_for("x.go") == RUNTIMES["go"].start  # Go nie pozwala wybrać pliku
+
+
+def test_entry_must_be_a_plain_relative_file_name():
+    for bad in ["a b.js", "x;rm -rf /", "-c", "../up.js", "a/../b.js", "$(id).js"]:
+        with pytest.raises(ValueError):
+            AppSpec.model_validate({"slug": "x", "source": {"kind": "runtime", "runtime": "node-script", "entry": bad}})
+    ok = AppSpec.model_validate({"slug": "x", "source": {"kind": "runtime", "runtime": "python-flask", "entry": "src/my-app.v2.py"}})
+    assert ok.source.entry == "src/my-app.v2.py"
+
+
+def test_entry_file_picks_the_launched_file(api, ctx):
+    result = deploy(api, {"slug": "srv", "source": {"kind": "runtime", "runtime": "node-script", "entry": "server.js"}})
+    assert result["job"]["status"] == "ok", result["lines"]
+    assert app_container(ctx, "srv")["command"] == ["sh", "-c", "exec node server.js"]
 
 
 def test_worker_has_no_port_and_custom_command(api, ctx):

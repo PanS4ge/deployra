@@ -138,6 +138,7 @@
       "crashed": "✖ The container didn't start. Last logs:",
       "endpoint_down": "⚠ Endpoint {endpoint} unavailable (CT stopped?) — removing only the app record",
       "failed": "the app didn't start",
+      "failed_kept": "The container is stopped but kept. Fix the files in “Files” and deploy again.",
       "no_logs": "(no logs)",
       "no_previous": "no previous version to restore",
       "old_build_removed": "Removed old build {tags}",
@@ -311,7 +312,7 @@
       "not_file": "{path} is not a file",
       "bad_path": "Invalid path",
       "protected": "Cannot delete system directory {path}",
-      "stopped_only_mounts": "The container is stopped — only mounted folders are available",
+      "stopped_only_mounts": "The container isn't running. Deleting and renaming work only in mounted folders right now; editing and uploading work everywhere",
       "read_only": "Folder {path} is mounted read-only",
       "bad_name": "Invalid name — no slashes or control characters",
       "exists": "{name} already exists in this directory",
@@ -387,6 +388,20 @@
       "restoring": "It did not work. Restoring the previous container {name} (stopped)",
       "failed": "{name} did not start",
       "done": "{name} uses the network of {owner} again"
+    },
+    "pve": {
+      "bad_host": "Invalid Proxmox address",
+      "bad_port": "SSH port: 1–65535",
+      "not_configured": "This node has no Proxmox connected",
+      "is_proxmox": "This node runs on Proxmox itself, so SSH is not needed",
+      "unreachable": "No SSH connection to {host}: {error}",
+      "timeout": "Proxmox did not respond in time",
+      "denied": "Proxmox {host} rejected the node's key. Paste the command from step 1 there and try again",
+      "key_changed": "The host key of {host} differs from the trusted one, so the connection was refused. If Proxmox was reinstalled, disconnect it and connect again",
+      "key_mismatch": "The host key changed in the meantime. Check it again",
+      "not_proxmox": "This server is not Proxmox (no /etc/pve)",
+      "scan_failed": "Could not read the list from Proxmox: {error}",
+      "action_failed": "{command} failed: {error}"
     }
   },
   "srv": {
@@ -428,6 +443,7 @@
       "bad_image": "invalid image name",
       "bad_location_path": "invalid location path",
       "bad_name": "invalid name: {value}",
+      "bad_entry": "startup file: letters, digits, dots, hyphens and slashes, no spaces",
       "bad_runtime": "unknown app runtime",
       "bad_slug": "slug: lowercase letters, digits and hyphens (max 40 characters)",
       "bad_target_path": "invalid target path",

@@ -299,6 +299,8 @@
     "source_question": "Skąd bierzemy aplikację?",
     "ssh_key": "Klucz SSH (deploy key, opcjonalnie)",
     "start_command": "Polecenie startowe",
+    "entry_file": "Plik startowy",
+    "entry_file_hint": "Zostaw puste, żeby uruchomić domyślny plik. Polecenie startowe z sekcji „Polecenia” ma pierwszeństwo.",
     "static_dir": "Katalog z plikami strony",
     "static_dir_placeholder": "public albo .",
     "static_hint": "Po utworzeniu wgrasz pliki jako ZIP albo przez SFTP. Wszystkie strony na węźle serwuje jeden lekki <code>nginx:alpine</code>.",
@@ -697,6 +699,9 @@
     "bad_port": "Port musi być z zakresu 1–65535",
     "mounted": "Podpięte foldery",
     "files_mounts_only": "Kontener jest zatrzymany — dostępne są podpięte foldery.",
+    "files_offline": "Kontener teraz nie działa, ale pliki możesz otwierać, edytować i wgrywać. Po zmianach uruchom go albo wdróż aplikację ponownie.",
+    "files_offline_limit": "Usuwać i zmieniać nazwy można teraz tylko w podpiętych folderach.",
+    "files_partial": "Ten folder jest bardzo duży, więc lista jest niepełna. Uruchom kontener, żeby zobaczyć wszystko.",
     "parent_dir": "Katalog wyżej",
     "refresh": "Odśwież",
     "size": "Rozmiar",
@@ -3630,5 +3635,24 @@
     "old_node": "Węzeł {node} nie zna jeszcze tej funkcji. Zaktualizuj go do wersji {version}.",
     "foreign": "Kontener {name} nie został postawiony przez Deployrę, więc nie da się puścić jego internetu przez WireGuard",
     "no_permission": "Nie masz uprawnień do serwera WireGuard. Użyj pliku .conf."
+  },
+  "pve": {
+    "title": "Proxmox po SSH",
+    "intro": "Węzeł zaloguje się na Proxmoxa po SSH. Zobaczysz tu kontenery LXC i maszyny, włączysz je i wyłączysz, a w kontenerach z Dockerem postawisz aplikacje. Na Proxmoxie nic nie instalujesz.",
+    "step_key": "Wklej w powłoce Proxmoxa (jako root). Polecenie dodaje klucz tego węzła i wypisuje odcisk serwera",
+    "step_host": "Adres Proxmoxa widziany z węzła",
+    "check": "Sprawdź",
+    "step_compare": "Porównaj z odciskiem, który wypisało polecenie z kroku 1. Musi być taki sam:",
+    "accept": "Zgadza się, połącz",
+    "connected": "Proxmox podłączony. Kontenery LXC: {lxc} (z Dockerem: {docker}), maszyny: {qemu}",
+    "disconnected": "Proxmox odłączony, klucz węzła usunięty",
+    "not_connected": "Najpierw podłącz Proxmoxa w ustawieniach węzła",
+    "state_ok": "połączony",
+    "state_error": "brak połączenia",
+    "open": "Kontenery i maszyny",
+    "terminal": "Terminal",
+    "disconnect": "Odłącz",
+    "disconnect_confirm": "Odłączyć Proxmoxa? Aplikacje w jego kontenerach będą działać dalej, ale panel nie będzie mógł nimi zarządzać.",
+    "old_node": "Wymaga węzła w wersji {version} lub nowszej. Zaktualizuj węzeł."
   }
 }

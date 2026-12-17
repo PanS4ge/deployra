@@ -333,8 +333,8 @@ def ensure_network(client: Any, name: str) -> None:
 # --- uruchamianie kontenerów -------------------------------------------------
 
 
-def run_container(client: Any, spec: ContainerSpec) -> str:
-    """Tworzy i uruchamia kontener z bezpiecznej specyfikacji. Zwraca id."""
+def run_container(client: Any, spec: ContainerSpec, start: bool = True) -> str:
+    """Tworzy i uruchamia (chyba że `start=False`) kontener z bezpiecznej specyfikacji. Zwraca id."""
     if spec.network and not spec.network.startswith("container:"):
         ensure_network(client, spec.network)
     port_bindings: dict[str, Any] = {}
@@ -366,7 +366,8 @@ def run_container(client: Any, spec: ContainerSpec) -> str:
         ports=[p if proto == "tcp" else (p, proto) for p, proto in exposed] or None,
         host_config=host_config,
     )
-    client.api.start(container["Id"])
+    if start:
+        client.api.start(container["Id"])
     return container["Id"]
 
 
@@ -513,9 +514,11 @@ def restore_dump(client: Any, cid: str, payload: bytes) -> dict:
 
 # --- Menedżer plików kontenera ------------------------------------------------
 # Działający kontener: system plików kontenera przez `exec` (listowanie, usuwanie, mkdir) i archiwa Dockera
-# (odczyt/zapis). Zatrzymany albo bez powłoki: tylko podpięte foldery (bind/wolumen) — bezpośrednio, gdy leżą
-# w /srv/deployra (ta sama ścieżka w backendzie), w pozostałych przypadkach jednorazowym kontenerem
-# `alpine` z --volumes-from (backend nie widzi reszty dysku hosta).
+# (odczyt/zapis). Zatrzymany, restartujący się w kółko albo bez powłoki (tryb `offline`):
+# - podpięte foldery (bind/wolumen) — bezpośrednio, gdy leżą w /srv/deployra (ta sama ścieżka w backendzie), a poza tym
+#   jednorazowym kontenerem `alpine` z --volumes-from (backend nie widzi reszty dysku hosta),
+# - reszta plików — z archiwum Dockera, a duże foldery z obrazu kontenera i listy zmian (`docker diff`).
+# Docker nie umie usuwać plików w zatrzymanym kontenerze, więc usuwanie i zmiana nazwy działają tylko w podpiętych folderach.
 
 FILES_HELPER = "alpine:3.20"
 PROTECTED = ("/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/sys", "/usr", "/var")
@@ -531,10 +534,20 @@ LIST_SCRIPT = (
     "done"
 )
 NO_SHELL = (126, 127)  # exec: brak `sh` w obrazie (distroless, scratch)
+KILLED = 137  # exec: kontener padł w trakcie polecenia
+QUICK_LIST = (64 * 1024 * 1024, 2.0)  # listing z archiwum: ile bajtów i sekund, zanim spróbujemy przez obraz
+FULL_LIST = (2 * 1024 * 1024 * 1024, 20.0)  # ostatnia deska ratunku; po przekroczeniu lista jest niepełna
+MAX_STATS = 300  # tyle zmienionych plików folderu sprawdzamy pojedynczo
 
 
 class StoppedContainer(ValueError):
     """Ścieżka poza podpiętymi folderami, a kontener nie działa."""
+
+
+def _alive(info: dict) -> bool:
+    """Czy w kontenerze da się uruchomić polecenie. W pętli restartów Docker podaje Running=true, ale `exec` odrzuca."""
+    state = info.get("State") or {}
+    return bool(state.get("Running")) and not state.get("Restarting") and not state.get("Paused")
 
 
 def _clean(path: str) -> str:
@@ -594,6 +607,20 @@ def _helper(client: Any, cid: str, cmd: list[str], timeout: int = 120) -> tuple[
         client.api.pull(FILES_HELPER)
     host_config = client.api.create_host_config(volumes_from=[cid], network_mode="none")
     hid = client.api.create_container(FILES_HELPER, command=cmd, labels={SYSTEM_LABEL: "files"}, host_config=host_config)["Id"]
+    return _run_helper(client, hid, timeout)
+
+
+def _image_shell(client: Any, cid: str, image: str, args: list[str]) -> tuple[int, str]:
+    """`sh` z obrazu kontenera, bez sieci i z podpiętymi folderami tylko do odczytu. Aplikacja się nie uruchamia."""
+    host_config = client.api.create_host_config(
+        volumes_from=[f"{cid}:ro"], network_mode="none", mem_limit="128m",
+        log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "1"}}, **CONFINED,
+    )  # fmt: skip
+    hid = client.api.create_container(image, command=args, entrypoint=["sh"], user="0", labels={SYSTEM_LABEL: "files"}, host_config=host_config)["Id"]
+    return _run_helper(client, hid, 15)
+
+
+def _run_helper(client: Any, hid: str, timeout: int) -> tuple[int, str]:
     try:
         client.api.start(hid)
         code = (client.api.wait(hid, timeout=timeout) or {}).get("StatusCode", 1)
@@ -627,13 +654,156 @@ def _scan(directory: Any, shown: str) -> list[dict]:
     return items
 
 
+class _Enough(Exception):
+    """Archiwum przekroczyło limit listowania."""
+
+
+class _Limited:
+    """Strumień kawałków z Dockera jako plik dla `tarfile`; przerywa po limicie bajtów albo czasu."""
+
+    def __init__(self, chunks: Any, max_bytes: int, seconds: float) -> None:
+        import time
+
+        self._chunks, self._left, self._clock = iter(chunks), max_bytes, time.monotonic
+        self._deadline, self._chunk, self._pos = time.monotonic() + seconds, b"", 0
+
+    def read(self, size: int) -> bytes:
+        parts = []
+        while size:
+            if self._pos >= len(self._chunk):
+                if self._left <= 0 or self._clock() > self._deadline:
+                    raise _Enough
+                self._chunk, self._pos = next(self._chunks, b""), 0
+                if not self._chunk:
+                    break
+                self._left -= len(self._chunk)
+            part = self._chunk[self._pos : self._pos + size]
+            self._pos += len(part)
+            size -= len(part)
+            parts.append(part)
+        return b"".join(parts)
+
+
+def _close(strm: Any) -> None:
+    if hasattr(strm, "close"):
+        strm.close()
+
+
+def _list_archive(client: Any, cid: str, target: str, limit: tuple[int, float], hops: int = 5) -> tuple[list[dict], bool]:
+    """Katalog odczytany z archiwum Dockera: (wpisy, czy lista jest pełna). Archiwum zawiera też całą zawartość plików,
+    więc duży folder przerywamy po limicie."""
+    import posixpath
+    import tarfile
+
+    strm, _ = _archive(client, cid, target)
+    found: dict[str, dict] = {}
+    link, complete = None, True
+
+    def add(name: str, kind: str, size: int = 0) -> None:
+        found[name] = {"name": name, "path": f"{target.rstrip('/')}/{name}", "type": kind, "is_dir": kind == "dir", "size": size}
+
+    try:
+        root = None
+        for member in tarfile.open(fileobj=_Limited(strm, *limit), mode="r|", bufsize=256 * 1024):
+            name = member.name.strip("/")
+            name = "" if name == "." else name.removeprefix("./")
+            if root is None:  # pierwszy wpis to sam katalog
+                if member.issym():
+                    link = posixpath.normpath(posixpath.join(posixpath.dirname(target), member.linkname))
+                    break
+                if not member.isdir():
+                    raise FileNotFoundError(tr("node.files.no_dir", path=target))
+                root = f"{name}/" if name else ""
+                continue
+            child, _, deeper = name.removeprefix(root).partition("/")
+            if deeper:
+                if child not in found:
+                    add(child, "dir")
+            elif child:
+                kind = "dir" if member.isdir() else "link" if member.issym() else "file"
+                add(child, kind, member.size if kind == "file" else 0)
+    except _Enough:
+        complete = False
+    finally:
+        _close(strm)
+    if link:
+        if not hops:
+            raise FileNotFoundError(tr("node.files.no_dir", path=target))
+        items, complete = _list_archive(client, cid, link, limit, hops - 1)
+        return [{**i, "path": f"{target.rstrip('/')}/{i['name']}"} for i in items], complete
+    return list(found.values()), complete
+
+
+def _stat(client: Any, cid: str, path: str) -> dict | None:
+    """Rodzaj i rozmiar ścieżki w kontenerze (bez czytania zawartości); None, gdy jej nie ma."""
+    try:
+        strm, stat = client.api.get_archive(cid, path)
+    except Exception:  # noqa: BLE001 — brak pliku
+        return None
+    _close(strm)
+    mode = int((stat or {}).get("mode") or 0)  # bity trybu z Go: katalog 1<<31, dowiązanie 1<<27
+    kind = "dir" if mode & (1 << 31) else "link" if mode & (1 << 27) else "file"
+    return {"type": kind, "is_dir": kind == "dir", "size": int((stat or {}).get("size") or 0) if kind == "file" else 0}
+
+
+def _list_image(client: Any, cid: str, image: str, target: str) -> list[dict]:
+    """Duży katalog zatrzymanego kontenera: zawartość z obrazu plus to, co kontener zmienił (`docker diff`)."""
+    code, out = _image_shell(client, cid, image, ["-c", LIST_SCRIPT, "--", target])
+    if code not in (0, 2):
+        raise RuntimeError(tr("node.files.exec_failed", error=out.strip()[:300]))
+    found = {i["name"]: i for i in _parse_listing(out, target)} if code == 0 else {}
+    prefix, changed, nested, exists = target.rstrip("/") + "/", {}, set(), code == 0
+    for change in client.api.diff(cid) or []:
+        path, kind = change.get("Path") or "", change.get("Kind")
+        if path == target:
+            exists = kind != 2
+        elif path.startswith(prefix):
+            name, _, deeper = path[len(prefix):].partition("/")
+            if deeper:
+                nested.add(name)
+            else:
+                changed[name] = kind
+    if not exists:
+        raise FileNotFoundError(tr("node.files.no_dir", path=target))
+    checked = 0
+    for name, kind in changed.items():
+        if kind == 2:  # usunięty
+            found.pop(name, None)
+            continue
+        if name in found and found[name]["is_dir"]:  # zmieniło się coś w środku
+            continue
+        stat = None
+        if name not in nested and checked < MAX_STATS:
+            checked += 1
+            stat = _stat(client, cid, prefix + name)
+        guess = "dir" if name in nested else "file"
+        found[name] = {"name": name, "path": prefix + name, "type": guess, "is_dir": guess == "dir", "size": 0, **(stat or {})}
+    return list(found.values())
+
+
+def _list_offline(client: Any, cid: str, info: dict, target: str) -> tuple[list[dict], bool]:
+    """Katalog kontenera, w którym nie da się uruchomić polecenia: (wpisy, czy lista jest pełna)."""
+    if target != "/":  # cały system plików i tak nie zmieści się w limicie
+        items, complete = _list_archive(client, cid, target, QUICK_LIST)
+        if complete:
+            return items, True
+    try:
+        return _list_image(client, cid, info.get("Image") or (info.get("Config") or {}).get("Image") or "", target), True
+    except FileNotFoundError:
+        raise
+    except Exception:  # noqa: BLE001 — obraz bez powłoki albo na inny procesor
+        return _list_archive(client, cid, target, FULL_LIST)
+
+
 def list_container_files(client: Any, cid: str, path: str = "/", srv_dir: Any = None) -> dict:
-    """Zawartość katalogu: system plików kontenera albo (failover) podpięte foldery."""
+    """Zawartość katalogu kontenera — także zatrzymanego, w pętli restartów i bez powłoki (`mode` = `offline`).
+
+    `can_modify` mówi, czy w tym katalogu da się usuwać i zmieniać nazwy, a `partial`, że lista jest niepełna."""
     target = _clean(path)
     info = client.api.inspect_container(cid)
     mounts = container_mounts(info)
-    running = bool((info.get("State") or {}).get("Running"))
-    result = {"path": target, "mounts": mounts, "running": running, "mode": "container"}
+    running = _alive(info)
+    result = {"path": target, "mounts": mounts, "running": running, "mode": "container", "can_modify": True, "partial": False}
 
     if running:
         try:
@@ -646,13 +816,23 @@ def list_container_files(client: Any, cid: str, path: str = "/", srv_dir: Any = 
             items = _parse_listing(out, target)
             items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
             return {**result, "items": items}
-        if code not in NO_SHELL:
+        if code not in (*NO_SHELL, KILLED):
             raise RuntimeError(tr("node.files.exec_failed", error=out.strip()[:300]))
 
-    # failover: tylko podpięte foldery
-    result["mode"] = "mounts"
     mount = mount_for(mounts, target)
+    result.update(mode="offline", can_modify=bool(mount and mount["rw"]))
     if not mount:
+        try:
+            items, complete = _list_offline(client, cid, info, target)
+            items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+            return {**result, "items": items, "partial": not complete}
+        except FileNotFoundError:
+            if target != "/":
+                raise
+        except Exception as exc:  # noqa: BLE001 — z głównego katalogu da się jeszcze wejść do podpiętych folderów
+            if target != "/":
+                raise RuntimeError(tr("node.files.exec_failed", error=str(exc)[:300])) from exc
+        result["mode"] = "mounts"
         items = [{"name": m["destination"], "path": m["destination"], "type": "mount", "is_dir": True, "size": 0, "mount": m}
                  for m in sorted(mounts, key=lambda m: m["destination"])]  # fmt: skip
         return {**result, "path": "/", "items": items}
@@ -662,12 +842,17 @@ def list_container_files(client: Any, cid: str, path: str = "/", srv_dir: Any = 
             raise FileNotFoundError(tr("node.files.no_dir", path=target))
         items = _scan(local, target)
     else:
-        code, out = _helper(client, cid, ["sh", "-c", LIST_SCRIPT, "--", target])
+        try:
+            code, out = _helper(client, cid, ["sh", "-c", LIST_SCRIPT, "--", target])
+        except Exception:  # noqa: BLE001 — np. nie da się pobrać obrazu pomocnika
+            code, out = NO_SHELL[0], ""
         if code == 2:
             raise FileNotFoundError(tr("node.files.no_dir", path=target))
-        if code != 0:
-            raise RuntimeError(tr("node.files.exec_failed", error=out.strip()[:300]))
-        items = _parse_listing(out, target)
+        if code == 0:
+            items = _parse_listing(out, target)
+        else:
+            items, complete = _list_archive(client, cid, target, FULL_LIST)
+            result["partial"] = not complete
     items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
     return {**result, "items": items}
 
@@ -873,10 +1058,12 @@ def write_container_file(client: Any, cid: str, path: str, content: str | bytes)
 def _run_anywhere(client: Any, cid: str, cmd: list[str], path: str) -> None:
     """Polecenie na ścieżce: w działającym kontenerze `exec`, w zatrzymanym — pomocnik na podpiętym folderze."""
     info = client.api.inspect_container(cid)
-    running = bool((info.get("State") or {}).get("Running"))
-    if running:
-        code, out = _exec(client, cid, cmd)
-        if code not in NO_SHELL:
+    if _alive(info):
+        try:
+            code, out = _exec(client, cid, cmd)
+        except Exception as exc:  # noqa: BLE001 — np. kontener zatrzymał się w międzyczasie
+            code, out = NO_SHELL[0], str(exc)
+        if code not in (*NO_SHELL, KILLED):
             if code != 0:
                 raise RuntimeError(tr("node.files.exec_failed", error=out.strip()[:300]))
             return
@@ -923,7 +1110,33 @@ def rename_container_path(client: Any, cid: str, path: str, name: str) -> dict:
     return {"ok": True, "path": target}
 
 
+def _mkdir_archive(client: Any, cid: str, path: str) -> None:
+    """Nowy folder przez put_archive. Istniejących nie dotyka, żeby nie zmienić im właściciela i uprawnień."""
+    import io
+    import posixpath
+    import tarfile
+    import time
+
+    base, missing = path, []
+    while base != "/" and _stat(client, cid, base) is None:
+        base, name = posixpath.split(base)
+        missing.insert(0, name)
+    if not missing:
+        return
+    uid, gid = _default_owner(client.api.inspect_container(cid))
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for depth in range(1, len(missing) + 1):
+            info = tarfile.TarInfo("/".join(missing[:depth]))
+            info.type, info.mode, info.mtime, info.uid, info.gid = tarfile.DIRTYPE, 0o755, int(time.time()), uid, gid
+            tar.addfile(info)
+    client.api.put_archive(cid, base, out.getvalue())
+
+
 def mkdir_container(client: Any, cid: str, path: str) -> dict:
     clean_path = _clean(path)
-    _run_anywhere(client, cid, ["mkdir", "-p", "--", clean_path], clean_path)
+    try:
+        _run_anywhere(client, cid, ["mkdir", "-p", "--", clean_path], clean_path)
+    except StoppedContainer:
+        _mkdir_archive(client, cid, clean_path)
     return {"ok": True, "path": clean_path}

@@ -103,6 +103,7 @@
         {% else %}<div class="field"><label>Dockerfile</label><input class="input mono" name="dockerfile" value="{{ src.dockerfile }}"></div>
         <div class="field"><label>{{ t("apps.build_context") }}</label><input class="input mono" name="build_context" value="{{ src.build_context }}"></div>{% endif %}
         {% else %}
+        {% if runtime and runtime.entry %}<div class="field full"><label>{{ t("apps.entry_file") }}</label><input class="input mono" name="entry" value="{{ src.entry or '' }}" placeholder="{{ runtime.entry }}" maxlength="200"><div class="hint">{{ t("apps.entry_file_hint") }}</div></div>{% endif %}
         <div class="field full"><label>{{ t("apps.start_command") }}</label><input class="input mono" name="start_command" value="{{ src.start_command or '' }}" placeholder="{{ runtime.start if runtime }}"></div>
         <div class="field full"><label>{{ t("apps.install_command") }}</label><input class="input mono" name="install_command" value="{{ src.install_command or '' }}" placeholder="{{ (runtime.install if runtime) or '—' }}"></div>
         {% endif %}

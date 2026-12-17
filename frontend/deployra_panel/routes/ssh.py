@@ -36,7 +36,7 @@ def ssh_page(request: Request, node: dict = Depends(node_or_404), user: dict = D
 
 
 @router.post("/nodes/{node_id}/ssh/reauth")
-async def reauth(request: Request, password: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+async def reauth(request: Request, password: str = Form(""), to: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
                  user: dict = Depends(require(SSH))):  # fmt: skip
     """Ponowne potwierdzenie hasłem (i kodem 2FA, gdy konto go ma) przed powłoką na serwerze."""
     from ..services import account_security
@@ -52,7 +52,7 @@ async def reauth(request: Request, password: str = Form(""), node: dict = Depend
         await run_in_threadpool(panel.limiter.fail, ip, user["email"])
         return toast(t("ssh.reauth_failed"), "err", status=403)
     panel.sessions.mark_reauth(user["sid"])
-    return redirect(request, f"/nodes/{node['id']}/ssh")
+    return redirect(request, f"/nodes/{node['id']}/" + ("proxmox/ssh/terminal" if to == "proxmox" else "ssh"))
 
 
 @router.post("/nodes/{node_id}/ssh/settings")

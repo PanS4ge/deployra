@@ -103,6 +103,12 @@ Backend znajdzie działające CT (`/proc/*/cgroup`), ich gniazda Dockera (`/proc
 W panelu na stronie węzła pojawi się przełącznik **Host / CT 101 · nextcloud / …**. Aplikacje wdrożone do CT są osiągalne pod IP kontenera —
 dodaj jego podsieć w „Podsieciach LAN” węzła, żeby bramka do niego trafiła.
 
+**Bez instalowania czegokolwiek na Proxmoxie:** może nim zarządzać inny węzeł po SSH. Ustawienia węzła → **Proxmox po SSH**: wklejasz jedno
+polecenie w powłoce Proxmoxa (dodaje klucz węzła), wpisujesz adres i porównujesz odcisk klucza hosta. Panel pokazuje potem kontenery LXC
+i maszyny, włącza je i wyłącza, otwiera terminal i stawia aplikacje w CT z Dockerem. Klucz prywatny nie opuszcza węzła. Przez SSH idzie tylko
+zarządzanie: do stron węzeł musi sam sięgać adresu IP kontenera, więc pasuje to do węzła w tej samej sieci co Proxmox, podłączonego tunelem
+i z podsiecią CT w „Podsieciach LAN”.
+
 ### 4. Węzeł za zewnętrznym WireGuardem (wg-easy)
 
 Gdy serwer ma już własny WireGuard, **Węzły → Dodaj węzeł → Zewnętrzny WireGuard**: wpisz adres węzła w tej sieci (np. `10.8.0.1`),

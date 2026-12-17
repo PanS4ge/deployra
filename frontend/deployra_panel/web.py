@@ -185,8 +185,16 @@ def runtime_meta() -> dict[str, dict[str, Any]]:
     from deployra_common.runtimes import RUNTIMES
 
     return {r.id: {"port": r.port, "memory": r.memory_mb, "start": r.start, "install": r.install, "live": r.live, "name": r.name,
-                   "mount": r.mount}
+                   "mount": r.mount, "entry": r.entry or None}
             for r in RUNTIMES.values()}  # fmt: skip
+
+
+def runtime_start(source: Any) -> str:
+    """Polecenie, które naprawdę pójdzie w kontenerze (widok szczegółów): ręczne albo z wybranym plikiem."""
+    from deployra_common.runtimes import RUNTIMES
+
+    rt = RUNTIMES.get(source.runtime or "")
+    return source.start_command or (rt.start_for(source.entry) if rt else "")
 
 
 def icon_v(app: dict) -> str:
@@ -246,7 +254,7 @@ def _ai_on(panel: Any) -> bool:
 templates.env.globals.update(ssh_settings=_ssh_settings, ssh_configured=_ssh_configured, ssh_default_host=_ssh_default_host)
 templates.env.globals.update(
     NAME=NAME, VERSION=__version__, P=Permission, PERM_LABELS=LABELS, has=has, gravatar=gravatar, now=time.time, server_now=clock.server_now,
-    update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta,
+    update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta, RUNTIME_START=runtime_start,
     icon_v=icon_v, asset=asset, AI_ON=_ai_on,
 )
 

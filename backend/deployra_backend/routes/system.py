@@ -117,6 +117,7 @@ def info(refresh: bool = False, ctx: Context = Depends(get_ctx)) -> dict:
     except Exception as exc:  # noqa: BLE001 — pokazujemy, że Docker nie działa
         docker_version = {"error": str(exc)}
     wg_conf = ctx.state.get("wg") or {}
+    remote_pve = None if ctx.config.proxmox else ctx.pve.settings
     return {
         "service": NAME,
         "version": __version__,
@@ -132,9 +133,10 @@ def info(refresh: bool = False, ctx: Context = Depends(get_ctx)) -> dict:
         "tunnel": {"address": wg_conf.get("address"), "lan_subnets": wg_conf.get("lan_subnets", []), "peer": wg_spoke.status(ctx.config.wg_iface)}
         if wg_conf
         else None,
-        "proxmox": ctx.config.proxmox,
-        "proxmox_url": ctx.state.get("proxmox_url") or ctx.config.proxmox_url or (f"https://{detect_host_ip() or '127.0.0.1'}:8006" if ctx.config.proxmox else None),
         "endpoints": [ep.public() for ep in ctx.endpoints.list(refresh=refresh)],
+        "proxmox": ctx.config.proxmox or bool(remote_pve),
+        "proxmox_ssh": ctx.pve.public() if remote_pve else None,
+        "proxmox_url": ctx.state.get("proxmox_url") or ctx.config.proxmox_url or _proxmox_url(ctx, remote_pve),
         "port_pool": list(ctx.config.port_pool),
         "static_port": ctx.state.get("static_port"),
         "sftp": {"port": ctx.state.get("sftp_port") or ctx.config.sftp_port, "fingerprint": ctx.sftp.fingerprint() if ctx.sftp else None}
@@ -143,6 +145,13 @@ def info(refresh: bool = False, ctx: Context = Depends(get_ctx)) -> dict:
         **ctx.vitals.static_info(),
         "hardware": _hardware(ctx),
     }
+
+
+def _proxmox_url(ctx: Context, remote: dict | None) -> str | None:
+    if remote:
+        host = remote["host"]
+        return f"https://{f'[{host}]' if ':' in host else host}:8006"
+    return f"https://{detect_host_ip() or '127.0.0.1'}:8006" if ctx.config.proxmox else None
 
 
 def _hardware(ctx: Context) -> dict[str, Any]:
@@ -163,7 +172,10 @@ class ProxmoxConfig(BaseModel):
 @router.get("/proxmox/entities")
 def proxmox_entities_route(ctx: Context = Depends(get_ctx)) -> list[dict]:
     if not ctx.config.proxmox:
-        return []
+        entities = [{k: v for k, v in e.items() if k != "socket"} for e in ctx.pve.entities(refresh=True)]
+        if ctx.pve.error:
+            raise RuntimeError(ctx.pve.error)
+        return entities
     from ..services import proxmox
     return proxmox.discover_proxmox_entities(
         ctx.config.proc_dir, ctx.config.pve_dir, getattr(ctx.config, "pve_qemu_dir", Path("/etc/pve/qemu-server"))
@@ -173,7 +185,10 @@ def proxmox_entities_route(ctx: Context = Depends(get_ctx)) -> list[dict]:
 @router.post("/proxmox/{kind}/{vmid}/action/{action}")
 def proxmox_action_route(kind: str, vmid: int, action: str, ctx: Context = Depends(get_ctx)) -> dict:
     from ..services import proxmox
-    proxmox.execute_proxmox_action(kind, vmid, action)
+    if not ctx.config.proxmox and ctx.pve.settings:
+        ctx.pve.action(kind, vmid, action)
+    else:
+        proxmox.execute_proxmox_action(kind, vmid, action)
     return {"ok": True}
 
 

@@ -109,6 +109,9 @@ def _bytes(limit: Any) -> int:
     return int(float(text[:-1]) * units[text[-1]]) if text[-1] in units else int(text)
 
 
+IMAGE_LISTING = b"dir\t0\tvar\ndir\t0\tetc\nfile\t120\tindex.html\nfile\t45\tconfig.json\n"
+
+
 class FakeAPI:
     def __init__(self, demo: bool = False) -> None:
         self._ids = itertools.count(1)
@@ -191,7 +194,7 @@ class FakeAPI:
 
     def create_container(self, image: str, command: Any = None, name: str | None = None, environment: Any = None,
                          labels: Any = None, ports: Any = None, host_config: Any = None, working_dir: str | None = None,
-                         networking_config: Any = None) -> dict:  # fmt: skip
+                         networking_config: Any = None, entrypoint: Any = None, user: str | None = None) -> dict:  # fmt: skip
         if name and any(c["name"] == name for c in self.containers_.values()):  # jak w Dockerze: nazwy są unikalne
             raise _conflict(f'Conflict. The container name "/{name}" is already in use')
         cid = hashlib.sha256(f"{next(self._ids)}-{name}-{time.time()}".encode()).hexdigest()  # losowe jak w Dockerze
@@ -223,7 +226,8 @@ class FakeAPI:
             c["state"] = "exited"
             self.oneoff_runs.append({"image": c["image"], "command": c["command"], "volumes_from": c["host_config"].get("volumes_from")})
             script = " ".join(c["command"] or [])
-            c["output"] = b"dir\t0\tworld\nfile\t12\tserver.properties\n" if "TARGET" in script else b""
+            c["output"] = b"" if "TARGET" not in script else (
+                b"dir\t0\tworld\nfile\t12\tserver.properties\n" if c["image"].startswith("alpine:") else IMAGE_LISTING)
             return
         if c["labels"].get("deployra.system") in ("install", "transfer"):  # jednorazowe kontenery kończą się od razu
             c["state"] = "exited"
@@ -237,7 +241,12 @@ class FakeAPI:
 
     def wait(self, cid: str, timeout: Any = None) -> dict:
         c = self._find(cid)
-        return {"StatusCode": 1 if c["image"] in self.crash_images else 0}
+        crashed = c["image"] in self.crash_images and c["labels"].get("deployra.system") != "files"
+        return {"StatusCode": 1 if crashed else 0}
+
+    def diff(self, cid: str) -> list[dict]:
+        self._find(cid)
+        return [{"Path": path, "Kind": 1} for path in self._files]
 
     def build(self, fileobj: Any = None, tag: str | None = None, pull: bool = False, labels: dict | None = None, **_: Any):
         self.built.append(tag or "")
@@ -363,7 +372,7 @@ class FakeAPI:
         if cmd_str.startswith("wget "):
             return f"{self.vpn_ip}\n".encode()
         if "TARGET" in cmd_str or "printf" in cmd_str:
-            return b"dir\t0\tvar\ndir\t0\tetc\nfile\t120\tindex.html\nfile\t45\tconfig.json\n"
+            return IMAGE_LISTING
         return b"nginx: configuration file /etc/nginx/nginx.conf test is successful\n"
 
     def exec_inspect(self, exec_id: str) -> dict:
@@ -378,6 +387,8 @@ class FakeAPI:
         fn = os.path.basename(path.strip("/")) or "file.txt"
         prefix = path.rstrip("/") + "/"
         inside = {k[len(prefix):]: v for k, v in self._files.items() if k.startswith(prefix)}
+        if not inside and path in ("/app", "/etc", "/var"):  # foldery z IMAGE_LISTING da się otworzyć także w zatrzymanym kontenerze
+            inside = {"index.html": b"<h1>Deployra</h1>\n", "config.json": b"{}\n"}
         if inside:  # folder: jak Docker — wpis katalogu, potem zawartość pod jego nazwą
             strm = io.BytesIO()
             with tarfile.open(fileobj=strm, mode="w") as tar:

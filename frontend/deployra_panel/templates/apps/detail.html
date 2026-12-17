@@ -168,7 +168,7 @@
         {% if spec.source.git_url %}<dt>{{ t("apps.repository") }}</dt><dd class="mono">{{ spec.source.git_url }} @ {{ spec.source.git_branch }}</dd>{% endif %}
         {% if spec.source.kind == "runtime" %}{% set rt = RUNTIME_META()[spec.source.runtime] %}
         <dt>{{ t("apps.runtime") }}</dt><dd>{{ rt.name }}</dd>
-        <dt>{{ t("apps.start_command") }}</dt><dd class="mono">{{ spec.source.start_command or rt.start }}</dd>
+        <dt>{{ t("apps.start_command") }}</dt><dd class="mono">{{ RUNTIME_START(spec.source) }}</dd>
         {% endif %}
         {% if spec.container_port %}<dt>{{ t("apps.container_port") }}</dt><dd>{{ spec.container_port }}</dd>{% endif %}
         <dt>{{ t("apps.variables") }}</dt><dd>{{ spec.env | length }}</dd>

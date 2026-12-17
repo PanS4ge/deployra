@@ -2,12 +2,17 @@
 {% block crumbs %}<div class="crumbs"><a href="/nodes">{{ t("nav.nodes") }}</a> / <a href="/nodes/{{ node.id }}">{{ node.name }}</a> /</div>{% endblock %}
 {% block heading %}Proxmox VE · {{ node.name }}{% endblock %}
 {% block actions %}
+{% set remote = (node.info or {}).get("proxmox_ssh") %}
+{% if remote and has(user, P.ALLOW_NODE_SSH) %}
+<a class="btn cool" href="/nodes/{{ node.id }}/proxmox/ssh/terminal" hx-boost="false"><i class="bi bi-terminal"></i> {{ t("pve.terminal") }}</a>
+{% endif %}
 {% if proxmox_url %}
 <a class="btn primary" href="{{ proxmox_url }}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i> {{ t("ui.open_proxmox") }}</a>
 {% endif %}
 {% endblock %}
 {% block content %}
 {% include "nodes/_tabs.html" %}
+{% if error %}<div class="callout err" style="margin-bottom: 16px"><i class="bi bi-plug"></i><div>{{ error }}</div></div>{% endif %}
 
 {% set vms = [] %}
 {% set cts_no_docker = [] %}

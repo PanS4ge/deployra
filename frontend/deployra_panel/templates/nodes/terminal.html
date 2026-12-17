@@ -25,7 +25,7 @@
 {% endblock %}
 {% block content %}
 <div class="card"><div class="card-body"><div id="term" class="terminal"></div></div></div>
-<div class="small muted">{{ t("terminal.hint") }} · Ctrl+Shift+C / Ctrl+Shift+V</div>
+<div class="small muted">{% if not ssh %}{{ t("terminal.hint") }} · {% endif %}Ctrl+Shift+C / Ctrl+Shift+V</div>
 <script>
 (function () {
   const el = document.getElementById("term");

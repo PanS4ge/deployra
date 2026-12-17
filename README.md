@@ -106,6 +106,12 @@ The backend finds running CTs (`/proc/*/cgroup`), their Docker sockets (`/proc/<
 The node page gets a **Host / CT 101 · nextcloud / …** switcher. Apps deployed into a CT are reachable at the container's IP —
 add its subnet under the node's “LAN subnets” so the gateway can reach it.
 
+**Without installing anything on Proxmox:** another node can manage it over SSH. Node settings → **Proxmox over SSH**: paste one command
+in the Proxmox shell (it adds the node's key), enter the address and compare the host key fingerprint. The panel then shows LXC
+containers and virtual machines, starts and stops them, opens a terminal and deploys apps to CTs that run Docker. The private key never leaves
+the node. SSH carries management only: for websites the node must reach the CT's IP itself, so it fits a node in the same network as Proxmox,
+connected through the tunnel and with the CT subnet in “LAN subnets”.
+
 ### 4. Node behind an external WireGuard (wg-easy)
 
 When the server already runs its own WireGuard, use **Nodes → Add node → External WireGuard**: enter the node's address in that

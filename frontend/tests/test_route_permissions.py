@@ -18,7 +18,8 @@ PUBLIC = {
 }
 
 # własne sprawdzenie w środku: WebSockety (sesja + uprawnienie + Origin) i „Moje serwery” (przypisanie + jego uprawnienia)
-SELF_CHECKED_PREFIXES = ("/servers/{grant_id}", "/nodes/{node_id}/containers/{cid}/terminal/ws", "/nodes/{node_id}/ssh/ws")
+SELF_CHECKED_PREFIXES = ("/servers/{grant_id}", "/nodes/{node_id}/containers/{cid}/terminal/ws", "/nodes/{node_id}/ssh/ws",
+                         "/nodes/{node_id}/proxmox/ssh/ws")
 
 # podgląd dla każdego zalogowanego pełnego konta (konta „tylko przypisane” zatrzymuje middleware); bez sekretów
 VIEW_ANY_ACCOUNT = {

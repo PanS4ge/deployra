@@ -99,6 +99,7 @@ def adopt(ctx: Any, job: Job, cid: str, spec: AppSpec) -> dict[str, Any]:
     except BaseException:
         job.log(tr("node.adopt.restoring", name=old_name))
         try:
+            apps.drop_failed(client, spec.slug)  # wraca oryginał, więc nieudana kopia nie jest potrzebna
             client.api.rename(cid, old_name)
             client.api.update_container(cid, restart_policy={k: v for k, v in restart.items() if k in ("Name", "MaximumRetryCount")})
             if was_running:

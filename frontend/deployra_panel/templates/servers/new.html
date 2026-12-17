@@ -9,7 +9,7 @@
 <form class="stack" hx-post="/servers/new" hx-swap="none" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]" novalidate
       @input="if ($event.target.name === 'container_port') cport = $event.target.value; if ($event.target.name === 'image') image = $event.target.value"
       x-data="{
-        step: 1, kind: 'image', runtime: 'php', rport: '', cport: '', mem: '', template: '', node: 0, name: '', image: '', addr: '', game: false,
+        step: 1, kind: 'image', runtime: 'php', rport: '', entry: '', cport: '', mem: '', template: '', node: 0, name: '', image: '', addr: '', game: false,
         rts: {{ RUNTIME_META() | tojson | forceescape }},
         dbs: {{ (offers | selectattr('db') | map(attribute='key') | list) | tojson | forceescape }},
         first: {{ ('sub' if quota.domains else ('own' if may_own else '')) | tojson | forceescape }},
@@ -21,7 +21,7 @@
         auto: '',
         games: {{ (offers | selectattr('game') | map(attribute='key') | list) | tojson | forceescape }},
         names: {{ offer_names | tojson | forceescape }},
-        pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; },
+        pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; this.entry = ''; },
         offer(id) { this.kind = 'template'; this.template = id; if (!this.name) this.name = this.names[id] || ''; },
         get isGame() { return this.kind === 'template' ? this.games.includes(this.template) : (['image', 'docker', 'compose'].includes(this.kind) && this.game); },
         get worker() { return this.kind === 'runtime' && !this.rport; },

@@ -321,7 +321,7 @@ async def container_exec(
     ctx: Context = websocket.app.state.ctx
     try:
         ctx.guard.check_websocket(websocket)
-        client = ctx.docker_for(ep)
+        client = await asyncio.to_thread(ctx.docker_for, ep)  # CT na Proxmoxie po SSH może chwilę odpowiadać
     except (PermissionError, HTTPException, LookupError, ValueError):
         await websocket.close(code=4401)
         return

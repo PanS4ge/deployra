@@ -16,6 +16,7 @@ from . import __version__
 from .config import Config
 from .services.native_update import update_agent
 from .services.endpoints import EndpointRegistry
+from .services.pve_ssh import PveSsh
 from .services.usage import UsageSampler
 from .services.vitals import MEMINFO_CANDIDATES, HostMemory, VitalsSampler
 from .state import State
@@ -51,11 +52,13 @@ class Context:
         self._docker_factory = docker_factory
         self._docker: Any = None
         self._docker_lock = threading.Lock()
+        self.pve = PveSsh(self.state, config.data_dir)
         self.endpoints = EndpointRegistry(
             config.proxmox,
             lambda socket: self.docker if socket is None else socket_factory(socket),
             proc=config.proc_dir,
             pve_dir=config.pve_dir,
+            remote=self.pve,
         )
         self.deploy_locks: dict[str, threading.Lock] = {}
         self.wait_seconds = 6.0  # ile czekać, czy nowy kontener aplikacji wstał
