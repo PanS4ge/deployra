@@ -1,0 +1,94 @@
+{% extends "settings/_layout.html" %}
+{% from "_macros.html" import copy_pill with context %}
+{% block crumbs %}<div class="crumbs"><a href="/settings">{{ t("nav.settings") }}</a> /</div>{% endblock %}
+{% block settings %}
+{% if new_token %}
+<div class="callout ok"><i class="bi bi-key-fill" style="font-size: 1.5rem"></i>
+  <div style="flex: 1; min-width: 0"><b>{{ t("mcp.new_token_title") }}</b><div class="small muted" style="margin: 4px 0 8px">{{ t("mcp.new_token_desc") }}</div>{{ copy_pill(new_token) }}</div></div>
+{% endif %}
+
+<form class="card" hx-post="/settings/api/tokens" hx-swap="none" x-data="{ which: 'some', q: '' }">
+  <div class="card-head"><h3><i class="bi bi-plus-circle"></i> {{ t("api.new") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("api.hint") }}</div>
+    <div class="form-grid">
+      <div class="field"><label for="api-name">{{ t("common.name") }}</label><input class="input" id="api-name" name="name" placeholder="GitHub Actions" maxlength="60" required></div>
+      <div class="field"><label for="api-days">{{ t("mcp.expires") }}</label>
+        <select class="select" id="api-days" name="days"><option value="30">30 {{ t("mcp.days") }}</option><option value="90">90 {{ t("mcp.days") }}</option><option value="365" selected>365 {{ t("mcp.days") }}</option><option value="0">{{ t("mcp.never") }}</option></select></div>
+    </div>
+    <div class="field"><label>{{ t("api.can") }}</label>
+      <div class="row" style="gap: 14px; flex-wrap: wrap">
+        {% for s in scopes %}<label class="check small"><input type="checkbox" name="scopes" value="{{ s }}" {{ "checked" if s == "deploy" }}><span class="sw"></span><span>{{ t("api.scope." ~ s) }}</span></label>{% endfor %}
+      </div>
+    </div>
+    <div class="field"><label>{{ t("api.which") }}</label>
+      <input type="hidden" name="which" :value="which" value="some">
+      <div class="row" style="gap: 6px">
+        <button type="button" class="chip" :class="which === 'some' && 'active'" @click="which = 'some'">{{ t("api.some") }}</button>
+        <button type="button" class="chip" :class="which === 'all' && 'active'" @click="which = 'all'">{{ t("api.all") }}</button>
+      </div>
+      <div x-show="which === 'some'" style="margin-top: 10px">
+        {% if apps | length > 12 %}<input class="input" x-model="q" placeholder="{{ t('common.search') }}" aria-label="{{ t('common.search') }}" style="margin-bottom: 8px">{% endif %}
+        <div class="row api-apps">
+          {% for a in apps %}<label class="check small" x-show="!q || {{ (a.name ~ ' ' ~ a.slug) | lower | jsonattr }}.includes(q.toLowerCase())"><input type="checkbox" name="app_ids" value="{{ a.id }}"><span class="sw"></span><span>{{ a.name }}</span></label>
+          {% else %}<span class="small muted">{{ t("api.no_apps") }}</span>{% endfor %}
+        </div>
+      </div>
+    </div>
+    <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-key"></i> {{ t("mcp.create_token_btn") }}</button></div>
+  </div>
+</form>
+
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-shield-check"></i> {{ t("mcp.tokens_title") }}</h3></div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>{{ t("common.name") }}</th><th>{{ t("api.can") }}</th><th>{{ t("api.which") }}</th><th>{{ t("mcp.last_used") }}</th><th></th></tr></thead>
+    <tbody>
+      {% for tk in tokens %}
+      <tr>
+        <td><span class="name">{{ tk.name }}</span><div class="small muted"><span class="mono">{{ tk.prefix }}</span> · {{ tk.user_email or "—" }}</div></td>
+        <td>{% for s in (tk.scopes or "").split(",") if s %}<span class="badge">{{ t("api.scope." ~ s) }}</span> {% endfor %}</td>
+        <td class="small">{% if tk.app_ids is none %}{{ t("api.all") }}{% else %}{% for i in tk.app_ids %}{{ names.get(i, "—") }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</td>
+        <td class="small muted">{{ tk.last_used_at | ago if tk.last_used_at else t("mcp.never_used") }}{% if tk.expires_at %}<div class="{{ 'err' if tk.expires_at < now_ts else 'dim' }}">{{ t("mcp.expires_at", date=tk.expires_at | dt) }}</div>{% endif %}</td>
+        <td><div class="actions"><button class="btn icon sm ghost danger" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}" hx-post="/settings/mcp/tokens/{{ tk.id }}/delete" hx-swap="none" hx-confirm="{{ t('mcp.delete_confirm', name=tk.name) }}" data-danger><i class="bi bi-trash"></i></button></div></td>
+      </tr>
+      {% else %}<tr><td colspan="5" class="muted">{{ t("api.none") }}</td></tr>{% endfor %}
+    </tbody></table></div>
+</div>
+
+{% set slug = apps[0].slug if apps else "blog" %}
+<div class="card" x-data="{ tab: 'actions' }">
+  <div class="card-head"><h3><i class="bi bi-terminal"></i> {{ t("api.examples") }}</h3><span class="spacer"></span>
+    <button type="button" class="chip" :class="tab === 'actions' && 'active'" @click="tab = 'actions'">GitHub Actions</button>
+    <button type="button" class="chip" :class="tab === 'curl' && 'active'" @click="tab = 'curl'">curl</button></div>
+  <div class="card-body stack">
+    <div x-show="tab === 'actions'" class="stack">
+      <div class="small muted">{{ t("api.actions_hint") }}</div>
+      <pre class="code-block">- name: Deploy
+  env:
+    TOKEN: ${{ "{{" }} secrets.DEPLOYRA_TOKEN }}
+    API: {{ base_url }}/api/v1
+  run: |
+    call() { curl -fsS -H "Authorization: Bearer $TOKEN" "$@"; }
+    job=$(call -X POST "$API/apps/{{ slug }}/deploy" | jq -r .job)
+    for i in $(seq 30); do
+      state=$(call "$API/jobs/$job?wait=30" | jq -r .status)
+      [ "$state" = ok ] && exit 0
+      [ "$state" = error ] && exit 1
+    done
+    exit 1</pre>
+    </div>
+    <div x-show="tab === 'curl'" x-cloak><pre class="code-block">curl -X POST -H "Authorization: Bearer dpl_api_…" {{ base_url }}/api/v1/apps/{{ slug }}/deploy</pre></div>
+  </div>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>{{ t("api.address") }}</th><th>{{ t("common.description") }}</th><th>{{ t("api.can") }}</th></tr></thead>
+    <tbody>
+      {% for method, path, key, scope in (
+        ("GET", "/api/v1", "about", ""), ("GET", "/api/v1/apps", "apps", "read"), ("GET", "/api/v1/apps/{slug}", "app", "read"),
+        ("POST", "/api/v1/apps/{slug}/deploy", "deploy", "deploy"), ("POST", "/api/v1/apps/{slug}/start · stop · restart", "power", "power"),
+        ("GET", "/api/v1/apps/{slug}/logs?tail=100", "logs", "logs"), ("GET", "/api/v1/jobs/{job}?wait=30", "job", "deploy"), ("GET", "/api/v1/nodes", "nodes", "read")) %}
+      <tr><td class="mono small"><b>{{ method }}</b> {{ path }}</td><td class="small">{{ t("api.about." ~ key) }}</td><td>{% if scope %}<span class="badge">{{ t("api.scope." ~ scope) }}</span>{% else %}—{% endif %}</td></tr>
+      {% endfor %}
+    </tbody></table></div>
+</div>
+{% endblock %}

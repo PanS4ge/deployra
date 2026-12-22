@@ -68,7 +68,7 @@
   <div class="card-body stack">
     <div x-show="client === 'claude'" class="stack">
       <div class="small muted">{{ t("mcp.claude_hint") }} (<code>%APPDATA%\Claude\claude_desktop_config.json</code> lub <code>~/Library/Application Support/Claude/...</code>):</div>
-      <pre class="log" style="max-height: 200px; padding: 12px; background: rgba(0,0,0,0.3); border-radius: 6px; font-size: 0.82rem">{
+      <pre class="log" style="max-height: 200px; padding: 12px; background: rgba(var(--code-rgb), 0.85); border-radius: 6px; font-size: 0.82rem">{
   "mcpServers": {
     "deployra": {
       "command": "python",
@@ -87,7 +87,7 @@
 
     <div x-show="client === 'cursor'" class="stack">
       <div class="small muted">{{ t("mcp.cursor_hint") }} (w <code>.cursor/mcp.json</code> projektu lub ustawieniach Cursor MCP):</div>
-      <pre class="log" style="max-height: 200px; padding: 12px; background: rgba(0,0,0,0.3); border-radius: 6px; font-size: 0.82rem">{
+      <pre class="log" style="max-height: 200px; padding: 12px; background: rgba(var(--code-rgb), 0.85); border-radius: 6px; font-size: 0.82rem">{
   "mcpServers": {
     "deployra": {
       "command": "python",
@@ -99,7 +99,7 @@
 
     <div x-show="client === 'sse'" class="stack">
       <div class="small muted">{{ t("mcp.sse_hint") }}:</div>
-      <pre class="log" style="max-height: 200px; padding: 12px; background: rgba(0,0,0,0.3); border-radius: 6px; font-size: 0.82rem">{
+      <pre class="log" style="max-height: 200px; padding: 12px; background: rgba(var(--code-rgb), 0.85); border-radius: 6px; font-size: 0.82rem">{
   "mcpServers": {
     "deployra": {
       "url": "{{ base_url }}/mcp/sse",

@@ -174,7 +174,8 @@
       "listen_loopback": "⚠ The app listens on port {port}, but only on 127.0.0.1 — nothing outside the container can connect. Listen on 0.0.0.0.",
       "listen_none": "⚠ After start the app is not listening on port {port} yet — if the site doesn't respond, check the container port and logs.",
       "listen_moved": "⚠ Container port {port} is wrong — the app listens on: {ports}. Switching to {real} and saving it in the settings.",
-      "image_kept": "Keeping the image the container already ran on: {image}"
+      "image_kept": "Keeping the image the container already ran on: {image}",
+      "copy_ready": "✔ Copy ready (stopped)"
     },
     "bad_code": "wrong pairing code",
     "bad_key": "invalid key",
@@ -255,9 +256,16 @@
     "not_waiting": "the node isn't waiting for pairing",
     "pair_locked": "too many failed pairing attempts — try again in a few minutes",
     "placeholder": {
-      "heading": "Your site is ready 🚀",
-      "ready": "ready",
-      "text": "Upload files via SFTP or the panel. Site identifier:"
+      "footer": "Powered by Deployra",
+      "heading": "Hello from Deployra!",
+      "step1": "Open the panel",
+      "step1_text": "Go to your app and find “Site files”.",
+      "step2": "Upload your files",
+      "step2_text": "Pack your site into a ZIP or use SFTP. Name the main file index.html.",
+      "step3": "Refresh the page",
+      "step3_text": "Done! Changes show up right away, no restart needed.",
+      "text": "This is the starter page of {slug}. Replace the files with yours and your own site shows up here.",
+      "title": "Hello from Deployra! · {slug}"
     },
     "port_taken": "port {port} is taken",
     "pull_error": "pull error",

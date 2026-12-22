@@ -10,41 +10,15 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from deployra_common import i18n
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import check_domain, check_slug
 
-from . import docker_svc, ports
+from . import docker_svc, ports, starter_page
 
 CONTAINER = "deployra-static"
 STATIC_KEY = "__static__"
 MAX_FILES = 50_000
-
-PLACEHOLDER = """<!DOCTYPE html>
-<html lang="{lang}">
-<head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{slug} — {ready}</title>
-<style>
-  body {{ margin:0; min-height:100vh; display:grid; place-items:center; font-family:system-ui,sans-serif;
-         color:#e6e8ff; background:radial-gradient(ellipse at 20% 10%,#2a1b5c 0,transparent 55%),
-         radial-gradient(ellipse at 80% 90%,#0e3a4f 0,transparent 50%),#05060f; }}
-  main {{ text-align:center; padding:2rem; }}
-  h1 {{ font-size:clamp(1.6rem,4vw,2.6rem); margin:0 0 .5rem; }}
-  code {{ color:#22d3ee; }}
-  footer {{ position:fixed; bottom:1rem; width:100%; text-align:center; color:#8b90b8; font-size:.85rem; }}
-</style>
-</head>
-<body>
-<main>
-  <h1>{heading}</h1>
-  <p>{text} <code>{slug}</code></p>
-</main>
-<footer>Powered by Deployra</footer>
-</body>
-</html>
-"""
 
 DEFAULT_CONF = """# Deployra — default server (unknown host)
 server {
@@ -63,9 +37,7 @@ def ensure_site_dir(sites_dir: Path, slug: str) -> Path:
     path = site_dir(sites_dir, slug)
     if not path.exists():
         path.mkdir(parents=True)
-        lang = i18n.default_language()  # strona dla odwiedzających — stały język węzła (DEPLOYRA_LANG)
-        texts = {key: i18n.server.raw(f"node.placeholder.{key}", lang) for key in ("ready", "heading", "text")}
-        (path / "index.html").write_text(PLACEHOLDER.format(slug=slug, lang=lang, **texts), encoding="utf-8")
+        (path / "index.html").write_text(starter_page.render(slug), encoding="utf-8")
     return path
 
 

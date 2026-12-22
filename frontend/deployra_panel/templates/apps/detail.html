@@ -256,6 +256,7 @@
   </div>
 
   {% if spec.endpoint == "local" and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+  <div class="card" id="app-standby" hx-get="/apps/{{ app.id }}/standby" hx-trigger="load, standby-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
   {% set movable = other_nodes | selectattr("fit", "in", ["ok", "tight", "unknown"]) | list %}
   <div class="card move-card">
     <div class="card-head compact"><h3><i class="bi bi-truck"></i> {{ t("move.title") }}</h3>{% if other_nodes and other_nodes[0].need %}<span class="small muted">{{ t("move.needs", mb=other_nodes[0].need) }}</span>{% endif %}</div>

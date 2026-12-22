@@ -39,14 +39,18 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Aktualizacje aplikacji** | nowy build tego samego tagu (`php:8.3-apache`, `ghost:5-alpine`) i nowsze wersje przypiętych tagów (`grafana:11.2.0` → `11.3.0`) — strzałka na ikonie aplikacji albo automatyczna aktualizacja, do wyboru w ustawieniach i per aplikacja |
 | **Ruch i bezpieczeństwo** | topka adresów IP z krajem i ISP (DB-IP Lite), podejrzane adresy (zalew zapytań, skanery, szukanie dziur), bany w nginx i firewallu (ipset), opcjonalny auto-ban z białą listą · **przegląd zabezpieczeń**: bazy otwarte na świat, konta bez 2FA, brak kopii, strony bez HTTPS |
 | **Uptime** (à la Uptime Kuma) | monitory aplikacji, kontenerów, węzłów i URL, uptime 24 h / 7 dni / 30 dni, powiadomienia (panel, Discord, ntfy, Slack) · **publiczna strona statusu** wybranych usług pod własnym linkiem, bez logowania |
-| **Panel** | FastAPI + Jinja2 + htmx + Alpine (bez NiceGUI, bez kroku build), ciemny kosmiczny motyw, użytkownicy i uprawnienia, SQLite albo MySQL/MariaDB · **szybkie szukanie** (Ctrl+K) · na telefonie dolny pasek i ikona na ekranie głównym |
+| **Panel** | FastAPI + Jinja2 + htmx + Alpine (bez NiceGUI, bez kroku build), **siedem motywów** (jasny, ciemne i „jak w systemie”), osobno dla każdego konta, użytkownicy i uprawnienia, SQLite albo MySQL/MariaDB z **przeniesieniem działającego panelu na własny MySQL** · **szybkie szukanie** (Ctrl+K) · na telefonie dolny pasek i ikona na ekranie głównym |
 | **Asystent AI** | czat w rogu panelu, który sprawdza i działa tymi samymi narzędziami co serwer MCP (nigdy nie usuwa) — Claude, ChatGPT, Gemini, OpenRouter, Mistral, Groq, DeepSeek, Grok, lokalna Ollama albo dowolne API zgodne z OpenAI; ukryty, dopóki nie dodasz klucza (Ustawienia → Asystent AI) |
-| **Języki** | polski i angielski — każdy użytkownik wybiera swój w menu konta; nowy język to jeden plik JSON |
+| **Języki** | polski i angielski — każdy użytkownik wybiera swój przyciskiem na górnym pasku, zapisuje się przy koncie; nowy język to jeden plik JSON |
 | **Aplikacje z plików** | wrzucasz ZIP (albo SFTP), a Deployra to uruchamia: PHP + Apache, Python (skrypt, Flask, FastAPI, Django), Node.js (skrypt, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — zależności instalują się same |
 | **Zasoby i alerty** | podzespoły każdego węzła (maszyna, procesor, RAM, dyski, karta graficzna) · historia CPU / RAM / dysku węzłów i aplikacji, progi z czasem trwania, wykrywanie OOM i pętli restartów · działa też tam, gdzie dostawca nie daje limitów RAM/CPU (mikr.us i inne LXC, OpenVZ, Docker bez roota): węzeł sam to wykrywa i pomija tylko te limity · powiadomienia do panelu, webhooka, Discorda, Slacka, Telegrama, ntfy, Gotify, Pushovera albo e-mailem — kanały wybierasz osobno dla każdej reguły |
 | **Podział RAM-u** | opcjonalnie na węźle: Deployra obserwuje zużycie i bez restartów zabiera nadmiar limitu aplikacjom, które go nie używają, a dokłada tym, którym brakuje |
 | **Konta dla znajomych** | konto tylko z przypisanymi serwerami albo **konto na węzeł**: kolega ma ten sam kreator co Ty (obraz Dockera, compose, strona, Git, PHP/Python/Node i inny kod z plików, szablony, `docker run`) na wybranych węzłach; liczba aplikacji, RAM i CPU osobno: limit albo bez limitu. Strona dostaje subdomenę z domen, na które pozwolisz, albo własną domenę kolegi: Deployra pokazuje, jaki rekord DNS dodać, pilnuje go i sama włącza HTTPS. Strony idą przez reverse proxy, a bazy są tylko wewnętrzne, więc otwarte porty węzła zostają dla gier. Jego aplikacje widzą tylko siebie nawzajem, a administrator widzi wszystkie razem z właścicielem |
 | **Przenoszenie aplikacji** | jednym kliknięciem aplikacja z plikami, wolumenami i kontami SFTP jedzie na inny węzeł, domena przełącza się sama, nieudane przenosiny się wycofują; opcjonalnie automatycznie z węzła, któremu kończy się RAM |
+| **Zapasowy węzeł** | zatrzymana kopia aplikacji czeka na drugim serwerze; gdy główny przestaje odpowiadać, domena sama przełącza się na nią, a potem wraca. Dla aplikacji bez wolumenów i bez compose |
+| **Bank danych** | wszystkie bazy MySQL/MariaDB w jednym miejscu: z pakietu hostingu, z aplikacji i zakładane w panelu, z podglądem tabel. Każde konto widzi tylko swoje, administrator wszystkie |
+| **Powiadomienia na telefon** | alerty jako zwykłe powiadomienia przeglądarki, także gdy panel jest zamknięty, bez dodatkowej aplikacji i konta |
+| **API** | `/api/v1` z tokenami, które robią tylko to, co zaznaczysz (podgląd, wdrażanie, start i stop, logi) i tylko na wybranych aplikacjach, z gotowym przykładem dla GitHub Actions |
 | **Kopie zapasowe** | stan panelu i **bazy danych aplikacji** (PostgreSQL, MySQL/MariaDB, MongoDB) według harmonogramu na S3/R2/MinIO, SFTP, FTP albo dysk — z retencją, pobieraniem i przywracaniem |
 | **Mapa** | graf całej infrastruktury: panel → bramki → węzły → kontenery LXC → aplikacje → domeny, ze stanem każdego elementu |
 | **Pluginy** | szablony aplikacji do kreatora (wbudowane: PostgreSQL, MariaDB, MySQL, Redis, MongoDB), paczki językowe, kod Pythona z własnymi stronami i obsługą zdarzeń |
@@ -358,7 +362,7 @@ ostatni wynik i listę plików do pobrania albo **przywrócenia** do kontenera; 
 
 ## Przeglądarka baz (MySQL / MariaDB)
 
-**Narzędzia → Bazy danych** i przycisk **Baza danych** na stronie aplikacji — podgląd baz jak w phpMyAdminie, bez instalowania
+**Narzędzia → Bank danych** i przycisk **Baza danych** na stronie aplikacji — podgląd baz jak w phpMyAdminie, bez instalowania
 czegokolwiek: lista baz i tabel, dane z sortowaniem, wyszukiwaniem i stronicowaniem, struktura (kolumny, indeksy, `CREATE TABLE`)
 oraz konsola SQL (kilka instrukcji naraz, Ctrl+Enter).
 
@@ -371,6 +375,23 @@ oraz konsola SQL (kilka instrukcji naraz, Ctrl+Enter).
 
 Hasła połączeń są zaszyfrowane kluczem panelu. Uprawnienia: **Przeglądanie baz danych** (podgląd) i **Zapytania SQL i połączenia
 z bazami** (konsola SQL, dodawanie i edycja połączeń). Węzeł musi mieć wersję 1.8.0 lub nowszą.
+
+## Panel na własnym MySQL
+
+**Ustawienia → Baza panelu**: podajesz pustą bazę MySQL albo MariaDB, panel sprawdza połączenie, kopiuje wszystkie dane i dopiero wtedy
+się przełącza. Gdy coś się nie uda, zostaje na SQLite. Tą samą stroną można wrócić. Adres i hasło leżą zaszyfrowane w `database.json`
+w wolumenie panelu. Jeśli ta baza przepadnie i panel przez to nie wstaje, usuń `database.json` i uruchom go ponownie: wróci do pliku
+SQLite z dnia przeniesienia. Ustawiona zmienna `DEPLOYRA_DB` ma pierwszeństwo i wyłącza tę stronę.
+
+## Zapasowy węzeł
+
+Włącza się go na stronie aplikacji. Kopia odświeża się po każdym wdrożeniu i co wybrany czas (domyślnie raz na dobę). Panel przełącza
+domenę, gdy główny węzeł nie odpowiada przez ustawioną liczbę minut **i** bramka też go nie widzi, więc sama awaria łącza z panelem nic
+nie zmieni. Gdy stary węzeł wróci, jego wersja jest zatrzymywana i odświeżana, a jego dotychczasowe pliki zostają obok jako `.bak-…`.
+
+- Pliki zmienione od ostatniego odświeżenia nie trafią na zapasowy serwer, jeśli główny padnie nagle.
+- Panel i bramka muszą działać. Jeśli stoją na serwerze, który padł, domeny nie ma kto przełączyć.
+- Oba węzły muszą mieć wersję 5.1.0 lub nowszą.
 
 ## Zasoby i alerty
 

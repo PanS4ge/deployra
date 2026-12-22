@@ -11,8 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
-from ..permissions import Permission
-from ..services import databases
+from ..permissions import Permission, has
+from ..services import bank, databases
 from ..web import redirect, render, safe_next, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -30,15 +30,23 @@ def _apps(panel: Panel) -> list[dict]:
     return panel.db.fetchall("SELECT id, name, node_id FROM apps ORDER BY name")
 
 
+def _owners(panel: Panel) -> list[dict]:
+    return panel.db.fetchall("SELECT id, email FROM users ORDER BY email")
+
+
 @router.get("/databases")
 def databases_page(request: Request, panel: Panel = Depends(get_panel), user: dict = VIEW):
     return render(request, "databases/list.html", title=t("db.title"), connections=databases.connections(panel), nodes=_nodes(panel),
-                  apps=_apps(panel), preset={})  # fmt: skip
+                  apps=_apps(panel), owners=_owners(panel), preset={})  # fmt: skip
 
 
 @router.get("/databases/discovered")
 async def discovered(request: Request, panel: Panel = Depends(get_panel), user: dict = VIEW):
-    return render(request, "databases/_discovered.html", items=await databases.discovered(panel))
+    items = await databases.discovered(panel)
+    apps = {row["slug"]: row for row in panel.db.fetchall("SELECT a.id, a.slug, a.name, u.email AS owner FROM apps a LEFT JOIN users u ON u.id = a.owner_id")}
+    for item in items:
+        item["panel_app"] = apps.get(item.get("app") or "") or apps.get(item.get("stack") or "")
+    return render(request, "databases/_discovered.html", items=items, home="/databases")
 
 
 # --- połączenia ----------------------------------------------------------------------------------------
@@ -53,6 +61,11 @@ async def _values(panel: Panel, form: Any, existing: dict | None = None) -> dict
             secret = databases.env_password(await databases.app_env(panel, app), env_key)
             if secret:
                 values["password"] = panel.sealer.seal(secret)
+    if "owner_id" in form:  # wybór jest tylko na liście; formularz przy aplikacji nie zmienia właściciela
+        owner = _int(form.get("owner_id"), 0)
+        if owner and not panel.db.get("users", owner):
+            raise ValueError(t("msg.no_user"))
+        values["owner_id"] = owner or None
     return values
 
 
@@ -97,6 +110,11 @@ async def delete_connection(conn_id: int, request: Request, panel: Panel = Depen
     return redirect(request, _next(form, "/databases"), t("db.deleted"))
 
 
+@router.post("/databases/connections/{conn_id}/login")
+def connection_login(conn_id: int, request: Request, panel: Panel = Depends(get_panel), user: dict = WRITE):
+    return render(request, "databases/_login.html", login=bank.login(panel, databases.get(panel, conn_id)))
+
+
 # --- przeglądarka ------------------------------------------------------------------------------------------
 
 
@@ -119,9 +137,8 @@ def _app_context(panel: Panel, source: databases.Source, app_param: str) -> dict
     return panel.db.get("apps", app_id) if app_id else None
 
 
-@router.get("/databases/{key}")
-async def browser(key: str, request: Request, panel: Panel = Depends(get_panel), user: dict = VIEW):
-    source = _source(panel, key)
+async def browser_page(request: Request, panel: Panel, source: databases.Source, home: str, can_write: bool, app: dict | None = None):
+    """Widok przeglądarki dla administratora (`/databases`) i konta (`/bank`): różnią się adresem i tym, skąd wzięło się źródło."""
     q = request.query_params
     db, table = q.get("db") or "", q.get("table") or ""
     tab = q.get("tab") if q.get("tab") in TABS else "rows"
@@ -129,7 +146,7 @@ async def browser(key: str, request: Request, panel: Panel = Depends(get_panel),
     state = {"db": db, "table": table, "tab": tab if table or tab == "sql" else "", "page": max(1, _int(q.get("page"), 1)), "per": per_page,
              "order": q.get("order") or "", "dir": "desc" if q.get("dir") == "desc" else "", "col": q.get("col") or "", "q": q.get("q") or "",
              "sys": "1" if q.get("sys") else "", "app": q.get("app") or ""}  # fmt: skip
-    base = f"/databases/{source.key}"
+    base = f"{home}/{source.key}"
 
     def link(**changes: Any) -> str:
         merged = {**state, **changes}
@@ -158,14 +175,12 @@ async def browser(key: str, request: Request, panel: Panel = Depends(get_panel),
     return render(
         request, "databases/browser.html", title=table or db or source.title, source=source, base=base, state=state, link=link,
         overview=overview, databases=overview.get("databases") or [], tables=data.get("tables"), rows=rows, structure=data.get("structure"),
-        pages=pages, per_options=PER_PAGE, error=error, app=_app_context(panel, source, state["app"]), default_sql=default_sql,
-        system_names=databases.SYSTEM_DATABASES,
+        pages=pages, per_options=PER_PAGE, error=error, app=app, default_sql=default_sql, system_names=databases.SYSTEM_DATABASES, home=home,
+        can_write=can_write, owners=_owners(panel) if can_write and home == "/databases" else [],
     )  # fmt: skip
 
 
-@router.post("/databases/{key}/sql")
-async def run_sql(key: str, request: Request, panel: Panel = Depends(get_panel), user: dict = WRITE):
-    source = _source(panel, key)
+async def sql_result(request: Request, panel: Panel, source: databases.Source):
     form = await request.form()
     sql = str(form.get("sql") or "").strip()
     if not sql:
@@ -177,6 +192,28 @@ async def run_sql(key: str, request: Request, panel: Panel = Depends(get_panel),
     except databases.DbError as exc:
         result = {"results": [], "error": str(exc), "elapsed": None}
     return render(request, "databases/_sql_result.html", result=result)
+
+
+@router.get("/databases/{key}")
+async def browser(key: str, request: Request, panel: Panel = Depends(get_panel), user: dict = VIEW):
+    source = _source(panel, key)
+    app = _app_context(panel, source, request.query_params.get("app") or "")
+    return await browser_page(request, panel, source, "/databases", has(user, Permission.ALLOW_DATABASES_WRITE), app)
+
+
+@router.post("/databases/{key}/sql")
+async def run_sql(key: str, request: Request, panel: Panel = Depends(get_panel), user: dict = WRITE):
+    return await sql_result(request, panel, _source(panel, key))
+
+
+@router.post("/databases/{key}/create")
+async def create_database(key: str, request: Request, panel: Panel = Depends(get_panel), user: dict = WRITE):
+    form = await request.form()
+    try:
+        conn_id = await bank.create_database(panel, _source(panel, key), str(form.get("name") or ""), _int(form.get("owner_id"), 0) or None)
+    except databases.DbError as exc:
+        return toast(str(exc), "err", status=400)
+    return redirect(request, f"/databases?login={conn_id}#c{conn_id}", t("bank.created"))
 
 
 # --- baza aplikacji -------------------------------------------------------------------------------------
@@ -195,5 +232,5 @@ async def app_database(app_id: int, request: Request, manage: str = "", panel: P
         {"kind": "remote", "node_id": app["node_id"], "endpoint": context["ep"]}  # fmt: skip
     return render(
         request, "databases/app.html", title=t("db.app_title"), app=app, sources=sources, context=context, suggestion=suggestion,
-        preset=preset, nodes=_nodes(panel), apps=_apps(panel),
+        preset=preset, nodes=_nodes(panel), apps=_apps(panel), home="/databases",
     )  # fmt: skip

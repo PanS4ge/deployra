@@ -198,9 +198,10 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         else:
             await _expose(panel, job, app, node, host_port, options, upstream_host)
         panel.db.update("apps", app_id, status="running", last_deploy_at=now())
-        from . import app_updates
+        from . import app_updates, standby
 
         app_updates.after_deploy(panel, app, refresh)
+        standby.after_deploy(panel, app_id)
         job.log(t("deploy.done"))
         panel.plugins.emit("app.deployed", app=panel.db.get("apps", app_id), job=job.id)
         return {"host_port": host_port}
@@ -486,6 +487,9 @@ async def remove(panel: Any, job: Job, app_id: int, delete_data: bool) -> None:
     app = panel.db.get("apps", app_id)
     if not app:
         raise JobFailed(t("msg.no_app"))
+    from . import standby
+
+    await standby.forget(panel, job, app)
     node = panel.node(app["node_id"])
     if node and node["status"] == "paired":
         try:

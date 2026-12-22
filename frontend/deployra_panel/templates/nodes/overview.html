@@ -88,7 +88,7 @@
 
     <div class="card-body stack" x-show="tab === 'compose'" x-cloak>
       <div class="small">{{ t("invite.compose_hint") }}</div>
-      <div class="callout small" style="background: rgba(139, 92, 246, 0.08); border-color: rgba(139, 92, 246, 0.3)"><i class="bi bi-box"></i> <div>{{ t("invite.portainer_1") }} {{ t("invite.portainer_2") }} {{ t("invite.portainer_3") }}</div></div>
+      <div class="callout small" style="background: rgba(var(--accent-rgb), 0.08); border-color: rgba(var(--accent-rgb), 0.3)"><i class="bi bi-box"></i> <div>{{ t("invite.portainer_1") }} {{ t("invite.portainer_2") }} {{ t("invite.portainer_3") }}</div></div>
       {{ copy_box(snippets.compose) }}
       <div class="small dim">{{ t("nolimit.install") }}</div>
     </div>

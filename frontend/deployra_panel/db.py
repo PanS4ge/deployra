@@ -14,11 +14,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 JSON_COLUMNS = {"domains", "target", "redirect", "locations", "users", "clients", "lan_subnets", "info", "login_users", "external_wg", "vulns", "items",
                 "ignored_ids", "ssh", "backup_codes", "details", "default_dns",
-                "default_allowed_ips", "client_dns", "client_allowed_ips", "origin", "pinned", "quota", "dns_check"}  # fmt: skip
+                "default_allowed_ips", "client_dns", "client_allowed_ips", "origin", "pinned", "quota", "dns_check", "app_ids"}  # fmt: skip
 
 
 def now() -> str:
@@ -42,20 +42,21 @@ class Database:
             import pymysql
 
             self.dialect = "mysql"
-            self._mysql_args = {
-                "host": parsed.hostname or "localhost",
-                "port": parsed.port or 3306,
-                "user": unquote(parsed.username or ""),
-                "password": unquote(parsed.password or ""),
-                "database": parsed.path.lstrip("/"),
-                "charset": "utf8mb4",
-                "autocommit": True,
-                "cursorclass": pymysql.cursors.DictCursor,
-            }
-            self._conn = pymysql.connect(**self._mysql_args)
+            self._conn = pymysql.connect(**mysql_args(url))
         else:
             raise ValueError("DEPLOYRA_DB: sqlite:///ścieżka albo mysql://user:hasło@host:3306/baza")
         self._in_tx = False
+
+    def switch_to(self, other: Database) -> None:
+        """Podmienia połączenie w miejscu (przeniesienie bazy): sesje, zadania i limity trzymają ten sam obiekt, więc od razu piszą do nowej."""
+        with self._lock:
+            old = self._conn
+            self.url, self.dialect, self._conn = other.url, other.dialect, other._conn
+            old.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
 
     # --- niskopoziomowe -------------------------------------------------------------
 
@@ -124,7 +125,7 @@ class Database:
 
     def insert(self, table: str, **values: Any) -> int:
         _check_ident(table, *values)
-        cols = ", ".join(values)
+        cols = ", ".join(f"`{col}`" for col in values)  # `lines` i podobne są w MySQL zastrzeżone; SQLite też zna te apostrofy
         marks = ", ".join("?" for _ in values)
         return self.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", [self._encode(v) for v in values.values()])
 
@@ -132,7 +133,7 @@ class Database:
         _check_ident(table, key, *values)
         if not values:
             return 0
-        sets = ", ".join(f"{col} = ?" for col in values)
+        sets = ", ".join(f"`{col}` = ?" for col in values)
         params = [self._encode(v) for v in values.values()] + [row_id]
         return self.execute(f"UPDATE {table} SET {sets} WHERE {key} = ?", params)
 
@@ -189,6 +190,35 @@ class Database:
             self.execute("INSERT INTO schema_version (version) VALUES (?)", [version])
             current = version
         return current
+
+
+def mysql_args(url: str) -> dict[str, Any]:
+    """Argumenty PyMySQL z adresu `mysql://user:hasło@host:3306/baza[?ssl=require|verify]`."""
+    import ssl
+
+    import pymysql
+
+    parsed = urlparse(url)
+    args = {
+        "host": parsed.hostname or "localhost",
+        "port": parsed.port or 3306,
+        "user": unquote(parsed.username or ""),
+        "password": unquote(parsed.password or ""),
+        "database": unquote(parsed.path.lstrip("/")),
+        "charset": "utf8mb4",
+        "autocommit": True,
+        "cursorclass": pymysql.cursors.DictCursor,
+        "connect_timeout": 10,  # martwy serwer ma dać błąd, a nie zawiesić panel
+        "read_timeout": 180,
+        "write_timeout": 180,
+    }
+    mode = (parse_qs(parsed.query).get("ssl") or [""])[0]
+    if mode:
+        context = ssl.create_default_context()
+        if mode != "verify":  # hosting z własnym certyfikatem: szyfrujemy bez sprawdzania nazwy
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+        args["ssl"] = context
+    return args
 
 
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")

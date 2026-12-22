@@ -495,5 +495,8 @@ async def delete(request: Request, node: dict = Depends(node_or_404), panel: Pan
     apps = panel.db.fetchall("SELECT slug FROM apps WHERE node_id = ?", [node["id"]])
     if apps:
         raise LookupError(t("msg.node_has_apps", apps=", ".join(a["slug"] for a in apps)))
+    copies = panel.db.fetchall("SELECT a.name FROM app_standby s JOIN apps a ON a.id = s.app_id WHERE s.node_id = ? ORDER BY a.name", [node["id"]])
+    if copies:
+        raise LookupError(t("standby.node_in_use", apps=", ".join(a["name"] for a in copies)))
     await sync.remove_node(panel, node)
     return redirect(request, "/nodes", t("msg.node_deleted", name=node["name"]))

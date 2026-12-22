@@ -589,3 +589,54 @@
     });
   });
 })();
+
+// Moje konto → powiadomienia na telefon: stan tego urządzenia, włączenie i wyłączenie
+window.pushCard = function (key, known) {
+  const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const same = (a, b) => !!a && a.byteLength === b.length && new Uint8Array(a).every((v, i) => v === b[i]);
+  const hash = async (text) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const headers = () => ({"X-CSRF-Token": document.querySelector("meta[name=csrf-token]").content});
+  return {
+    state: "", busy: false, error: "",
+    async init() {
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      if (!window.isSecureContext) this.state = "insecure";
+      else if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) this.state = ios ? "ios" : "unsupported";
+      else if (Notification.permission === "denied") this.state = "denied";
+      else {
+        const reg = await navigator.serviceWorker.getRegistration("/");
+        const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        this.state = sub && known.includes(await hash(sub.endpoint)) ? "on" : "off";
+      }
+    },
+    async enable() {
+      this.busy = true; this.error = "";
+      try {
+        if (await Notification.requestPermission() !== "granted") { this.state = Notification.permission === "denied" ? "denied" : "off"; return; }
+        await navigator.serviceWorker.register("/sw.js", {scope: "/"});
+        const reg = await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (sub && !same(sub.options.applicationServerKey, bytes(key))) { await sub.unsubscribe(); sub = null; }  // np. panel postawiony od nowa
+        sub = sub || await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: bytes(key)});
+        const res = await fetch("/account/push/subscribe", {method: "POST", headers: {...headers(), "Content-Type": "application/json"}, body: JSON.stringify(sub.toJSON())});
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error || body.detail || `HTTP ${res.status}`);
+        }
+        location.reload();
+      } catch (e) { this.error = e.message || String(e); } finally { this.busy = false; }
+    },
+    async disable() {
+      this.busy = true; this.error = "";
+      try {
+        const reg = await navigator.serviceWorker.getRegistration("/");
+        const sub = reg && await reg.pushManager.getSubscription();
+        if (sub) {
+          await fetch("/account/push/off", {method: "POST", headers: headers(), body: new URLSearchParams({endpoint: sub.endpoint})});
+          await sub.unsubscribe();
+        }
+        location.reload();
+      } catch (e) { this.error = e.message || String(e); } finally { this.busy = false; }
+    },
+  };
+};

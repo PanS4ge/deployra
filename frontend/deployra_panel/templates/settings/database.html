@@ -1,0 +1,53 @@
+{% extends "settings/_layout.html" %}
+{% block crumbs %}<div class="crumbs"><a href="/settings">{{ t("nav.settings") }}</a> /</div>{% endblock %}
+{% block settings %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-database"></i> {{ t("dbmove.now") }}</h3><span class="spacer"></span><span class="badge ok">{{ "MySQL" if info.dialect == "mysql" else "SQLite" }} {{ info.version }}</span></div>
+  <div class="card-body stack">
+    <dl class="kv">
+      <dt>{{ t("dbmove.place") }}</dt><dd class="mono">{{ info.place }}</dd>
+      <dt>{{ t("dbmove.size") }}</dt><dd>{{ info.size | bytes }}</dd>
+      <dt>{{ t("dbmove.rows") }}</dt><dd>{{ info.rows }} <span class="muted small">({{ t("dbmove.tables", count=info.tables) }})</span></dd>
+      <dt>{{ t("dbmove.biggest") }}</dt><dd class="small muted">{% for name, count in info.top if count %}<span class="mono">{{ name }}</span> {{ count }}{{ ", " if not loop.last }}{% endfor %}</dd>
+    </dl>
+    {% if info.pinned %}<div class="callout info"><i class="bi bi-info-circle"></i><div>{{ t("dbmove.pinned") }}</div></div>{% endif %}
+  </div>
+</div>
+
+{% if not info.pinned and info.dialect == "sqlite" %}
+<form class="card" hx-post="/settings/database/move" hx-swap="none" hx-confirm="{{ t('dbmove.confirm') }}">
+  <div class="card-head"><h3><i class="bi bi-box-arrow-right"></i> {{ t("dbmove.move_title") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("dbmove.move_hint") }}</div>
+    <div class="form-grid">
+      <div class="field"><label for="dm-host">{{ t("db.host") }}</label><input class="input mono" id="dm-host" name="host" placeholder="mysql.example.com" autocomplete="off" required></div>
+      <div class="field"><label for="dm-port">Port</label><input class="input mono" id="dm-port" name="port" type="number" min="1" max="65535" value="3306"></div>
+      <div class="field"><label for="dm-name">{{ t("dbmove.name") }}</label><input class="input mono" id="dm-name" name="dbname" placeholder="deployra" autocomplete="off" required></div>
+      <div class="field"><label for="dm-ssl">SSL</label>
+        <select class="select" id="dm-ssl" name="ssl">
+          <option value="">{{ t("db.ssl_off") }}</option><option value="require">{{ t("db.ssl_require") }}</option><option value="verify">{{ t("db.ssl_verify") }}</option>
+        </select></div>
+      <div class="field"><label for="dm-user">{{ t("db.user") }}</label><input class="input mono" id="dm-user" name="username" autocomplete="off" required></div>
+      <div class="field"><label for="dm-pass">{{ t("common.password") }}</label><input class="input" id="dm-pass" name="password" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
+    </div>
+    <ul class="small muted" style="margin: 0; padding-left: 18px">
+      <li>{{ t("dbmove.point_pause") }}</li>
+      <li>{{ t("dbmove.point_safe") }}</li>
+      <li>{{ t("dbmove.point_key") }}</li>
+    </ul>
+    <div class="row" style="justify-content: flex-end; gap: 8px">
+      <button type="button" class="btn ghost" hx-post="/settings/database/test" hx-include="closest form" hx-swap="none" hx-confirm="unset"><span class="spin"></span><i class="bi bi-plug"></i> {{ t("db.test") }}</button>
+      <button class="btn primary"><span class="spin"></span><i class="bi bi-box-arrow-right"></i> {{ t("dbmove.move") }}</button>
+    </div>
+  </div>
+</form>
+{% elif not info.pinned %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-arrow-counterclockwise"></i> {{ t("dbmove.back_title") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("dbmove.back_hint") }}</div>
+    <div class="row" style="justify-content: flex-end"><button class="btn" hx-post="/settings/database/sqlite" hx-swap="none" hx-confirm="{{ t('dbmove.back_confirm') }}"><span class="spin"></span><i class="bi bi-arrow-counterclockwise"></i> {{ t("dbmove.back") }}</button></div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

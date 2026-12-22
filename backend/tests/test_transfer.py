@@ -123,3 +123,52 @@ def test_usage_reports_app_containers(api, ctx):
     container.update(oom=True, restarts=4)
     second = api.request("GET", "/api/usage").json()["apps"]["web"]
     assert second["oom_at"] and second["restarts"] == 4 and second["cpu"] is not None
+
+
+def test_standby_copy_is_ready_but_stopped(api, ctx):
+    """Kopia na zapasowym węźle: strona wstaje na próbę i gaśnie, bot nie rusza nawet na chwilę."""
+    web = {"slug": "web", "source": {"kind": "image", "image": "nginx"}, "container_port": 80, "cold": True}
+    first = run(api, "POST", "/api/apps/deploy", web)
+    assert first["job"]["status"] == "ok" and first["job"]["result"]["host_port"], first["lines"]
+    bot = {"slug": "bot", "source": {"kind": "runtime", "runtime": "python-script"}, "cold": True}
+    assert run(api, "POST", "/api/apps/deploy", bot)["job"]["status"] == "ok"
+    worker = {"slug": "worker", "source": {"kind": "image", "image": "redis"}, "container_port": 6379, "background": True, "cold": True}
+    assert run(api, "POST", "/api/apps/deploy", worker)["job"]["status"] == "ok"
+    states = {c["name"]: c["state"] for c in ctx.docker.api.containers_.values()}
+    assert states["app-web"] == "exited" and states["app-bot"] == states["app-worker"] == "created"
+    for slug, kind in (("web", "image"), ("bot", "runtime")):
+        assert run(api, "POST", f"/api/apps/{slug}/power", {"kind": kind, "running": True})["job"]["status"] == "ok"
+    assert {c["state"] for c in ctx.docker.api.containers_.values() if c["name"] in ("app-web", "app-bot")} == {"running"}
+    ctx.docker.api.crash_images.add("nginx:zly")
+    broken = run(api, "POST", "/api/apps/deploy", {**web, "slug": "zly", "source": {"kind": "image", "image": "nginx:zly"}})
+    assert broken["job"]["status"] == "error"  # kopia, która nie wstaje, nie udaje gotowej
+
+
+def test_refreshed_copy_replaces_files_without_leaving_backups(ctx, monkeypatch):
+    job = type("J", (), {"log": lambda self, text: None})()
+    root = ctx.config.sites_dir / "www"
+
+    def bundle(text):
+        work = ctx.config.srv_dir / "w"
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "index.html").write_text(text, encoding="utf-8")
+        inner = ctx.config.srv_dir / "bundle"
+        inner.mkdir(exist_ok=True)
+        transfer._tar_dir(work, inner / "files.tar.gz")
+        (inner / "manifest.json").write_text('{"slug": "www", "files": true}', encoding="utf-8")
+        tid = transfer.new_id()
+        transfer.transfer_dir(ctx.config).mkdir(parents=True, exist_ok=True)
+        with tarfile.open(transfer.bundle_path(ctx.config, tid), "w") as tar:
+            tar.add(inner, arcname=".")
+        return tid
+
+    transfer.import_bundle(ctx, job, "www", bundle("1"), replace=True)
+    transfer.import_bundle(ctx, job, "www", bundle("2"), replace=True)
+    assert (root / "index.html").read_text() == "2" and not list(root.parent.glob(".bak-www-*"))
+    monkeypatch.setattr(transfer, "_import_sftp", lambda *a: (_ for _ in ()).throw(RuntimeError("dysk")))
+    with pytest.raises(RuntimeError):
+        transfer.import_bundle(ctx, job, "www", bundle("3"), replace=True)
+    assert (root / "index.html").read_text() == "2" and not list(root.parent.glob(".bak-www-*"))  # nieudane odświeżenie nic nie psuje
+    monkeypatch.undo()
+    transfer.import_bundle(ctx, job, "www", bundle("4"))
+    assert len(list(root.parent.glob(".bak-www-*"))) == 1  # zwykłe przenosiny dalej odkładają poprzednie pliki

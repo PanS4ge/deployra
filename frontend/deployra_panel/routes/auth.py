@@ -15,6 +15,7 @@ from loguru import logger
 
 from deployra_common.passwords import dummy_hash, hash_password, needs_rehash, verify_password
 
+from .. import themes
 from ..context import Panel, get_panel
 from ..db import now
 from ..i18n import LANG_COOKIE, catalog, lang, t
@@ -218,6 +219,18 @@ def set_language(request: Request, lang: str = Form(...), panel: Panel = Depends
         panel.db.update("users", user["id"], lang=code)
     response = Response(status_code=204, headers={"HX-Refresh": "true"})
     response.set_cookie(LANG_COOKIE, code, max_age=365 * 86400, samesite="lax", path="/")
+    return response
+
+
+@router.post("/theme")
+def set_theme(request: Request, theme: str = Form(...), panel: Panel = Depends(get_panel)):
+    """Motyw: przy koncie (gdy zalogowany) i w ciasteczku (dla ekranu logowania). Kolory przełącza od razu przeglądarka."""
+    if theme not in themes.THEMES:
+        return toast("?", "err", status=400)
+    if request.state.user:
+        panel.db.update("users", request.state.user["id"], theme=theme)
+    response = Response(status_code=204)
+    response.set_cookie(themes.COOKIE, theme, max_age=365 * 86400, samesite="lax", path="/")
     return response
 
 

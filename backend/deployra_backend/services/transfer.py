@@ -74,12 +74,15 @@ def _untar(archive: Path, target: Path) -> None:
         tar.extractall(target, filter="data")
 
 
-def _set_aside(path: Path, job: Job) -> None:
+def _set_aside(path: Path, job: Job, quiet: bool = False) -> Path | None:
     """Coś już tu leży (np. stara kopia po wcześniejszych przenosinach) — odkładamy zamiast nadpisywać."""
-    if path.exists():
-        backup = path.with_name(f".bak-{path.name}-{int(time.time())}")
-        path.rename(backup)
+    if not path.exists():
+        return None
+    backup = path.with_name(f".bak-{path.name}-{int(time.time())}")
+    path.rename(backup)
+    if not quiet:
         job.log(tr("node.transfer.set_aside", path=str(path), backup=backup.name))
+    return backup
 
 
 def app_volumes(ctx: Any, slug: str, spec: AppSpec) -> tuple[list[dict[str, Any]], list[str]]:
@@ -164,7 +167,9 @@ def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool) -> dict[str
         shutil.rmtree(work, ignore_errors=True)
 
 
-def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str) -> dict[str, Any]:
+def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str, replace: bool = False) -> dict[str, Any]:
+    """Rozpakowuje paczkę. To, co już leżało na jej miejscu, zostaje obok jako `.bak-…`; z `replace` (kopia na zapasowym
+    węźle odświeżana co jakiś czas) znika po udanym rozpakowaniu, a po nieudanym wraca na swoje miejsce."""
     cfg = ctx.config
     check_slug(slug)
     bundle = bundle_path(cfg, transfer_id)
@@ -174,6 +179,14 @@ def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str) -> dict[str, 
     if free < bundle.stat().st_size * 2:
         raise JobFailed(tr("node.transfer.no_space", free=format_bytes(free), need=format_bytes(bundle.stat().st_size * 2)))
     work = transfer_dir(cfg) / f".in-{transfer_id}"
+    aside: dict[Path, Path] = {}
+
+    def make_room(path: Path) -> None:
+        backup = _set_aside(path, job, quiet=replace)
+        if backup:
+            aside[path] = backup
+        path.mkdir(parents=True)
+
     try:
         _untar(bundle, work)
         manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
@@ -182,13 +195,11 @@ def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str) -> dict[str, 
         if manifest.get("files"):
             job.log(tr("node.transfer.unpacking_files"))
             site = static_sites.site_dir(cfg.sites_dir, slug)
-            _set_aside(site, job)
-            site.mkdir(parents=True)
+            make_room(site)
             _untar(work / "files.tar.gz", site)
         if manifest.get("stack"):
             stack = compose.stacks_root(cfg.stacks_dir, "local") / slug
-            _set_aside(stack, job)
-            stack.mkdir(parents=True)
+            make_room(stack)
             _untar(work / "stack.tar.gz", stack)
         client = ctx.docker
         for volume in manifest.get("volumes") or []:
@@ -202,7 +213,15 @@ def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str) -> dict[str, 
             _helper(ctx, job, {name: {"bind": "/v", "mode": "rw"}, str(work / "volumes"): {"bind": "/in", "mode": "ro"}},
                     ["sh", "-c", f"find /v -mindepth 1 -delete && tar xzf /in/{name}.tar.gz -C /v"])  # fmt: skip
         imported = _import_sftp(ctx, job, manifest.get("sftp") or {}, slug)
+        if replace:
+            for backup in aside.values():
+                shutil.rmtree(backup, ignore_errors=True)
         return {"files": bool(manifest.get("files")), "volumes": [v["name"] for v in manifest.get("volumes") or []], "sftp": imported}
+    except BaseException:
+        for path, backup in aside.items() if replace else ():
+            shutil.rmtree(path, ignore_errors=True)
+            backup.rename(path)
+        raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
         bundle.unlink(missing_ok=True)

@@ -47,6 +47,7 @@ class Config:
         return Path(self.plugins_dir_env) if self.plugins_dir_env else self.data_dir / "plugins"
 
     def __post_init__(self) -> None:
+        self.db_pinned = bool(self.db_url)  # adres z DEPLOYRA_DB wygrywa z bazą wybraną w panelu
         if not self.db_url:
             self.db_url = f"sqlite:///{(self.data_dir / 'deployra.sqlite').as_posix()}"
 

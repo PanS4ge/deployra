@@ -33,7 +33,7 @@
         </div>
         {% for d in (a.domains or [])[:2] %}<a class="small mono trunc above" href="https://{{ d }}" target="_blank" rel="noopener">{{ d }} <i class="bi bi-box-arrow-up-right"></i></a>{% endfor %}
         {% if s %}<div class="row between">{{ heartbeat(s.beats[-20:]) }}{{ uptime_badge(s.uptime_24h) }}</div>{% endif %}
-        {% if a.last_error and a.status == "error" %}<div class="small" style="color: #fda4af">{{ a.last_error[:140] }}</div>{% endif %}
+        {% if a.last_error and a.status == "error" %}<div class="small" style="color: var(--err-t)">{{ a.last_error[:140] }}</div>{% endif %}
       </div>
     </div>
     {% endfor %}

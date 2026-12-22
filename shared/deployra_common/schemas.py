@@ -311,6 +311,7 @@ class AppSpec(BaseModel):
     internal: bool = False  # bez portu na hoście: widzą ją tylko inne aplikacje z tej samej sieci (np. baza)
     vpn: AppVpn | None = None  # panel dokłada przy wdrożeniu (`app_vpn.effective`); w bazie leży w opcjach aplikacji
     background: bool = False  # bot, proces w tle: Deployra nie wystawia portu ani domeny (obraz i compose; środowisko poznaje się po braku portu)
+    cold: bool = False  # jednorazowo: kopia na zapasowym węźle — kontener ma być gotowy, ale zatrzymany
     takeover: bool = False  # jednorazowo: zamiana działającego stacka lub kontenera na aplikację, bez pobierania nowszych obrazów
     cleanup: bool = False  # jednorazowo: po udanym wdrożeniu usuń stary obraz (gdy nieużywany) i kopię przejętego kontenera
 

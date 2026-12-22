@@ -23,7 +23,7 @@ NEEDS = {
     FILES: Permission.ALLOW_CONTAINER_FILES_WRITE, DEPLOY: Permission.ALLOW_DEPLOYMENT, ENV: Permission.ALLOW_DEPLOYMENT_MODIFICATIONS,
 }  # fmt: skip
 NAMES = {POWER: "power", LOGS: "logs", CONSOLE: "console", FILES: "files", DEPLOY: "deploy", ENV: "env"}
-SCOPED_PREFIXES = ("/servers", "/logout", "/language", "/login", "/static/", "/healthz", "/auth/forward", "/account", "/session/token")
+SCOPED_PREFIXES = ("/servers", "/bank", "/logout", "/language", "/theme", "/login", "/static/", "/healthz", "/auth/forward", "/account", "/session/token")
 SCOPED_EXACT = {"/apps/docker-search"}  # podpowiedzi z publicznego Docker Huba w kreatorze; nic z panelu
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import datetime, timezone
@@ -20,13 +21,13 @@ from ..i18n import catalog, t
 from ..deps import current_user, require
 from ..permissions import GROUPS, LABELS, RISKY, Permission, encode, grantable, has, parse
 from ..security import SESSION_COOKIE
-from ..services import access, cloudflared, db_backups, dns, guest
+from ..services import access, bank, cloudflared, db_backups, db_move, dns, guest
 from ..services.persistent_jobs import ARCHIVE_CHOICES
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-GENERAL_KEYS = ("panel_domain", "base_domain", "acme_email", "default_page", "default_page_target", "gravatar_default", "image_prefix", "language")
+GENERAL_KEYS = ("panel_domain", "base_domain", "acme_email", "default_page", "default_page_target", "gravatar_default", "image_prefix", "language", "theme")
 MAX_PAGE = 512 * 1024  # własna strona 404 jedzie na bramkę w każdym stanie proxy
 
 
@@ -274,7 +275,8 @@ def delete_user(request: Request, user_id: int, panel: Panel = Depends(get_panel
     panel.sessions.destroy_for_user(target["id"])
     with panel.db.transaction():
         panel.db.execute("UPDATE apps SET owner_id = NULL WHERE owner_id = ?", [target["id"]])  # serwery zostają, przejmuje je administrator
-        for table in ("api_tokens", "grants", "forward_sessions"):  # MySQL potrafi nadać ten sam numer następnemu kontu
+        bank.forget_user(panel, target["id"])
+        for table in ("api_tokens", "grants", "forward_sessions", "push_subscriptions"):  # MySQL potrafi nadać ten sam numer następnemu kontu
             panel.db.execute(f"DELETE FROM {table} WHERE user_id = ?", [target["id"]])
         panel.db.delete("users", target["id"])
     return redirect(request, "/settings/users", t("msg.user_deleted", email=target["email"]))
@@ -599,13 +601,54 @@ async def create_mcp_token_route(request: Request, panel: Panel = Depends(get_pa
     return redirect(request, "/settings/mcp", t("mcp.token_created"))
 
 
+@router.get("/settings/api")
+def api_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
+    import time
+
+    from ..services import tokens
+
+    fresh = _FRESH_TOKENS.pop("api:" + (user.get("sid") or ""), None)
+    rows = tokens.list_tokens(panel, None if has(user, Permission.FULL_ACCESS) else user["id"], api=True)
+    apps = panel.db.fetchall("SELECT id, slug, name FROM apps ORDER BY name")
+    return render(
+        request, "settings/api.html", title=t("api.title"), tab="api", tokens=rows, new_token=fresh[0] if fresh and fresh[1] > time.time() else "",
+        base_url=str(request.base_url).rstrip("/"), now_ts=time.time(), scopes=tokens.SCOPES, apps=apps, names={a["id"]: a["name"] for a in apps},
+    )  # fmt: skip
+
+
+@router.post("/settings/api/tokens")
+async def create_api_token(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS, Permission.ALLOW_MCP))):
+    import time
+
+    from ..services import tokens
+    from .api import NEEDS
+
+    form = await request.form()
+    scopes = [s for s in tokens.SCOPES if s in form.getlist("scopes")]
+    if not scopes:
+        return toast(t("api.pick_scope"), "err", status=400)
+    if missing := [t(f"api.scope.{s}") for s in scopes if s in NEEDS and not has(user, NEEDS[s])]:
+        return toast(t("api.you_cannot", what=", ".join(missing)), "err", status=403)
+    app_ids = None
+    if form.get("which") != "all":
+        app_ids = [int(i) for i in form.getlist("app_ids") if str(i).isdigit() and panel.db.get("apps", int(i))]
+        if not app_ids:
+            return toast(t("api.pick_app"), "err", status=400)
+    days = int(form["days"]) if str(form.get("days") or "").isdigit() else 90
+    raw, _ = tokens.create_token(panel, str(form.get("name") or "") or "API", user["id"], days=min(days, 3650) or None, scopes=scopes, app_ids=app_ids)
+    if user.get("sid"):
+        _FRESH_TOKENS["api:" + user["sid"]] = (raw, time.time() + 300)
+    return redirect(request, "/settings/api", t("mcp.token_created"))
+
+
 @router.post("/settings/mcp/tokens/{token_id}/delete")
 def delete_mcp_token_route(request: Request, token_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
     from ..services import tokens
 
     if not tokens.delete_token(panel, token_id, None if has(user, Permission.FULL_ACCESS) else user["id"]):
         return toast(t("mcp.token_not_yours"), "err", status=404)
-    return redirect(request, "/settings/mcp", t("mcp.token_deleted"))
+    back = "/settings/api" if "/settings/api" in request.headers.get("HX-Current-URL", "") else "/settings/mcp"
+    return redirect(request, back, t("mcp.token_deleted"))
 
 
 # --- dziennik zdarzeń ---------------------------------------------------------------------------------
@@ -641,6 +684,49 @@ def audit_retention(request: Request, days: int = Form(90), panel: Panel = Depen
     panel.db.set_setting("audit_days", max(7, min(days, 3650)))
     audit.cleanup(panel)
     return redirect(request, "/settings/audit", t("audit.retention_saved"))
+
+
+# --- baza danych panelu ----------------------------------------------------------------------------
+
+
+@router.get("/settings/database")
+def database_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
+    return render(request, "settings/database.html", title=t("dbmove.title"), tab="database", info=db_move.overview(panel))
+
+
+@router.post("/settings/database/test")
+async def database_test(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
+    url = await run_in_threadpool(db_move.url_from_form, await request.form())
+
+    def check() -> str:
+        db = db_move.connect(url)
+        try:
+            return db_move.version(db)
+        finally:
+            db.close()
+
+    return toast(t("dbmove.test_ok", version=await run_in_threadpool(check)))
+
+
+@router.post("/settings/database/move")
+async def database_move(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
+    if panel.config.db_pinned:
+        return toast(t("dbmove.pinned"), "err", status=409)
+    if any(job.kind == "db_move" and not job.done for job in panel.jobs.list()):
+        return toast(t("dbmove.running"), "warn", status=409)
+    url = await run_in_threadpool(db_move.url_from_form, await request.form())
+    job = panel.jobs.start("db_move", t("dbmove.job", place=db_move.place(url)), lambda job: asyncio.to_thread(db_move.to_mysql, panel, job, url))
+    return redirect(request, f"/jobs/{job.id}")
+
+
+@router.post("/settings/database/sqlite")
+def database_back(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
+    if panel.config.db_pinned or panel.db.dialect == "sqlite":
+        return toast(t("dbmove.pinned"), "err", status=409)
+    if any(job.kind == "db_move" and not job.done for job in panel.jobs.list()):
+        return toast(t("dbmove.running"), "warn", status=409)
+    job = panel.jobs.start("db_move", t("dbmove.job", place=db_move.SQLITE_NAME), lambda job: asyncio.to_thread(db_move.to_sqlite, panel, job))
+    return redirect(request, f"/jobs/{job.id}")
 
 
 # --- strefa ryzyka ---------------------------------------------------------------------------------

@@ -1,0 +1,51 @@
+{# Karta zapasowego węzła. `row` — ustawienia kopii (None: wyłączona), `running` — trwające odświeżanie albo przełączanie. #}
+{% set away = row and home and home.id != app.node_id %}
+<div class="card-head compact"><h3><i class="bi bi-life-preserver"></i> {{ t("standby.title") }}</h3><span class="spacer"></span>
+  {% if running %}<span class="badge info"><span class="spin" style="width: 10px; height: 10px"></span> {{ t("standby.state_busy") }}</span>
+  {% elif not row %}<span class="badge">{{ t("standby.state_off") }}</span>
+  {% elif away %}<span class="badge warn">{{ t("standby.state_away") }}</span>
+  {% elif row.error %}<span class="badge err">{{ t("standby.state_error") }}</span>
+  {% elif row.state == "ready" %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("standby.state_ready") }}</span>
+  {% else %}<span class="badge">{{ t("standby.state_waiting") }}</span>{% endif %}
+</div>
+{% if running %}<div hx-get="/apps/{{ app.id }}/standby" hx-trigger="load delay:4s" hx-target="#app-standby" hx-swap="innerHTML"></div>{% endif %}
+<div class="card-body stack">
+  {% if not row %}<div class="small muted">{{ t("standby.intro") }}</div>{% endif %}
+  {% if row %}
+  <dl class="kv">
+    <dt>{{ t("standby.works_on") }}</dt><dd>{{ node.name }}</dd>
+    <dt>{{ t("standby.copy_on") }}</dt><dd>{{ spare.name if spare else "—" }}{% if row.synced_at and row.state != "switched" %} <span class="muted small">· {{ row.synced_at | ago }}</span>{% endif %}</dd>
+    {% if row.switched_at %}<dt>{{ t("standby.last_switch") }}</dt><dd>{{ row.switched_at | ago }}</dd>{% endif %}
+  </dl>
+  {% if row.error %}<div class="callout warn small"><i class="bi bi-exclamation-triangle"></i><div>{{ row.error }}</div></div>{% endif %}
+  {% if away and row.state == "switched" and spare %}<div class="callout warn small"><i class="bi bi-info-circle"></i><div>{{ t("standby.waiting_return", node=spare.name) }}</div></div>
+  {% elif away and row.auto_back and home %}<div class="small muted">{{ t("standby.will_return", node=home.name) }}</div>{% endif %}
+  {% if running %}<a class="small" href="/jobs/{{ running.id }}"><i class="bi bi-terminal"></i> {{ running.title }}</a>{% endif %}
+  <div class="row" style="flex-wrap: wrap; gap: 8px">
+    {% if row.synced_at and spare %}<button class="btn sm" hx-post="/apps/{{ app.id }}/standby/switch" hx-swap="none" hx-confirm="{{ t('standby.switch_confirm', app=app.name, node=spare.name) }}" {{ "disabled" if running }}><i class="bi bi-arrow-left-right"></i> {{ t("standby.switch_now") }}</button>{% endif %}
+    <button class="btn sm ghost" hx-post="/apps/{{ app.id }}/standby/sync" hx-swap="none" {{ "disabled" if running }}><i class="bi bi-arrow-repeat"></i> {{ t("standby.sync_now") }}</button>
+    <button class="btn sm ghost" hx-post="/apps/{{ app.id }}/standby/off" hx-swap="none" hx-confirm="{{ t('standby.off_confirm', node=spare.name if spare else '—') }}" data-danger {{ "disabled" if running }}><i class="bi bi-x-lg"></i> {{ t("standby.turn_off") }}</button>
+  </div>
+  {% endif %}
+  {% if blocked and not row %}<div class="small muted"><i class="bi bi-info-circle"></i> {{ blocked }}</div>
+  {% elif not nodes %}<div class="small muted">{{ t("move.no_other_nodes") }}</div>
+  {% elif not blocked %}
+  {% if row %}<details><summary class="small">{{ t("standby.settings") }}</summary><div style="margin-top: 10px">{% endif %}
+  <form class="form-grid" hx-post="/apps/{{ app.id }}/standby" hx-swap="none">
+    <div class="field full"><label for="standby-node">{{ t("standby.node") }}</label>
+      <select class="select" id="standby-node" name="node_id" required>
+        {% for n in nodes %}<option value="{{ n.node.id }}" {{ "disabled" if n.old }} {{ "selected" if row and row.node_id == n.node.id }}>{{ n.node.name }}{% if n.old %} · {{ t("standby.needs_version", version=since) }}{% elif n.free is not none %} · {{ t("standby.free", gb=(n.free / 1024) | round(1)) }}{% endif %}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="standby-minutes">{{ t("standby.after") }}</label>
+      <select class="select" id="standby-minutes" name="minutes">{% for m in minutes %}<option value="{{ m }}" {{ "selected" if m == (row.minutes if row else 3) }}>{{ t("standby.minutes", n=m) }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="standby-hours">{{ t("standby.refresh_every") }}</label>
+      <select class="select" id="standby-hours" name="sync_hours">{% for h in hours %}<option value="{{ h }}" {{ "selected" if h == (row.sync_hours if row else 24) }}>{{ t("standby.week") if h == 168 else t("standby.hours", n=h) }}</option>{% endfor %}</select></div>
+    <label class="check small full"><input type="checkbox" name="auto_back" value="1" {{ "checked" if not row or row.auto_back }}><span class="sw"></span><span>{{ t("standby.auto_back") }}</span></label>
+    {% if with_panel %}<div class="callout warn small full"><i class="bi bi-exclamation-triangle"></i><div>{{ t("standby.with_panel", node=node.name) }}</div></div>{% endif %}
+    {% if no_domain %}<div class="callout small full"><i class="bi bi-info-circle"></i><div>{{ t("standby.no_domain") }}</div></div>{% endif %}
+    <div class="small muted full">{{ t("standby.hint") }}</div>
+    <div class="field full row" style="justify-content: flex-end"><button class="btn primary sm" {{ "disabled" if running or not nodes | rejectattr("old") | list }}><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") if row else t("standby.turn_on") }}</button></div>
+  </form>
+  {% if row %}</div></details>{% endif %}
+  {% endif %}
+</div>

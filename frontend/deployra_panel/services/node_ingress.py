@@ -95,7 +95,7 @@ def for_site(panel: Any, row: dict, nodes: dict[int, dict]) -> tuple[Upstream, s
 
 async def sync_node(panel: Any, node: dict) -> dict[str, Any]:
     body = {"port": int(node["ingress_port"]), "secret": _secret(panel, node), "routes": routes_for(panel, node["id"])}
-    return await panel.node_client(node).put("/api/ingress", json=body, timeout=120)
+    return await panel.node_client(node).put("/api/ingress", json=body, timeout=httpx.Timeout(120, connect=5))  # węzeł, który padł, nie może wstrzymać bramki
 
 
 async def sync_all(panel: Any) -> None:

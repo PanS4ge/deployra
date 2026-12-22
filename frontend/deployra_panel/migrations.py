@@ -172,10 +172,11 @@ def v10(dialect: str) -> list[str]:
     """Trwała historia zadań w panelu: wdrożenia, aktualizacje, certyfikaty."""
     t = _types(dialect)
     s, x, r, tail = t["str"], t["text"], t["real"], t["tail"]
+    lines = "`lines`" if dialect == "mysql" else "lines"  # słowo zastrzeżone: bez apostrofów panel nie wstawał na MySQL
     return [
         f"""CREATE TABLE jobs (
             id VARCHAR(32) PRIMARY KEY, kind {s} NOT NULL, title {s} NOT NULL, status {s} NOT NULL,
-            error {x}, result {x}, lines {x}, created {r} NOT NULL, finished {r}
+            error {x}, result {x}, {lines} {x}, created {r} NOT NULL, finished {r}
         ){tail}""",
         "CREATE INDEX idx_jobs_created ON jobs (created)",
     ]
@@ -349,10 +350,11 @@ def v28(dialect: str) -> list[str]:
     """Przeglądarka baz: połączenia z MySQL/MariaDB (zewnętrzny serwer albo kontener na węźle), opcjonalnie przypięte do aplikacji."""
     t = _types(dialect)
     i, s, x, n, tail = t["id"], t["str"], t["text"], t["int"], t["tail"]
+    ssl = "`ssl`" if dialect == "mysql" else "ssl"  # słowo zastrzeżone, jak `lines` w v10
     return [
         f"""CREATE TABLE db_connections (
             id {i}, name {s} NOT NULL, app_id {n}, node_id {n} NOT NULL, endpoint {s} NOT NULL DEFAULT 'local', container {s},
-            host {s}, port {n}, username {s}, password {x}, dbname {s}, ssl {s} NOT NULL DEFAULT '', created_at {s}
+            host {s}, port {n}, username {s}, password {x}, dbname {s}, {ssl} {s} NOT NULL DEFAULT '', created_at {s}
         ){tail}""",
         "CREATE INDEX idx_db_connections_app ON db_connections (app_id)",
     ]
@@ -545,8 +547,29 @@ def v45(dialect: str) -> list[str]:
     return [f"ALTER TABLE apps ADD COLUMN own_domain {k['str']}", f"ALTER TABLE apps ADD COLUMN dns_check {k['text']}"]
 
 
+def v46(dialect: str) -> list[str]:
+    """Motyw konta, właściciel połączenia z bazą, tokeny API do wybranych aplikacji, powiadomienia push i zapasowy węzeł aplikacji."""
+    k = _types(dialect)
+    i, s, x, n, r, tail = k["id"], k["str"], k["text"], k["int"], k["real"], k["tail"]
+    return [
+        f"ALTER TABLE users ADD COLUMN theme {s}",
+        f"ALTER TABLE db_connections ADD COLUMN owner_id {n}",
+        f"ALTER TABLE api_tokens ADD COLUMN scopes {s}",
+        f"ALTER TABLE api_tokens ADD COLUMN app_ids {x}",
+        f"""CREATE TABLE push_subscriptions (
+            id {i}, user_id {n} NOT NULL, endpoint {x} NOT NULL, endpoint_hash {s} NOT NULL UNIQUE, p256dh {s} NOT NULL, auth {s} NOT NULL,
+            user_agent {x}, created_at {s}, last_ok_at {r}, fails {n} NOT NULL DEFAULT 0
+        ){tail}""",
+        f"""CREATE TABLE app_standby (
+            id {i}, app_id {n} NOT NULL UNIQUE, node_id {n} NOT NULL, home_node_id {n} NOT NULL, port {n}, state {s} NOT NULL DEFAULT 'new',
+            error {x}, minutes {n} NOT NULL DEFAULT 3, sync_hours {n} NOT NULL DEFAULT 24, auto_back {n} NOT NULL DEFAULT 1,
+            synced_at {r}, switched_at {r}, created_at {s}
+        ){tail}""",
+    ]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
-    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38), (39, v39), (40, v40), (41, v41), (42, v42), (43, v43), (44, v44), (45, v45),
+    (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38), (39, v39), (40, v40), (41, v41), (42, v42), (43, v43), (44, v44), (45, v45), (46, v46),
 ]

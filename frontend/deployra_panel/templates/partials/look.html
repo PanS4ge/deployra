@@ -1,0 +1,14 @@
+{#- Język i motyw w menu konta: jedno kliknięcie, zapis przy koncie -#}
+<div class="look" @click.stop x-data="{ theme: document.documentElement.dataset.choice }">
+  <div class="row" style="gap: 6px">
+    {% for code, name in LANGUAGES().items() %}
+    <button type="button" class="chip {{ 'active' if code == LANG() }}" {% if code != LANG() %}hx-post="/language" hx-vals='{"lang": "{{ code }}"}' hx-swap="none"{% endif %}>{{ name }}</button>
+    {% endfor %}
+  </div>
+  <div class="swatches" role="group" aria-label="{{ t('look.theme') }}">
+    {% for name, colors in THEMES.items() %}
+    <button type="button" :class="theme === '{{ name }}' && 'on'" @click="theme = '{{ name }}'; applyTheme(theme)" hx-post="/theme" hx-vals='{"theme": "{{ name }}"}' hx-swap="none"
+            title="{{ t('look.theme_' ~ name) }}" aria-label="{{ t('look.theme_' ~ name) }}"><span class="swatch" style="--a: {{ colors[1] }}; --b: {{ colors[2] }}"></span></button>
+    {% endfor %}
+  </div>
+</div>

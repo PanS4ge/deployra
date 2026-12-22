@@ -34,7 +34,11 @@ jobs:
       - name: Zależności
         run: |
           pip install ./shared -r backend/requirements.txt -r gateway/requirements.txt -r frontend/requirements.txt pytest anyio
+      - name: MySQL do testów panelu
+        run: sudo systemctl start mysql.service
       - name: Testy
+        env:
+          DEPLOYRA_TEST_MYSQL: mysql://root:root@127.0.0.1:3306  # serwer z obrazu ubuntu-latest, tylko na czas testów
         run: |
           # nazwa testu i błąd trafiają do adnotacji przebiegu — widać je bez pobierania logów
           run() {

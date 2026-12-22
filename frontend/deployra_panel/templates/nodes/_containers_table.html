@@ -13,7 +13,7 @@
           {% if c.app %}<span class="badge violet"><i class="bi bi-rocket-takeoff"></i> {{ c.app }}</span>{% endif %}
           {% if c.stack %}<span class="badge info"><i class="bi bi-layers"></i> {{ c.stack }}</span>{% endif %}
           {% if c.system %}<span class="badge"><i class="bi bi-gear"></i> deployra</span>{% endif %}
-          {% if c.profile and c.profile.kind != 'generic' %}<span class="badge" style="background: rgba(139, 92, 246, 0.12); color: {{ c.profile.color }}"><i class="bi {{ c.profile.icon }}"></i> {{ c.profile.title }}</span>{% endif %}
+          {% if c.profile and c.profile.kind != 'generic' %}<span class="badge" style="background: rgba(var(--accent-rgb), 0.12); color: {{ c.profile.color }}"><i class="bi {{ c.profile.icon }}"></i> {{ c.profile.title }}</span>{% endif %}
           {% if ep == "local" and not c.app and not c.stack and not c.system and has(user, P.ALLOW_DEPLOYMENT) %}
           <a class="badge convert" title="{{ t('convert.button') }}" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/adopt"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.short") }}</a>
           {% elif c.stack and not c.app and not c.system and c.stack not in app_slugs and has(user, P.ALLOW_DEPLOYMENT) %}

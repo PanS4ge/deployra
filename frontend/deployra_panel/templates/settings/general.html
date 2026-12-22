@@ -37,6 +37,14 @@
       </div>
     </div>
     <div class="set-row">
+      <div class="set-label"><b>{{ t("look.default_theme") }}</b><div class="hint">{{ t("look.default_theme_hint") }}</div></div>
+      <div class="set-control">
+        <select class="select" name="theme">
+          {% for name in THEMES %}<option value="{{ name }}" {{ "selected" if (s.theme or "cosmos") == name }}>{{ t("look.theme_" ~ name) }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="set-row">
       <div class="set-label"><b>{{ t("settings.gravatar") }}</b></div>
       <div class="set-control">
         <select class="select" name="gravatar_default">{% for g in ["identicon", "retro", "robohash", "monsterid", "wavatar", "mp"] %}<option {{ "selected" if s.gravatar_default == g }}>{{ g }}</option>{% endfor %}</select>

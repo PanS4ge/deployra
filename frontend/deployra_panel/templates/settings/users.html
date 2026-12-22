@@ -91,7 +91,7 @@
                 <label class="check small" title="{{ t('users.risky') if perm in risky }}" style="align-items: center">
                   <input type="checkbox" name="perm_{{ perm.name }}" value="1" {{ "checked" if perm in perms }} {{ "disabled" if not grantable(user, perm) or u.id == user.id or (u.undeletable and perm == P.FULL_ACCESS) }}>
                   <span class="sw"></span>
-                  <span style="{{ 'color: #fda4af' if perm in risky }}">{{ label }}</span>
+                  <span style="{{ 'color: var(--err-t)' if perm in risky }}">{{ label }}</span>
                   {% if perm in risky %}<span class="badge red sm" style="font-size: 0.65rem; padding: 1px 5px; margin-left: 4px; display: inline-block">{{ t('users.risky') }}</span>{% endif %}
                 </label>
                 {% endfor %}

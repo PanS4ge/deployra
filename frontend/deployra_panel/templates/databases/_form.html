@@ -2,16 +2,17 @@
 {% set v = conn or preset or {} %}
 {% set fid = "c" ~ (conn.id if conn else "new") %}
 {% set kind = "container" if (conn and conn.container) or (not conn and v.kind == "container") else "remote" %}
-<form class="stack" hx-post="/databases/connections{{ '/' ~ conn.id if conn else '' }}" hx-swap="none" x-data="{ kind: '{{ kind }}' }">
+<form class="stack" hx-post="{{ home or '/databases' }}/connections{{ '/' ~ conn.id if conn else '' }}" hx-swap="none" x-data="{ kind: '{{ kind }}' }">
   {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
   {% if conn %}<input type="hidden" name="conn_id" value="{{ conn.id }}">{% endif %}
   {% if v.password_key %}<input type="hidden" name="env_password" value="{{ v.password_key }}">{% endif %}
   <input type="hidden" name="kind" :value="kind" value="{{ kind }}">
   <input type="hidden" name="endpoint" value="{{ v.endpoint or 'local' }}">
+  {% if home == "/bank" %}<div class="small muted">{{ t("bank.form_hint") }}</div>{% else %}
   <div class="row" style="gap: 6px">
     <button type="button" class="chip" :class="kind == 'remote' && 'active'" @click="kind = 'remote'"><i class="bi bi-globe2"></i> {{ t("db.kind_remote") }}</button>
     <button type="button" class="chip" :class="kind == 'container' && 'active'" @click="kind = 'container'"><i class="bi bi-box"></i> {{ t("db.kind_container") }}</button>
-  </div>
+  </div>{% endif %}
   <div class="form-grid">
     <div class="field">
       <label for="{{ fid }}-name">{{ t("common.name") }}</label>
@@ -53,14 +54,14 @@
     <div class="field" x-show="kind == 'remote'">
       <label for="{{ fid }}-ssl">SSL</label>
       <select class="select" id="{{ fid }}-ssl" name="ssl">
-        {% for value, label in (("", t("db.ssl_off")), ("require", t("db.ssl_require")), ("verify", t("db.ssl_verify"))) %}
+        {% for value, label in (("", t("db.ssl_off")), ("require", t("db.ssl_require")), ("verify", t("db.ssl_verify"))) if value != "verify" or home != "/bank" %}
         <option value="{{ value }}" {{ "selected" if (v.ssl or "") == value }}>{{ label }}</option>
         {% endfor %}
       </select>
     </div>
     {% if app %}
     <input type="hidden" name="app_id" value="{{ app.id }}">
-    {% else %}
+    {% elif home != "/bank" %}
     <div class="field">
       <label for="{{ fid }}-app">{{ t("db.app") }}</label>
       <select class="select" id="{{ fid }}-app" name="app_id">
@@ -68,13 +69,21 @@
         {% for a in apps %}<option value="{{ a.id }}" {{ "selected" if conn and conn.app_id == a.id }}>{{ a.name }}</option>{% endfor %}
       </select>
     </div>
+    <div class="field">
+      <label for="{{ fid }}-owner">{{ t("bank.owner") }}</label>
+      <select class="select" id="{{ fid }}-owner" name="owner_id">
+        <option value="">{{ t("bank.only_admins") }}</option>
+        {% for o in owners %}<option value="{{ o.id }}" {{ "selected" if conn and conn.owner_id == o.id }}>{{ o.email }}</option>{% endfor %}
+      </select>
+      <div class="hint" x-show="kind == 'container'" x-cloak>{{ t("bank.owner_hint") }}</div>
+    </div>
     {% endif %}
   </div>
   {% if conn and conn.password %}
   <label class="check small"><input type="checkbox" name="clear_password" value="1"><span class="sw"></span><span>{{ t("db.clear_password") }}</span></label>
   {% endif %}
   <div class="row" style="justify-content: flex-end; gap: 8px">
-    <button type="button" class="btn ghost" hx-post="/databases/connections/test" hx-include="closest form" hx-swap="none"><span class="spin"></span><i class="bi bi-plug"></i> {{ t("db.test") }}</button>
+    <button type="button" class="btn ghost" hx-post="{{ home or '/databases' }}/connections/test" hx-include="closest form" hx-swap="none"><span class="spin"></span><i class="bi bi-plug"></i> {{ t("db.test") }}</button>
     <button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") }}</button>
   </div>
 </form>

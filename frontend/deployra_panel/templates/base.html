@@ -1,9 +1,19 @@
 <!DOCTYPE html>
-<html lang="{{ LANG() }}">
+<html lang="{{ LANG() }}" data-theme="{{ THEME }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#080b1a">
+  <meta name="theme-color" content="{{ THEMES[THEME][0] }}">
+  <script>{# przed CSS, żeby strona nie mignęła złym motywem #}
+    window.applyTheme = (name) => {
+      const root = document.documentElement, meta = document.querySelector('meta[name="theme-color"]');
+      root.dataset.choice = name;
+      root.dataset.theme = name === "auto" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "cosmos") : name;
+      meta.content = { {% for name, colors in THEMES.items() %}{{ name }}: "{{ colors[0] }}"{{ ", " if not loop.last }}{% endfor %} }[root.dataset.theme];
+    };
+    applyTheme("{{ THEME }}");
+    matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => document.documentElement.dataset.choice === "auto" && applyTheme("auto"));
+  </script>
   <link rel="manifest" href="/static/manifest.json">
   <link rel="apple-touch-icon" href="/static/img/app-180.png">
   <meta name="csrf-token" content="{{ csrf }}">
@@ -37,6 +47,7 @@
     {% set vulns = vuln_banner(panel) if user and not user.scoped else {} %}
     {% if user and user.scoped %}
     <a class="nav-item {{ 'active' if section == 'servers' }}" href="/servers"><i class="bi bi-hdd-stack"></i> {{ t("servers.my_servers") }}</a>
+    <a class="nav-item {{ 'active' if section == 'bank' }}" href="/bank"><i class="bi bi-database"></i> {{ t("nav.databases") }}</a>
     {% else %}
     <a class="nav-item {{ 'active' if section == '' }}" href="/"><i class="bi bi-grid-1x2"></i> {{ t("nav.dashboard") }}</a>
     <a class="nav-item {{ 'active' if section == 'apps' and not path.startswith('/apps/marketplace') }}" href="/apps"><i class="bi bi-rocket-takeoff"></i> {{ t("nav.apps") }}</a>
@@ -54,7 +65,7 @@
     {% if has(user, P.ALLOW_MODIFY_DOCKERS) %}<a class="nav-item {{ 'active' if section == 'wireguard' }}" href="/wireguard"><i class="bi bi-shield-lock-fill"></i> WireGuard</a>{% endif %}
     <div class="nav-label">{{ t("nav.tools") }}</div>
     {% if has(user, P.ALLOW_SEEKING_CONTAINER) %}<a class="nav-item {{ 'active' if section == 'logs' }}" href="/logs"><i class="bi bi-search"></i> {{ t("nav.logs") }}</a>{% endif %}
-    {% if has(user, P.ALLOW_DATABASES) %}<a class="nav-item {{ 'active' if section == 'databases' }}" href="/databases"><i class="bi bi-database"></i> {{ t("nav.databases") }}</a>{% endif %}
+    {% if has(user, P.ALLOW_DATABASES) %}<a class="nav-item {{ 'active' if section == 'databases' }}" href="/databases"><i class="bi bi-database"></i> {{ t("nav.databases") }}</a>{% else %}<a class="nav-item {{ 'active' if section == 'bank' }}" href="/bank"><i class="bi bi-database"></i> {{ t("nav.databases") }}</a>{% endif %}
     <a class="nav-item {{ 'active' if section == 'jobs' }}" href="/jobs"><i class="bi bi-activity"></i> {{ t("nav.jobs") }}</a>
     {% if has(user, P.ALLOW_SEEKING_CONTAINER) %}<a class="nav-item {{ 'active' if section == 'minecraft' }}" href="/minecraft"><i class="bi bi-controller"></i> Minecraft</a>{% endif %}
     <a class="nav-item {{ 'active' if section in ('settings', 'import') }}" href="/settings"><i class="bi bi-gear"></i> {{ t("nav.settings") }}</a>
@@ -88,6 +99,14 @@
       </div>
       {% endif %}
       {% if user %}
+      {% set langs = LANGUAGES() %}
+      <div style="position: relative" x-data="{ open: false }">
+        <button class="btn ghost lang-btn" title="{{ t('look.language') }}" aria-label="{{ t('look.language') }}: {{ langs[LANG()] }}"
+                {% if langs | length == 2 %}{% for code in langs if code != LANG() %}hx-post="/language" hx-vals='{"lang": "{{ code }}"}' hx-swap="none"{% endfor %}{% else %}@click="open = !open"{% endif %}>{{ LANG() | upper }}</button>
+        <div class="card dropdown" style="min-width: 160px" x-show="open" x-cloak @click.outside="open = false">
+          {% for code, name in langs.items() %}<a class="item" href="#" hx-post="/language" hx-vals='{"lang": "{{ code }}"}' hx-swap="none">{{ name }}{% if code == LANG() %} <i class="bi bi-check2"></i>{% endif %}</a>{% endfor %}
+        </div>
+      </div>
       <div style="position: relative" x-data="{ open: false }">
         <button class="btn ghost" @click="open = !open" style="padding: 4px 8px">
           <img class="avatar" src="{{ gravatar(user.email, 64, panel.db.setting('gravatar_default', 'identicon')) }}" alt="" referrerpolicy="no-referrer">
@@ -97,9 +116,7 @@
           <div class="item muted small">{{ user.email }}</div>
           <a class="item" href="/account"><i class="bi bi-person-gear"></i> {{ t("account.title") }}{% if not user.totp_secret %} <span class="badge warn" style="margin-left: auto">2FA</span>{% endif %}</a>
           {% if not user.scoped %}<a class="item" href="/settings/users"><i class="bi bi-people"></i> {{ t("nav.users") }}</a>{% endif %}
-          {% for code, name in LANGUAGES().items() if code != LANG() %}
-          <a class="item" href="#" hx-post="/language" hx-vals='{"lang": "{{ code }}"}' hx-swap="none"><i class="bi bi-translate"></i> {{ name }}</a>
-          {% endfor %}
+          {% include "partials/look.html" %}
           <a class="item" hx-post="/logout" href="#"><i class="bi bi-box-arrow-right"></i> {{ t("nav.logout") }}</a>
         </div>
       </div>

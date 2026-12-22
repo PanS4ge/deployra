@@ -47,7 +47,7 @@
   <div class="card-head">
     <h3><i class="bi {{ profile.icon }}" style="color: {{ profile.color }}"></i> {{ t("containers.quick_actions") }} · {{ profile.title }}</h3>
     <span class="spacer"></span>
-    <span class="badge" style="background: rgba(139, 92, 246, 0.15); color: {{ profile.color }}"><i class="bi {{ profile.icon }}"></i> {{ profile.category }}</span>
+    <span class="badge" style="background: rgba(var(--accent-rgb), 0.15); color: {{ profile.color }}"><i class="bi {{ profile.icon }}"></i> {{ profile.category }}</span>
   </div>
   <div class="card-body row" style="gap: 10px; flex-wrap: wrap">
     {% for a in profile.actions %}

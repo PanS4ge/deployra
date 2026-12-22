@@ -174,7 +174,8 @@
       "listen_loopback": "⚠ Aplikacja słucha na porcie {port}, ale tylko na 127.0.0.1 — z zewnątrz kontenera się nie połączysz. Ustaw nasłuch na 0.0.0.0.",
       "listen_none": "⚠ Po starcie aplikacja nie słucha jeszcze na porcie {port} — jeśli strona nie odpowiada, sprawdź port w kontenerze i logi.",
       "listen_moved": "⚠ Port w kontenerze {port} jest zły — aplikacja słucha na: {ports}. Przepinam na {real} i zapisuję w ustawieniach.",
-      "image_kept": "Zostaje obraz, na którym kontener już działał: {image}"
+      "image_kept": "Zostaje obraz, na którym kontener już działał: {image}",
+      "copy_ready": "✔ Kopia gotowa (zatrzymana)"
     },
     "bad_code": "zły kod parowania",
     "bad_key": "zły klucz",
@@ -255,9 +256,16 @@
     "not_waiting": "węzeł nie czeka na parowanie",
     "pair_locked": "zbyt wiele nieudanych prób parowania — spróbuj za kilka minut",
     "placeholder": {
-      "heading": "Twoja strona jest gotowa 🚀",
-      "ready": "gotowe",
-      "text": "Wgraj pliki przez SFTP albo panel. Identyfikator strony:"
+      "footer": "Działa na Deployrze",
+      "heading": "Hej z Deployry!",
+      "step1": "Otwórz panel",
+      "step1_text": "Wejdź w swoją aplikację i znajdź „Pliki strony”.",
+      "step2": "Wgraj swoje pliki",
+      "step2_text": "Spakuj stronę do ZIP-a albo użyj SFTP. Główny plik nazwij index.html.",
+      "step3": "Odśwież stronę",
+      "step3_text": "Gotowe! Zmiany widać od razu, bez restartu.",
+      "text": "To strona startowa aplikacji {slug}. Podmień pliki na swoje, a zobaczysz tu własną stronę.",
+      "title": "Hej z Deployry! · {slug}"
     },
     "port_taken": "port {port} jest zajęty",
     "pull_error": "błąd pobierania",

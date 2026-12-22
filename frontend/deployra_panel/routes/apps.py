@@ -24,7 +24,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst, sftp_access, stack_files
+from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst, sftp_access, stack_files, standby
 from ..web import host_access_denied, redirect, render, templates, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -822,6 +822,8 @@ async def move(request: Request, app: dict = Depends(_app), panel: Panel = Depen
         return toast(t("msg.pick_paired_node"), "err", status=400)
     if _deploying(panel, app):
         return toast(t("msg.deploy_running"), "warn", status=409)
+    if standby.row_for(panel, app["id"]):
+        return toast(t("standby.move_blocked"), "err", status=400)
     delete_old = bool(form.get("delete_old"))
     job = panel.jobs.start("move", t("move.job_title", app=app["slug"], target=target["name"]),
                            lambda job: migrate.run(panel, job, app["id"], target["id"], delete_old))  # fmt: skip

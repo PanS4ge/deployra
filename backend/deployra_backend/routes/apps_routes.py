@@ -264,6 +264,7 @@ class PowerRequest(BaseModel):
 
 class ImportRequest(BaseModel):
     transfer: str
+    replace: bool = False  # odświeżenie kopii na zapasowym węźle: poprzednie pliki znikają zamiast odkładać się obok
 
 
 @router.post("/apps/{slug}/export")
@@ -314,7 +315,7 @@ async def import_app(slug: str, body: ImportRequest, ctx: Context = Depends(get_
     loop = asyncio.get_running_loop()
 
     def work(job):
-        result = transfer.import_bundle(ctx, job, slug, body.transfer)
+        result = transfer.import_bundle(ctx, job, slug, body.transfer, body.replace)
         if result["sftp"]:
             from ..app import ensure_sftp
 

@@ -117,7 +117,7 @@
         <input type="hidden" name="node_id" :value="node">
 
         <!-- Endpoint Proxmox LXC jeśli węzeł ma więcej niż host -->
-        <div class="callout" x-show="(eps[node] || []).length > 1" style="margin-top: 10px; background: rgba(139, 92, 246, 0.08); border-color: rgba(139, 92, 246, 0.3)">
+        <div class="callout" x-show="(eps[node] || []).length > 1" style="margin-top: 10px; background: rgba(var(--accent-rgb), 0.08); border-color: rgba(var(--accent-rgb), 0.3)">
           <i class="bi bi-boxes" style="color: var(--violet-2); font-size: 1.2rem"></i>
           <div style="flex: 1">
             <b>{{ t("ui.proxmox_target") }}</b>

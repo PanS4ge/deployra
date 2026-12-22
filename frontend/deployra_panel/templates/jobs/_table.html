@@ -8,7 +8,7 @@
       <tr>
         <td style="max-width: 0; width: 55%">
           <a class="name" href="/jobs/{{ j.id }}">{{ j.title }}</a>
-          {% if j.error %}<div class="small trunc" style="color: #fda4af" title="{{ j.error }}">{{ j.error[:200] }}</div>
+          {% if j.error %}<div class="small trunc" style="color: var(--err-t)" title="{{ j.error }}">{{ j.error[:200] }}</div>
           {% elif last %}<div class="small muted mono trunc" title="{{ last }}">{{ last }}</div>{% endif %}
         </td>
         <td class="small muted">{{ j.kind }}</td>

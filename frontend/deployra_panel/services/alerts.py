@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..i18n import t
-from .notify import PANEL, Message, dispatch
+from .notify import PANEL, PUSH, Message, dispatch
 
 HYSTERESIS = 5.0  # punkty procentowe poniżej progu, żeby alert wrócił do normy
 KEEP = 30 * 86400
@@ -45,6 +45,7 @@ RULES: dict[str, Rule] = {
     "deploy_failed": Rule("event", level="err"),
     "db_backup_failed": Rule("event", level="err"),
     "app_moved": Rule("event", level="info"),
+    "app_failover": Rule("event", level="err"),  # przełączenie na zapasowy węzeł i kłopoty z kopią (services/standby.py)
     "update_available": Rule("event", level="info"),
     "vulnerability": Rule("event", level="err"),  # próg wagi — w ustawieniach skanowania podatności
     "app_update": Rule("event", level="info"),
@@ -84,11 +85,11 @@ def settings(panel: Any) -> dict[str, dict[str, Any]]:
 
 def save_settings(panel: Any, values: dict[str, dict[str, Any]]) -> None:
     clean: dict[str, dict[str, Any]] = {}
-    valid = {PANEL} | {str(row["id"]) for row in panel.db.fetchall("SELECT id FROM notify_channels")}
+    valid = {PANEL, PUSH} | {str(row["id"]) for row in panel.db.fetchall("SELECT id FROM notify_channels")}
     for rule_id, rule in RULES.items():
         value = values.get(rule_id) or {}
         entry: dict[str, Any] = {"enabled": bool(value.get("enabled")), "channels": [c for c in value.get("channels", []) if str(c) in valid]}
-        entry["channels"] = [c if c == PANEL else int(c) for c in entry["channels"]]
+        entry["channels"] = [c if c in (PANEL, PUSH) else int(c) for c in entry["channels"]]
         if rule.threshold is not None:
             threshold = float(value.get("threshold") or rule.threshold)
             if not (1 <= threshold <= (100 if rule.unit == "%" else 1000)):
@@ -114,6 +115,19 @@ def add_channel_everywhere(panel: Any, channel_id: int) -> None:
         if channel_id not in value["channels"]:
             value["channels"].append(channel_id)
     panel.db.set_setting("alerts", current)
+
+
+def enable_push(panel: Any) -> None:
+    """Pierwsze urządzenie z powiadomieniami: dostaje wszystko, co ważne (bez informacji o nowych wersjach). Potem wybór należy do użytkownika."""
+    if panel.db.setting("push_channel_added"):
+        return
+    current = settings(panel)
+    for rule_id, value in current.items():
+        if RULES[rule_id].level != "info" and PUSH not in value["channels"]:
+            value["channels"].append(PUSH)
+    panel.db.set_setting("alerts", current)
+    panel.db.set_setting("push_channel_added", True)
+    forget_settings_cache()
 
 
 def remove_channel(panel: Any, channel_id: int) -> None:

@@ -189,7 +189,7 @@ def test_plugin_can_add_a_language(admin, config):
 
     assert admin.post("/language", data={"lang": "de"}).status_code == 204
     page = admin.get("/", headers={"HX-Request": ""}).text
-    assert '<html lang="de">' in page and "Anwendungen" in page and "Settings" in page  # brakujące klucze spadają na angielski
+    assert '<html lang="de"' in page and "Anwendungen" in page and "Settings" in page  # brakujące klucze spadają na angielski
     admin.post("/language", data={"lang": "pl"})
 
     admin.post("/settings/plugins/lang-de/disable")

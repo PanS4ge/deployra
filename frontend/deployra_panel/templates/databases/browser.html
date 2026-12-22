@@ -2,14 +2,14 @@
 {% from "databases/_cells.html" import dbcell, grid with context %}
 {% block crumbs %}<div class="crumbs">
   {% if app %}<a href="/apps">{{ t("nav.apps") }}</a> / <a href="/apps/{{ app.id }}">{{ app.name }}</a> / <a href="/apps/{{ app.id }}/database?manage=1">{{ t("db.app_title") }}</a> /
-  {% else %}<a href="/databases">{{ t("db.title") }}</a> /{% endif %}
+  {% else %}<a href="{{ home }}">{{ t("db.title") }}</a> /{% endif %}
   {% if state.db %}<a href="{{ link(db='', table='', tab='', page=1, order='', dir='', col='', q='') }}">{{ source.title }}</a> /{% endif %}
   {% if state.table %}<a href="{{ link(table='', tab='', page=1, order='', dir='', col='', q='') }}">{{ state.db }}</a> /{% endif %}
 </div>{% endblock %}
 {% block heading %}<span class="row" style="gap: 10px; display: inline-flex"><i class="bi bi-{{ 'table' if state.table else 'database' }}"></i> <span class="trunc">{{ title }}</span></span>{% endblock %}
 {% block actions %}
-{% if has(user, P.ALLOW_DATABASES_WRITE) %}<a class="btn ghost {{ 'primary' if state.tab == 'sql' }}" href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> SQL</a>{% endif %}
-{% if source.conn and has(user, P.ALLOW_DATABASES_WRITE) %}<a class="btn ghost" href="/databases?edit={{ source.conn.id }}#c{{ source.conn.id }}"><i class="bi bi-sliders"></i> {{ t("db.connection") }}</a>{% endif %}
+{% if can_write %}<a class="btn ghost {{ 'primary' if state.tab == 'sql' }}" href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> SQL</a>{% endif %}
+{% if source.conn and can_write %}<a class="btn ghost" href="{{ home }}?edit={{ source.conn.id }}#c{{ source.conn.id }}"><i class="bi bi-sliders"></i> {{ t("db.connection") }}</a>{% endif %}
 {% endblock %}
 {% block content %}
 {% set visible = databases | rejectattr("system") | list if not state.sys else databases %}
@@ -17,7 +17,7 @@
 <div class="settings-layout db-layout">
   <nav class="card settings-nav db-nav" aria-label="{{ t('db.databases') }}" x-data="{ f: '' }">
     <a href="{{ link(db='', table='', tab='', page=1, order='', dir='', col='', q='') }}" class="{{ 'active' if not state.db and state.tab != 'sql' }}">
-      <i class="bi bi-hdd-rack"></i><span class="trunc">{{ source.address }}</span>
+      <i class="bi bi-hdd-rack"></i><span class="trunc">{{ source.extra.host or source.address }}</span>
     </a>
     <div class="settings-group">{{ t("db.databases") }}</div>
     {% for d in visible %}
@@ -81,7 +81,7 @@
         <dl class="kv">
           <dt>{{ t("db.server") }}</dt><dd class="mono">{{ overview.version }}</dd>
           <dt>{{ t("db.user") }}</dt><dd class="mono">{{ overview.user }}</dd>
-          <dt>{{ t("db.address") }}</dt><dd><span class="mono">{{ source.address }}</span> <span class="small muted">· {{ t("db.via_node", node=source.node.name) }}</span></dd>
+          <dt>{{ t("db.address") }}</dt><dd><span class="mono">{{ source.extra.host or source.address }}</span> <span class="small muted">· {{ t("db.via_node", node=source.node.name) }}</span></dd>
         </dl>
       </div>
     </div>
@@ -103,6 +103,22 @@
         </table>
       </div>
     </div>
+    {% if can_write and home == "/databases" %}
+    <form class="card" hx-post="{{ base }}/create" hx-swap="none">
+      <div class="card-head"><h3><i class="bi bi-database-add"></i> {{ t("bank.new_db") }}</h3></div>
+      <div class="card-body stack">
+        <div class="small muted">{{ t("bank.new_db_hint") }}</div>
+        <div class="row" style="gap: 10px; flex-wrap: wrap">
+          <input class="input mono" name="name" placeholder="sklep" pattern="[A-Za-z][A-Za-z0-9_]{0,30}" aria-label="{{ t('bank.db_name') }}" style="max-width: 240px" autocomplete="off" required>
+          <select class="select" name="owner_id" aria-label="{{ t('bank.owner') }}" style="max-width: 280px">
+            <option value="">{{ t("bank.only_admins") }}</option>
+            {% for o in owners %}<option value="{{ o.id }}">{{ o.email }}</option>{% endfor %}
+          </select>
+          <button class="btn primary"><span class="spin"></span><i class="bi bi-plus-lg"></i> {{ t("bank.create") }}</button>
+        </div>
+      </div>
+    </form>
+    {% endif %}
     {% endif %}
 
     {% elif not state.table %}
@@ -137,7 +153,7 @@
     <nav class="tabs">
       <a href="{{ link(tab='') }}" class="{{ 'active' if state.tab == 'rows' }}"><i class="bi bi-grid-3x3"></i> {{ t("db.tab_rows") }}</a>
       <a href="{{ link(tab='structure', page=1) }}" class="{{ 'active' if state.tab == 'structure' }}"><i class="bi bi-diagram-2"></i> {{ t("db.tab_structure") }}</a>
-      {% if has(user, P.ALLOW_DATABASES_WRITE) %}<a href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> SQL</a>{% endif %}
+      {% if can_write %}<a href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> SQL</a>{% endif %}
     </nav>
 
     {% if state.tab == "rows" and rows %}

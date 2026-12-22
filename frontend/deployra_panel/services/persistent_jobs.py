@@ -61,7 +61,7 @@ class PersistentJobRegistry(JobRegistry):
                 else None
             )
             self.db.execute(
-                """INSERT OR REPLACE INTO jobs (id, kind, title, status, error, result, lines, created, finished, archived)
+                """REPLACE INTO jobs (id, kind, title, status, error, result, `lines`, created, finished, archived)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [job.id, job.kind, job.title, job.status, job.error, result_json, lines_json, job.created, job.finished, int(job.archived)],
             )

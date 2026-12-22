@@ -88,7 +88,7 @@
       <!-- Środkowa sekcja: Przełączniki widoku i urządzeń -->
       <div class="row" style="gap: 8px; align-items: center">
         <!-- Tryb widoku (dla HTML/Markdown) -->
-        <div class="row" style="gap: 2px; background: rgba(0,0,0,0.25); padding: 2px; border-radius: var(--radius-sm); border: 1px solid var(--border)"
+        <div class="row" style="gap: 2px; background: rgba(var(--code-rgb), 0.6); padding: 2px; border-radius: var(--radius-sm); border: 1px solid var(--border)"
              x-show="isHtml || isMarkdown">
           <button type="button" class="btn sm" :class="mode === 'split' ? 'primary' : 'ghost'" @click="mode = 'split'" style="padding: 3px 10px">{{ t("editor.mode_split") }}</button>
           <button type="button" class="btn sm" :class="mode === 'code' ? 'primary' : 'ghost'" @click="mode = 'code'" style="padding: 3px 10px">{{ t("editor.mode_code") }}</button>
@@ -96,7 +96,7 @@
         </div>
 
         <!-- Przełącznik urządzeń (dla HTML) -->
-        <div class="row" style="gap: 2px; background: rgba(0,0,0,0.25); padding: 2px; border-radius: var(--radius-sm); border: 1px solid var(--border)"
+        <div class="row" style="gap: 2px; background: rgba(var(--code-rgb), 0.6); padding: 2px; border-radius: var(--radius-sm); border: 1px solid var(--border)"
              x-show="isHtml && mode !== 'code'">
           <button type="button" class="btn icon sm" :class="device === 'desktop' ? 'primary' : 'ghost'" @click="device = 'desktop'" title="{{ t('editor.device_desktop') }}"><i class="bi bi-display"></i></button>
           <button type="button" class="btn icon sm" :class="device === 'tablet' ? 'primary' : 'ghost'" @click="device = 'tablet'" title="{{ t('editor.device_tablet') }}"><i class="bi bi-tablet"></i></button>
@@ -144,7 +144,7 @@
         
         <div class="visual-editor-preview-header">
           <div class="row" style="gap: 6px; align-items: center">
-            <span class="badge" style="background: rgba(34,211,238,0.15); color: var(--cyan); border-color: rgba(34,211,238,0.3)">
+            <span class="badge" style="background: rgba(var(--cyan-rgb), 0.15); color: var(--cyan); border-color: rgba(var(--cyan-rgb), 0.3)">
               <i class="bi bi-globe"></i> {{ c_name }}
             </span>
             <span class="mono small muted" x-text="previewUrl || 'Live Sandbox'"></span>

@@ -342,13 +342,18 @@ def _other_networks(info: dict | None, own: str | None) -> list[str]:
     return [n for n in nets if n not in ("bridge", "host", "none", own)]
 
 
+def _asleep(spec: AppSpec) -> bool:
+    """Zimna kopia procesu bez portu (bot): nie uruchamiamy jej nawet na próbę, bo dwa takie same boty odpowiadałyby naraz."""
+    return spec.cold and (spec.background or not spec.container_port)
+
+
 def _launch(ctx: Any, job: Job, client: Any, spec: AppSpec, container: ContainerSpec, extra: list[str]) -> str:
     """Uruchamia kontener aplikacji; z `spec.vpn` najpierw tunel, który przejmuje jej sieci i port hosta."""
     if spec.vpn:
         tunnel = vpn.start(ctx, job, client, spec.slug, spec.vpn, container.network or ctx.config.docker_network, extra, container.ports,
                            container_name(spec.slug))  # fmt: skip
         return docker_svc.run_container(client, container.model_copy(update={"network": f"container:{tunnel}", "ports": []}), log=job.log)
-    cid = docker_svc.run_container(client, container, log=job.log)
+    cid = docker_svc.run_container(client, container, start=not _asleep(spec), log=job.log)
     for name in extra:
         try:
             client.api.connect_container_to_network(cid, name)
@@ -398,8 +403,8 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
             job.log(tr("node.app.starting_worker", name=name, image=image))
         extra = [] if spec.network else _other_networks(with_networks, container_spec.network)
         cid = _launch(ctx, job, client, spec, container_spec, extra)
-        if _wait_running(client, cid, ctx.wait_seconds):
-            real = check_listen_port(ctx, job, client, cid, container_spec.ports[0].container if container_spec.ports else None)
+        if _asleep(spec) or _wait_running(client, cid, ctx.wait_seconds):
+            real = None if _asleep(spec) else check_listen_port(ctx, job, client, cid, container_spec.ports[0].container if container_spec.ports else None)
             if real and container_spec.ports:  # zły port w ustawieniach — kontener od nowa, z portem, na którym aplikacja słucha
                 client.api.remove_container(cid, force=True)
                 cid = None
@@ -416,7 +421,9 @@ def replace_container(ctx: Any, job: Job, spec: AppSpec, image: str, host_port: 
                     job.log(logs.rstrip() or tr("node.app.no_logs"))
                     raise JobFailed(tr("node.app.failed"))
             if _verified(ctx, job, spec, client, cid, host_port):
-                job.log(tr("node.app.running"))
+                if spec.cold and not _asleep(spec):  # wstała, więc zadziała też w potrzebie
+                    client.api.stop(cid)
+                job.log(tr("node.app.copy_ready" if spec.cold else "node.app.running"))
                 if parked_tunnel:
                     client.api.remove_container(parked_tunnel["id"], force=True)
                 if parked:

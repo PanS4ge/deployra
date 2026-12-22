@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import BaseLoader, ChoiceLoader, TemplateNotFound
 from markupsafe import Markup
 
-from . import NAME, __version__, clock
+from . import NAME, __version__, clock, themes
 from .i18n import catalog, lang, t, tm
 from .permissions import LABELS, Permission, has
 from .services import devices, node_limits
@@ -256,12 +256,18 @@ templates.env.globals.update(ssh_settings=_ssh_settings, ssh_configured=_ssh_con
 templates.env.globals.update(
     NAME=NAME, VERSION=__version__, P=Permission, PERM_LABELS=LABELS, has=has, gravatar=gravatar, now=time.time, server_now=clock.server_now,
     update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta, RUNTIME_START=runtime_start,
-    icon_v=icon_v, asset=asset, AI_ON=_ai_on, node_limits=node_limits, device=devices.describe,
+    icon_v=icon_v, asset=asset, AI_ON=_ai_on, node_limits=node_limits, device=devices.describe, THEMES=themes.THEMES,
 )
 
 
 def is_htmx(request: Request) -> bool:
     return request.headers.get("HX-Request") == "true"
+
+
+def _default_theme(request: Request) -> str | None:
+    if getattr(request.state, "user", None) and request.state.user.get("theme"):
+        return None  # konto ma swój, nie pytamy bazy
+    return request.app.state.panel.db.setting("theme")
 
 
 def render(request: Request, template_name: str, status_code: int = 200, headers: dict | None = None, **context: Any) -> HTMLResponse:
@@ -277,6 +283,7 @@ def render(request: Request, template_name: str, status_code: int = 200, headers
         "panel": request.app.state.panel,
         "ep": ep,
         "epq": "" if ep == "local" else f"?ep={ep}",
+        "THEME": themes.resolve(user, request.cookies.get(themes.COOKIE), _default_theme(request)),
     }
     return templates.TemplateResponse(request, template_name, {**base, **context}, status_code=status_code, headers=headers)
 

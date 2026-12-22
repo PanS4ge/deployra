@@ -27,6 +27,7 @@ from ..db import now
 from ..i18n import t
 
 PANEL = "panel"
+PUSH = "push"  # telefony i przeglądarki z włączonymi powiadomieniami (services/webpush.py)
 LEVEL_COLORS = {"ok": 0x22C55E, "info": 0x22D3EE, "warn": 0xF59E0B, "err": 0xF43F5E}
 LEVEL_ICONS = {"ok": "🟢", "info": "🔵", "warn": "🟠", "err": "🔴"}
 
@@ -238,6 +239,10 @@ async def dispatch(panel: Any, targets: list[Any], message: Message) -> None:
     """Rozsyła wiadomość do wybranych kanałów ("panel" + id kanałów); wyłączone kanały pomija."""
     if PANEL in targets:
         panel.notify(f"{LEVEL_ICONS.get(message.level, '')} {message.title} — {message.text}".strip(), message.level)
+    if PUSH in targets:
+        from . import webpush
+
+        await webpush.send(panel, message)
     ids = [int(x) for x in targets if str(x).isdigit()]
     if not ids:
         return

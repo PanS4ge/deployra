@@ -68,8 +68,8 @@ def local_key(node_id: int, ep: str, container: str) -> str:
 
 def connections(panel: Any, app_id: int | None = None) -> list[dict[str, Any]]:
     sql = (
-        "SELECT c.*, n.name AS node_name, n.status AS node_status, a.name AS app_name FROM db_connections c "
-        "LEFT JOIN nodes n ON n.id = c.node_id LEFT JOIN apps a ON a.id = c.app_id"
+        "SELECT c.*, n.name AS node_name, n.status AS node_status, a.name AS app_name, u.email AS owner_email FROM db_connections c "
+        "LEFT JOIN nodes n ON n.id = c.node_id LEFT JOIN apps a ON a.id = c.app_id LEFT JOIN users u ON u.id = c.owner_id"
     )
     if app_id is None:
         return panel.db.fetchall(sql + " ORDER BY c.name, c.id")

@@ -6,6 +6,7 @@ import time
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 
 from deployra_common import totp
 from deployra_common.passwords import hash_password, verify_password
@@ -13,7 +14,7 @@ from deployra_common.passwords import hash_password, verify_password
 from ..context import Panel, get_panel
 from ..deps import current_user
 from ..i18n import t
-from ..services import account_security
+from ..services import access, account_security, notify, webpush, wireguard
 from ..web import redirect, render, toast
 
 router = APIRouter()
@@ -30,7 +31,48 @@ def _ip(request: Request) -> str:
 def account_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
     return render(request, "account.html", title=t("account.title"), sessions=panel.sessions.of_user(user["id"]),
                   current=account_security_handle(user), has_2fa=account_security.has_2fa(user),
-                  backup_left=sum(1 for c in user.get("backup_codes") or [] if c), forced=bool(panel.db.setting("require_2fa")))  # fmt: skip
+                  backup_left=sum(1 for c in user.get("backup_codes") or [] if c), push=_push(panel, user), forced=bool(panel.db.setting("require_2fa")))  # fmt: skip
+
+
+def _push(panel: Panel, user: dict) -> dict | None:
+    """Powiadomienia mówią o całym panelu, więc konta „tylko przypisane serwery” ich nie dostają."""
+    return None if access.is_scoped(user) else {"key": webpush.public_key(panel), "devices": webpush.devices(panel, user["id"])}
+
+
+@router.post("/account/push/subscribe")
+async def push_subscribe(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    if access.is_scoped(user) or not user.get("sid"):
+        return toast(t("msg.forbidden"), "err", status=403)
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    sub_id = await run_in_threadpool(webpush.subscribe, panel, user, data, request.headers.get("user-agent", ""))
+    errors = await webpush.send(panel, notify.Message(t("push.hello_title"), t("push.hello_text"), "ok"), sub_id)
+    if errors:
+        return JSONResponse({"error": t("push.test_failed", error=errors[0])}, status_code=502)
+    return {"id": sub_id}
+
+
+@router.post("/account/push/off")
+async def push_off(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    form = await request.form()
+    webpush.unsubscribe_endpoint(panel, user["id"], str(form.get("endpoint") or ""))
+    return {"ok": True}
+
+
+@router.post("/account/push/{sub_id}/test")
+async def push_test(sub_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    if sub_id not in {device["id"] for device in webpush.devices(panel, user["id"])}:
+        return toast(t("push.gone"), "err", status=404)
+    errors = await webpush.send(panel, notify.Message(t("notify.test_title"), t("push.hello_text")), sub_id)
+    return toast(t("push.test_failed", error=errors[0]), "err", status=502) if errors else toast(t("push.test_sent"))
+
+
+@router.post("/account/push/{sub_id}/delete")
+def push_delete(request: Request, sub_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    webpush.unsubscribe(panel, user["id"], sub_id)
+    return redirect(request, "/account", t("push.removed"))
 
 
 def account_security_handle(user: dict) -> str:
@@ -69,7 +111,8 @@ def start_2fa(request: Request, user: dict = Depends(current_user)):
         return toast(t("account.2fa_already"), "warn", status=409)
     secret = totp.new_secret()
     _PENDING[user["sid"]] = (secret, time.time() + 600)
-    response = render(request, "account/_2fa_setup.html", secret=secret, uri=totp.uri(secret, user["email"]))
+    uri = totp.uri(secret, user["email"])
+    response = render(request, "account/_2fa_setup.html", secret=secret, uri=uri, qr=wireguard.qr_svg(uri))
     response.headers["Cache-Control"] = "no-store"
     return response
 

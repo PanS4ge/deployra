@@ -28,9 +28,9 @@ from .services import access
 from .web import is_htmx, render, toast
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-PUBLIC_PREFIXES = ("/static/", "/hooks/", "/healthz", "/login", "/setup", "/language", "/favicon.ico", "/mcp", "/status/",
+PUBLIC_PREFIXES = ("/static/", "/hooks/", "/healthz", "/login", "/setup", "/language", "/theme", "/favicon.ico", "/sw.js", "/mcp", "/status/",
                    "/minecraft/bridge/", "/minecraft/download/")  # plugin Minecrafta: podpis HMAC zamiast sesji
-TWOFA_FREE = {"account", "logout", "language", "static", "login", "healthz", "favicon.ico", "session", "status"}  # dostępne bez 2FA przy wymuszonym 2FA
+TWOFA_FREE = {"account", "logout", "language", "theme", "static", "login", "healthz", "favicon.ico", "sw.js", "session", "status"}  # dostępne bez 2FA przy wymuszonym 2FA
 FORWARD_PUBLIC = ("/auth/forward", "/auth/forward/callback", "/auth/forward/login", "/auth/forward/totp", "/auth/forward/logout")  # bramka i host aplikacji: bez sesji (dokładne ścieżki)
 
 
@@ -108,7 +108,7 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
         cookie_lang, accept = request.cookies.get(i18n.LANG_COOKIE), request.headers.get("accept-language")
         i18n_core.current.set(i18n.resolve(None, cookie_lang, panel.default_language, accept))
         clock.current.set(clock.zone(request.cookies.get(clock.COOKIE)))
-        if path.startswith("/static/") or path.startswith("/hooks/") or path == "/healthz" or path == "/favicon.ico":
+        if path.startswith("/static/") or path.startswith("/hooks/") or path.startswith("/api/v1") or path in ("/healthz", "/favicon.ico", "/sw.js"):
             return await call_next(request)
 
         # Token API / MCP (nagłówek Bearer albo ?token=) działa tylko dla /mcp — reszta panelu wymaga sesji (i CSRF)
@@ -226,6 +226,10 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
             request, "error.html", status_code=exc.status_code, title=i18n.t("msg.title_error", code=exc.status_code), message=str(exc.detail),
             icon="question-octagon" if exc.status_code == 404 else "exclamation-octagon",
         )  # fmt: skip
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker() -> FileResponse:  # z głównej ścieżki, bo inaczej przeglądarka ograniczy go do /static/
+        return FileResponse(Path(__file__).parent / "static" / "js" / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> Response:

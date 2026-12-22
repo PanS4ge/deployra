@@ -39,14 +39,18 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **App updates** | new builds of the same tag (`php:8.3-apache`, `ghost:5-alpine`) and newer versions of pinned tags (`grafana:11.2.0` → `11.3.0`) — an arrow on the app icon or automatic updates, chosen in settings and per app |
 | **Traffic & security** | top IP addresses with country and ISP (DB-IP Lite), suspicious addresses (floods, scanners, vulnerability probes), bans in nginx and the firewall (ipset), optional auto-ban with an allowlist · **security checkup**: databases open to the world, accounts without 2FA, missing backups, sites without HTTPS |
 | **Uptime** (à la Uptime Kuma) | monitors for apps, containers, nodes and URLs, 24 h / 7 d / 30 d uptime, notifications (panel, Discord, ntfy, Slack) · **public status page** of chosen services under its own link, no login |
-| **Panel** | FastAPI + Jinja2 + htmx + Alpine (no build step), dark cosmic theme, users and permissions, SQLite or MySQL/MariaDB · **quick search** (Ctrl+K) · bottom bar and home screen icon on phones |
+| **Panel** | FastAPI + Jinja2 + htmx + Alpine (no build step), **seven themes** (light, dark ones and “follow the system”) chosen per account, users and permissions, SQLite or MySQL/MariaDB with **moving a running panel to your own MySQL** · **quick search** (Ctrl+K) · bottom bar and home screen icon on phones |
 | **AI assistant** | a chat in the corner of the panel that can look things up and act through the same tools as the MCP server (never deletes) — Claude, ChatGPT, Gemini, OpenRouter, Mistral, Groq, DeepSeek, Grok, a local Ollama or any OpenAI-compatible API; hidden until you add a key (Settings → AI assistant) |
-| **Languages** | Polish and English — every user picks their own in the account menu; a new language is a single JSON file |
+| **Languages** | Polish and English — every user picks their own with a button in the top bar, and it is saved with the account; a new language is a single JSON file |
 | **Apps from files** | upload a ZIP (or use SFTP) and Deployra runs it: PHP + Apache, Python (script, Flask, FastAPI, Django), Node.js (script, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — dependencies installed automatically |
 | **Resources & alerts** | each node's hardware (machine, CPU, RAM, disks, GPU) · CPU / RAM / disk history per node and per app, thresholds with duration, OOM and restart-loop detection · works where the provider has no RAM/CPU limits too (mikr.us and other LXC, OpenVZ, rootless Docker): the node detects it and skips only those limits · notifications to the panel, webhook, Discord, Slack, Telegram, ntfy, Gotify, Pushover or email — you pick the channels per rule |
 | **RAM sharing** | optional per node: Deployra watches usage and, without restarts, takes unused limits back from some apps and gives more to those that run short |
 | **Accounts for friends** | an account with assigned servers only, or a **node account**: a friend uses the same wizard as you (Docker image, compose, static site, Git, PHP/Python/Node and other code from files, templates, `docker run`) on the nodes you choose; the number of apps, RAM and CPU are each a limit or unlimited. Websites get a subdomain of a domain you allow or the friend's own domain: Deployra shows which DNS record to add, watches it and turns on HTTPS once it works. Sites go through the reverse proxy and databases stay internal, so the node's open ports are left for games. Their apps see only each other, and the administrator sees all of them with the owner's name |
 | **Moving apps** | one click moves an app with its files, volumes and SFTP accounts to another node; the domain switches over, a failed move rolls back; optional automatic moves off a node that runs out of RAM |
+| **Standby node** | a stopped copy of the app waits on another server; when the main one stops responding, the domain switches to it on its own and later goes back. For apps without volumes and without compose |
+| **Databases** | every MySQL/MariaDB database in one place: from your hosting plan, from apps and created in the panel, with a table viewer. Each account sees only its own, the administrator sees all |
+| **Phone notifications** | alerts as regular browser notifications, also when the panel is closed, with no extra app or account |
+| **API** | `/api/v1` with tokens that can do only what you tick (view, deploy, start and stop, logs) and only for the apps you choose, with a ready GitHub Actions example |
 | **Backups** | panel state and **app databases** (PostgreSQL, MySQL/MariaDB, MongoDB) on a schedule to S3/R2/MinIO, SFTP, FTP or disk — with retention, download and restore |
 | **Map** | a graph of the whole infrastructure: panel → gateways → nodes → LXC containers → apps → domains, with the state of each element |
 | **Plugins** | app templates for the wizard (PostgreSQL, MariaDB, MySQL, Redis, MongoDB built in), language packs, Python code with its own pages and event handlers |
@@ -374,6 +378,24 @@ once, Ctrl+Enter).
 
 Connection passwords are encrypted with the panel key. Permissions: **Browsing databases** (read) and **SQL queries and database
 connections** (SQL console, adding and editing connections). Nodes need version 1.8.0 or newer.
+
+## Panel on your own MySQL
+
+**Settings → Panel database**: enter an empty MySQL or MariaDB database, the panel checks the connection, copies all the data and only then
+switches. If anything fails, it stays on SQLite. The same page can move it back. The address and password are kept encrypted in
+`database.json` in the panel's volume. If that database is lost and the panel no longer starts, delete `database.json` and start the panel
+again: it goes back to the SQLite file from the day of the move. The `DEPLOYRA_DB` variable takes precedence and disables this page.
+
+## Standby node
+
+Turn it on on the app page. The copy is refreshed after every deployment and at the interval you choose (once a day by default). The panel
+switches the domain when the main node has not responded for the set number of minutes **and** the gateway cannot reach it either, so losing
+only the link to the panel changes nothing. When the old node returns, its version is stopped and refreshed, and its previous files stay next
+to it as `.bak-…`.
+
+- Files changed since the last refresh will not be on the standby server if the main one goes down suddenly.
+- The panel and the gateway must be running. If they live on the server that went down, nothing can switch the domain.
+- Both nodes need version 5.1.0 or newer.
 
 ## Resources and alerts
 

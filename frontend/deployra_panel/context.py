@@ -13,9 +13,10 @@ from deployra_common.updates import UpdateAgent
 
 from . import __version__
 from .config import Config
-from .db import Database, now
+from .db import now
 from .i18n import t
 from .security import LoginLimiter, Sealer, Sessions
+from .services import db_move
 from .services.persistent_jobs import PersistentJobRegistry
 
 NODE_API_PORT = 2750
@@ -26,9 +27,9 @@ class Panel:
     def __init__(self, config: Config) -> None:
         self.config = config
         config.ensure_dirs()
-        self.db = Database(config.db_url)
-        self.db.migrate()
         self.sealer = Sealer(config.data_dir / "secret.key")
+        self.db = db_move.open_database(config, self.sealer)
+        self.db.migrate()
         self.sessions = Sessions(self.db, config.session_hours)
         self.limiter = LoginLimiter(self.db)
         # logowanie kontami list dostępu: 20 błędów na godzinę z adresu = ban na bramce, rosnące opóźnienie per konto

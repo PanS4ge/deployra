@@ -72,6 +72,8 @@ async def run(panel: Any, job: Job, app_id: int, target_id: int, delete_old: boo
     app = panel.db.get("apps", app_id)
     if not app:
         raise JobFailed(t("msg.no_app"))
+    if panel.db.get("app_standby", app_id, key="app_id"):  # kopia i oryginał mogłyby trafić na ten sam węzeł
+        raise JobFailed(t("standby.move_blocked"))
     spec, options = deploy.load(panel, app)
     source, target = panel.node(app["node_id"]), panel.node(target_id)
     if not source or source["status"] != "paired":
@@ -156,7 +158,9 @@ async def _rollback(panel: Any, job: Job, app_id: int, source: dict, target: dic
 def leftovers(panel: Any) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
     """(węzeł, aplikacja, kontener): zatrzymany kontener aplikacji na węźle, na którym jej już nie ma — zostaje po
     przeniesieniu przerwanym w połowie (np. restart panelu). Działający kontener zostawiamy w spokoju."""
-    apps = {a["slug"]: a for a in panel.db.all("apps")}
+    from . import standby
+
+    apps, copies = {a["slug"]: a for a in panel.db.all("apps")}, standby.protected(panel)
     found = []
     for node in panel.db.all("nodes"):
         cached = resources.LATEST.get(node["id"]) or {}
@@ -166,7 +170,9 @@ def leftovers(panel: Any) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
             name = c.get("name") or ""
             slug = c.get("app") or (name[4:] if name.startswith("app-") else None)
             app = apps.get(slug or "")
-            if not app or app["node_id"] == node["id"] or app["status"] != "running" or c.get("state") == "running":
+            if not app or (node["id"], app["id"]) in copies:  # zatrzymana kopia na zapasowym węźle ma tam zostać
+                continue
+            if app["node_id"] == node["id"] or app["status"] != "running" or c.get("state") == "running":
                 continue
             if name not in (f"app-{slug}", f"app-{slug}-next") and c.get("app") != slug:
                 continue
@@ -200,7 +206,7 @@ async def relieve(panel: Any, node: dict[str, Any]) -> Any:
         return None
     usage = (resources.LATEST.get(node["id"]) or {}).get("apps") or {}
     candidates = []
-    for app in panel.db.fetchall("SELECT * FROM apps WHERE node_id = ? AND status = 'running'", [node["id"]]):
+    for app in panel.db.fetchall("SELECT * FROM apps WHERE node_id = ? AND status = 'running' AND id NOT IN (SELECT app_id FROM app_standby)", [node["id"]]):
         spec, options = deploy.load(panel, app)
         if options.get("auto_move") and auto_capable(spec):
             mem = (usage.get(app["slug"]) or {}).get("mem") or 0

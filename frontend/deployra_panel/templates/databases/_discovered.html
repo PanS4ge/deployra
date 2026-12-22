@@ -1,23 +1,24 @@
 {% from "_macros.html" import empty with context %}
 <div class="card">
-  <div class="card-head"><h3><i class="bi bi-box"></i> {{ t("db.discovered") }}</h3></div>
+  <div class="card-head"><h3><i class="bi bi-box"></i> {{ t("bank.of_apps") if home == "/bank" else t("db.discovered") }}</h3></div>
   {% if items %}
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>{{ t("db.container") }}</th><th>{{ t("db.node") }}</th><th>{{ t("db.image") }}</th><th></th></tr></thead>
+      <thead><tr><th>{{ t("db.container") }}</th><th>{{ t("db.app") }}</th><th>{{ t("db.node") }}</th><th>{{ t("db.image") }}</th><th></th></tr></thead>
       <tbody>
         {% for c in items %}
         <tr>
-          <td><a class="name" href="/databases/{{ c.key }}"><i class="bi bi-database"></i> {{ c.container }}</a>{% if c.stack %} <span class="small muted">· {{ c.stack }}</span>{% endif %}</td>
+          <td><a class="name" href="{{ home }}/{{ c.key }}"><i class="bi bi-database"></i> {{ c.container }}</a>{% if c.stack %} <span class="small muted">· {{ c.stack }}</span>{% endif %}</td>
+          <td>{% if c.panel_app %}<a href="/apps/{{ c.panel_app.id }}">{{ c.panel_app.name }}</a>{% if c.panel_app.owner %}<div class="small muted trunc"><i class="bi bi-person"></i> {{ c.panel_app.owner }}</div>{% endif %}{% else %}{{ c.app_name or "—" }}{% endif %}</td>
           <td>{{ c.node }}</td>
           <td class="mono small">{{ c.image }}</td>
-          <td><div class="actions"><a class="btn sm" href="/databases/{{ c.key }}"><i class="bi bi-table"></i> {{ t("db.open") }}</a></div></td>
+          <td><div class="actions"><a class="btn sm" href="{{ home }}/{{ c.key }}"><i class="bi bi-table"></i> {{ t("db.open") }}</a></div></td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
   {% else %}
-  {{ empty("box", t("db.no_discovered")) }}
+  {{ empty("box", t("bank.none_of_apps") if home == "/bank" else t("db.no_discovered")) }}
   {% endif %}
 </div>

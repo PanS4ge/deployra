@@ -9,7 +9,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 
 # bez sesji: logowanie, pierwsza konfiguracja, webhooki (HMAC), MCP (token), plugin Minecrafta (podpis)
 PUBLIC = {
-    ("GET", "/favicon.ico"), ("GET", "/healthz"), ("GET", "/login"), ("POST", "/login"), ("POST", "/logout"), ("POST", "/language"),
+    ("GET", "/favicon.ico"), ("GET", "/sw.js"), ("GET", "/healthz"), ("GET", "/login"), ("POST", "/login"), ("POST", "/logout"), ("POST", "/language"), ("POST", "/theme"),
     ("GET", "/setup"), ("POST", "/setup"), ("GET", "/login/2fa"), ("POST", "/login/2fa"), ("GET", "/auth/forward"), ("HEAD", "/auth/forward"), ("GET", "/auth/forward/start"), ("GET", "/auth/forward/callback"),
     # logowanie kontami list dostępu na hostach aplikacji: token bramki (X-Deployra-Gw) + CSRF + limity w trasie
     ("GET", "/auth/forward/login"), ("POST", "/auth/forward/login"), ("POST", "/auth/forward/totp"), ("GET", "/auth/forward/logout"),
@@ -44,9 +44,13 @@ VIEW_ANY_ACCOUNT = {
     ("GET", "/session/token"),  # własny token CSRF zalogowanej przeglądarki
     # własne konto: bez uprawnień do kont widać i zmienia się tylko siebie (sprawdzane w trasie)
     ("GET", "/settings/users"), ("POST", "/settings/users/save"),
+    # bank danych konta: tylko własne połączenia i bazy aplikacji z konsolą (`services/bank.py`)
+    ("GET", "/bank"), ("GET", "/bank/discovered"), ("POST", "/bank/connections"), ("POST", "/bank/connections/test"), ("POST", "/bank/connections/{conn_id}"),
+    ("POST", "/bank/connections/{conn_id}/login"), ("POST", "/bank/connections/{conn_id}/delete"), ("GET", "/bank/{key}"), ("POST", "/bank/{key}/sql"),
     ("GET", "/account"), ("POST", "/account/password"), ("POST", "/account/2fa/start"), ("POST", "/account/2fa/enable"),
     ("POST", "/account/2fa/backup"), ("POST", "/account/2fa/disable"), ("POST", "/account/sessions/{value}/revoke"),
     ("POST", "/account/sessions/revoke-others"),
+    ("POST", "/account/push/subscribe"), ("POST", "/account/push/off"), ("POST", "/account/push/{sub_id}/test"), ("POST", "/account/push/{sub_id}/delete"),
 }
 
 
@@ -71,7 +75,7 @@ def test_every_route_checks_permissions(client):
     for route in _walk(client.app.router.routes):
         if not isinstance(route, (APIRoute, APIWebSocketRoute)):
             continue
-        if any(name.startswith(("require.", "require_any.", "_with_quota")) for name in _calls(route.dependant, [])):
+        if any(name.startswith(("require.", "require_any.", "require_scope.", "_with_quota")) for name in _calls(route.dependant, [])):
             continue
         if route.path.startswith(SELF_CHECKED_PREFIXES):
             continue

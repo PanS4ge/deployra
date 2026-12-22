@@ -19,7 +19,7 @@
               {% if p.builtin %}<span class="badge">{{ t("plugins.builtin") }}</span>{% endif %}</div>
             {% if p.description %}<div class="small muted">{{ p.description }}</div>{% endif %}
             {% if p.manifest and p.manifest.author %}<div class="small muted">{{ p.manifest.author }}</div>{% endif %}
-            {% if p.error %}<div class="small" style="color: #fda4af">{{ p.error }}</div>{% endif %}
+            {% if p.error %}<div class="small" style="color: var(--err-t)">{{ p.error }}</div>{% endif %}
           </td>
           <td class="small">{% for cap in p.capabilities %}<span class="badge {{ 'warn' if cap == 'code' else 'info' }}">{{ t("plugins.cap_" ~ cap) }}</span> {% else %}<span class="muted">—</span>{% endfor %}</td>
           <td>{% if p.enabled %}<span class="badge ok">{{ t("common.enabled") }}</span>{% else %}<span class="badge">{{ t("proxy.disabled") }}</span>{% endif %}</td>

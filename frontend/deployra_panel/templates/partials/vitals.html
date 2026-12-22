@@ -11,7 +11,7 @@
   {% if v.disk is not none %}<div class="row small" style="gap: 6px"><span class="muted" style="width: 38px">{{ t("stats.disk") }}</span><div style="flex: 1">{{ meter(v.disk) }}</div><span class="mono" style="width: 46px; text-align: right">{{ "%.0f" | format(v.disk) }}%</span></div>{% endif %}
 </div>
 {% else %}
-<div class="grid grid-4">
+<div class="grid fit">
   <div class="card stat">
     <div class="label"><i class="bi bi-cpu"></i> CPU</div>
     <div class="value">{{ "%.1f" | format(v.cpu) }}<small>%</small></div>

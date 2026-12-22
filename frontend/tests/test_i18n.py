@@ -47,7 +47,7 @@ def test_language_switch(admin):
     response = admin.post("/language", data={"lang": "en"})
     assert response.status_code == 204 and "dpl_lang=en" in response.headers["set-cookie"]
     assert panel.db.fetchone("SELECT lang FROM users")["lang"] == "en"
-    assert '<html lang="en">' in admin.get("/settings", headers={"HX-Request": ""}).text
+    assert '<html lang="en"' in admin.get("/settings", headers={"HX-Request": ""}).text
     assert admin.post("/language", data={"lang": "xx"}).status_code == 400
     toast = admin.post("/settings/alerts/channels", data={"kind": "webhook", "f_url": "ftp://x"}).headers["HX-Trigger"]
     assert "must start with http" in toast  # komunikaty z Pythona też po angielsku

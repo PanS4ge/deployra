@@ -2,7 +2,8 @@
 {% from "_macros.html" import empty with context %}
 {% block heading %}{{ t("db.title") }}{% endblock %}
 {% block content %}
-{% set edit_id = request.query_params.get("edit") | int %}
+{% set edit_id = request.query_params.get("edit") | int %}{% set login_id = request.query_params.get("login") | int %}
+<div class="small muted" style="margin-bottom: 12px">{{ t("bank.hint_admin") }}</div>
 <div class="card" x-data="{ adding: false }">
   <div class="card-head">
     <h3><i class="bi bi-plug"></i> {{ t("db.connections") }}</h3>
@@ -16,7 +17,7 @@
   {% if connections %}
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>{{ t("common.name") }}</th><th>{{ t("db.address") }}</th><th>{{ t("db.node") }}</th><th>{{ t("db.app") }}</th><th></th></tr></thead>
+      <thead><tr><th>{{ t("common.name") }}</th><th>{{ t("db.address") }}</th><th>{{ t("db.node") }}</th><th>{{ t("db.app") }}</th><th>{{ t("bank.owner") }}</th><th></th></tr></thead>
       {% for c in connections %}
       <tbody x-data="{ editing: {{ 'true' if c.id == edit_id else 'false' }} }">
         <tr id="c{{ c.id }}">
@@ -25,7 +26,9 @@
             {% if c.ssl %} <span class="badge ok">SSL</span>{% endif %}</td>
           <td>{{ c.node_name or "—" }}{% if c.node_status and c.node_status != "paired" %} <span class="badge warn">{{ c.node_status }}</span>{% endif %}</td>
           <td>{% if c.app_id %}<a href="/apps/{{ c.app_id }}">{{ c.app_name }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="small">{{ c.owner_email or t("bank.only_admins") }}</td>
           <td><div class="actions">
+            {% if c.password and has(user, P.ALLOW_DATABASES_WRITE) %}<button class="btn sm ghost" hx-post="/databases/connections/{{ c.id }}/login" hx-target="#login-{{ c.id }}" hx-swap="innerHTML"{{ ' hx-trigger="load, click"' | safe if c.id == login_id }}><i class="bi bi-key"></i> {{ t("bank.login") }}</button>{% endif %}
             <a class="btn sm" href="/databases/c{{ c.id }}"><i class="bi bi-table"></i> {{ t("db.open") }}</a>
             {% if has(user, P.ALLOW_DATABASES_WRITE) %}
             <button class="btn sm ghost icon" @click="editing = !editing" title="{{ t('common.edit') }}" aria-label="{{ t('common.edit') }}"><i class="bi bi-pencil"></i></button>
@@ -35,8 +38,9 @@
           </div></td>
         </tr>
         {% if has(user, P.ALLOW_DATABASES_WRITE) %}
+        <tr class="db-login-row"><td colspan="6" id="login-{{ c.id }}"></td></tr>
         <tr x-show="editing" x-cloak>
-          <td colspan="5" class="db-form">{% with conn=c, preset=None, app=None, next="/databases", containers=[] %}{% include "databases/_form.html" %}{% endwith %}</td>
+          <td colspan="6" class="db-form">{% with conn=c, preset=None, app=None, next="/databases", containers=[] %}{% include "databases/_form.html" %}{% endwith %}</td>
         </tr>
         {% endif %}
       </tbody>

@@ -27,7 +27,7 @@
           <td style="width: 34px"><i class="bi bi-{{ kinds[c.kind].icon }}"></i></td>
           <td>
             <span class="name">{{ c.name }}</span> <span class="muted small">{{ t("notify.kind." ~ c.kind) }}</span>
-            {% if c.status %}<div class="small {{ 'muted' if not c.status[1] }}" {% if c.status[1] %}style="color: #fda4af"{% endif %}>{{ c.status[1] or t("notify.last_ok") }} · {{ c.status[0] | ago }}</div>{% endif %}
+            {% if c.status %}<div class="small {{ 'muted' if not c.status[1] }}" {% if c.status[1] %}style="color: var(--err-t)"{% endif %}>{{ c.status[1] or t("notify.last_ok") }} · {{ c.status[0] | ago }}</div>{% endif %}
             <details class="small" style="margin-top: 6px">
               <summary class="muted" style="cursor: pointer">{{ t("common.edit") }}</summary>
               <form class="form-grid" style="margin-top: 10px" hx-post="/settings/alerts/channels/{{ c.id }}" hx-swap="none">
@@ -49,6 +49,7 @@
     </table>
   </div>
   {% endif %}
+  <div class="card-body small muted"><i class="bi bi-phone"></i> {{ t("push.where") }} <a href="/account#push">{{ t("push.open") }}</a></div>
   <form class="card-body stack" hx-post="/settings/alerts/channels" hx-swap="none" x-data="{ kind: 'discord' }" style="border-top: 1px solid var(--border)">
     <div class="rt-grid">
       {% for kind, meta in kinds.items() %}
@@ -85,6 +86,7 @@
           <td>
             <div class="row" style="gap: 10px; flex-wrap: wrap">
               <label class="check small"><input type="checkbox" name="{{ rule_id }}.channels" value="panel" {{ "checked" if "panel" in c.channels }}><span class="sw"></span><span>{{ t("notify.kind.panel") }}</span></label>
+              <label class="check small"><input type="checkbox" name="{{ rule_id }}.channels" value="push" {{ "checked" if "push" in c.channels }}><span class="sw"></span><span>{{ t("push.short") }}</span></label>
               {% for ch in channels %}
               <label class="check small"><input type="checkbox" name="{{ rule_id }}.channels" value="{{ ch.id }}" {{ "checked" if ch.id in c.channels }}><span class="sw"></span><span>{{ ch.name }}</span></label>
               {% endfor %}
