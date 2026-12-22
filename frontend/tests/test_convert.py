@@ -125,7 +125,7 @@ def test_older_node(admin, nodes):  # noqa: F811
     panel = admin.app.state.panel
     listed = [{"stack": "sklep", "service": "web", "name": "sklep-web-1", "ports": [{"container": 80, "host": 20080, "proto": "tcp"}, {"container": 80, "host": None}]}]
     serve(nodes[1], {"/api/stacks/sklep?": {"name": "sklep", "compose": STACK, "env": {}}, "/api/stacks/obcy?": RemoteError(404, "nie ma"), "/api/containers": listed})
-    assert "4.4.0" in admin.get("/nodes/1/stacks/obcy/convert", headers=PAGE).text
+    assert "5.0.0" in admin.get("/nodes/1/stacks/obcy/convert", headers=PAGE).text
     assert admin.post("/nodes/1/stacks/obcy/convert", data={"port": "web:80"}).status_code == 400
     page = admin.get("/nodes/1/stacks/sklep/convert", headers=PAGE).text
     assert "web:80" in page and 'value="none"' not in page

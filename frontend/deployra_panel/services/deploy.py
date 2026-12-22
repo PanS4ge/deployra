@@ -30,7 +30,7 @@ def store(panel: Any, spec: AppSpec, options: dict) -> str:
 ISOLATED_SINCE, INTERNAL_SINCE, ENTRY_SINCE = (4, 0, 4), (4, 1, 0), (4, 2, 0)  # ENTRY: plik startowy (zaktualizować przy wydaniu)
 
 
-CONVERT_SINCE = (4, 4, 0)  # zamiana stacków na aplikacje i aplikacje bez portu (zaktualizować przy wydaniu)
+CONVERT_SINCE = (5, 0, 0)  # zamiana stacków na aplikacje i aplikacje bez portu
 
 
 def node_since(node: dict[str, Any], since: tuple[int, int, int]) -> bool:
