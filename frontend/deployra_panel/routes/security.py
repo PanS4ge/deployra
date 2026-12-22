@@ -17,7 +17,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import app_updates, deploy, relay, vulns
+from ..services import app_updates, checkup, deploy, relay, vulns
 from ..web import redirect, refresh, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -44,6 +44,13 @@ def page(request: Request, job: str = "", show: str = "open", panel: Panel = Dep
         status=vulns.status(panel), config=vulns.settings(panel), running=vulns.running(panel), job=live, fixable=FIXABLE,
         intervals=vulns.INTERVALS, severities=vulns.SEVERITIES[:4],
     )  # fmt: skip
+
+
+@router.get("/security/checkup")
+async def checkup_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
+    local = request.url.hostname in ("localhost", "127.0.0.1", "::1")
+    result = await checkup.run(panel, https=local or request.url.scheme == "https")
+    return render(request, "security_checkup.html", title=t("checkup.title"), result=result)
 
 
 @router.post("/security/scan")

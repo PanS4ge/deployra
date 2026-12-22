@@ -63,7 +63,7 @@
     if (val("term-user")) params.set("user", val("term-user"));
     if (val("term-workdir")) params.set("workdir", val("term-workdir"));{% endif %}
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}{{ ws_path or ("/nodes/" ~ node.id ~ "/containers/" ~ cid ~ "/terminal/ws") }}?${params}`);
+    ws = new WebSocket(`${proto}://${location.host}` + {{ (ws_path or ("/nodes/" ~ node.id ~ "/containers/" ~ cid ~ "/terminal/ws")) | tojson }} + `?${params}`);
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
       retry = 0; state("on", L.term_connected || "online"); term.focus();

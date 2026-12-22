@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="{{ LANG() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#080b1a">
+  <meta http-equiv="refresh" content="60">
+  <title>{{ title }}</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ asset('css/cosmos.css') }}">
+</head>
+<body>
+<main class="status-page">
+  <h1>{{ title }}</h1>
+  <div class="status-now {{ data.state }}"><span class="dot {{ {'up': 'ok', 'down': 'err', 'partial': 'warn'}.get(data.state, '') }}"></span> {{ t("status.state_" ~ data.state) }}</div>
+  {% for item in data["items"] %}
+  <section class="card status-item">
+    <div class="row" style="gap: 10px">
+      <span class="dot {{ {'up': 'ok', 'down': 'err'}.get(item.status, '') }}"></span>
+      <b class="trunc">{{ item.name }}</b><span class="spacer"></span>
+      <span class="small muted nowrap">{{ t("status.now_" ~ (item.status if item.status in ("up", "down") else "unknown")) }}{% if item.uptime is not none %} · {{ item.uptime | pct }}{% endif %}</span>
+    </div>
+    <div class="status-days" role="img" aria-label="{{ t('status.days', count=item.days | length) }}">
+      {%- for d in item.days -%}
+      <span class="{{ '' if d.uptime is none else 'up' if d.uptime >= 99.5 else 'part' if d.uptime >= 95 else 'down' }}" title="{{ (d.ts | dt)[:10] }}{% if d.uptime is not none %} · {{ d.uptime | pct }}{% endif %}"></span>
+      {%- endfor -%}
+    </div>
+    <div class="row small muted" style="justify-content: space-between"><span>{{ t("status.days_ago", count=item.days | length) }}</span><span>{{ t("status.today") }}</span></div>
+  </section>
+  {% endfor %}
+  <p class="small muted">{{ t("status.refreshed", at=data.at | dt) }}</p>
+</main>
+</body>
+</html>

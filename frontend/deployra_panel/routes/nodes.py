@@ -16,7 +16,7 @@ from ..context import LOCAL_UPSTREAM, Panel, get_panel
 from ..deps import current_user, node_or_404, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import charts, node_join, ram_balance, resources, sync, wireguard
+from ..services import charts, node_join, node_limits, ram_balance, resources, sync, wireguard
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -373,6 +373,8 @@ def open_ports(request: Request, ports: str = Form(""), node: dict = Depends(nod
 async def ram_balance_switch(request: Request, on: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
                              user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
     """Automatyczny podział RAM-u; wyłączenie przywraca limity z ustawień aplikacji."""
+    if on and node_limits.lacks_memory(node):
+        return toast(t("nolimit.ram_balance"), "err", status=400)
     panel.db.update("nodes", node["id"], ram_balance=int(bool(on)), ram_error=None)
     if on:
         return redirect(request, f"/nodes/{node['id']}/settings", t("ram.on_done"))
@@ -484,7 +486,7 @@ async def proxmox_config(request: Request, node_id: int, url: str = Form(...), n
     info = node.get("info") or {}
     info["proxmox_url"] = url.strip()
     panel.db.update("nodes", node["id"], info=info)
-    return toast("Zapisano adres Proxmox VE")
+    return toast(t("msg.pve_address_saved"))
 
 
 @router.post("/nodes/{node_id}/delete")

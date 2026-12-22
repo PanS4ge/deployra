@@ -1,0 +1,25 @@
+{% set conf = status_conf %}
+<div class="card" x-data="{ open: false }">
+  <div class="card-head" @click="open = !open" style="cursor: pointer"><h3><i class="bi bi-broadcast-pin"></i> {{ t("status.settings") }}</h3>
+    <span class="badge {{ 'ok' if conf.token }}">{{ t("status.on") if conf.token else t("status.off") }}</span><span class="spacer"></span>
+    {% if conf.token %}<a class="btn sm ghost" href="/status/{{ conf.token }}" target="_blank" rel="noopener" @click.stop><i class="bi bi-box-arrow-up-right"></i> {{ t("status.show") }}</a>{% endif %}
+    <i class="bi" :class="open ? 'bi-chevron-up' : 'bi-chevron-down'"></i></div>
+  <form class="card-body stack" x-show="open" x-cloak hx-post="/uptime/status-page" hx-swap="none">
+    <div class="hint">{{ t("status.hint") }}</div>
+    {% if conf.token %}<div class="field"><label>{{ t("status.link") }}</label><code class="mono" data-copy="{{ status_url }}" style="cursor: pointer; overflow-wrap: anywhere">{{ status_url }}</code></div>{% endif %}
+    <div class="field"><label>{{ t("status.page_title") }}</label><input class="input" name="title" maxlength="80" value="{{ conf.title }}" placeholder="{{ t('status.title') }}"></div>
+    <div class="status-pick">
+      {% for s in items %}{% set m = s.monitor %}
+      <div class="row" style="gap: 10px; flex-wrap: nowrap"><label class="check"><input type="checkbox" name="monitors" value="{{ m.id }}" aria-label="{{ m.name }}" {{ "checked" if m.id in conf.monitors }}><span class="sw"></span></label>
+        <input class="input" name="name_{{ m.id }}" maxlength="80" value="{{ conf.monitors.get(m.id) or m.name }}" aria-label="{{ t('status.name_for', name=m.name) }}"></div>
+      {% endfor %}
+    </div>
+    <div class="row" style="justify-content: flex-end; gap: 8px; flex-wrap: wrap">
+      {% if conf.token %}
+      <button class="btn ghost" name="action" value="off" hx-confirm="{{ t('status.off_confirm') }}"><i class="bi bi-slash-circle"></i> {{ t("status.turn_off") }}</button>
+      <button class="btn ghost" name="action" value="new_link" hx-confirm="{{ t('status.new_link_confirm') }}"><i class="bi bi-arrow-repeat"></i> {{ t("status.new_link") }}</button>
+      {% endif %}
+      <button class="btn primary" name="action" value="save"><i class="bi bi-check2"></i> {{ t("common.save") if conf.token else t("status.turn_on") }}</button>
+    </div>
+  </form>
+</div>

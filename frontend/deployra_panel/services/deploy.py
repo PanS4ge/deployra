@@ -30,6 +30,9 @@ def store(panel: Any, spec: AppSpec, options: dict) -> str:
 ISOLATED_SINCE, INTERNAL_SINCE, ENTRY_SINCE = (4, 0, 4), (4, 1, 0), (4, 2, 0)  # ENTRY: plik startowy (zaktualizować przy wydaniu)
 
 
+CONVERT_SINCE = (4, 4, 0)  # zamiana stacków na aplikacje i aplikacje bez portu (zaktualizować przy wydaniu)
+
+
 def node_since(node: dict[str, Any], since: tuple[int, int, int]) -> bool:
     from deployra_common.updates import parse_version
 
@@ -100,7 +103,7 @@ async def _push(panel: Any, job: Job) -> None:
 
 
 async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = None, refresh: bool = False, verify: bool = False,
-              cleanup: bool = False) -> dict:
+              cleanup: bool = False, adopt_stack: str | None = None, takeover: bool = False) -> dict:
     """Wdrożenie aplikacji; z `adopt_container` węzeł zamiast stawiać od zera przejmuje istniejący kontener,
     z `refresh` pobiera od nowa obraz środowiska i bazowy obraz Dockerfile'a (naprawa podatności), z `verify` po starcie
     sprawdza HTTP (aplikacje z domeną; błąd → poprzednia wersja), z `cleanup` usuwa stary obraz i kopię przejętego kontenera.
@@ -116,13 +119,16 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
     if not node:
         raise JobFailed(t("msg.app_node_missing"))
     spec = env_groups.effective(panel, app_id, spec)  # zmienne współdzielone wchodzą przy każdym wdrożeniu
-    spec = spec.model_copy(update={"refresh_image": refresh, "verify": verify and bool(spec.domains), "cleanup": cleanup})
+    spec = spec.model_copy(update={"refresh_image": refresh, "verify": verify and bool(spec.domains), "cleanup": cleanup,
+                                    "takeover": takeover})  # fmt: skip
     if spec.network and spec.source.kind in ("image", "runtime", "git") and not spec.source.git_static_dir and not isolates(node):
         raise JobFailed(t("guest.old_node", version="4.0.4"))
     if spec.internal and not node_since(node, INTERNAL_SINCE):  # starszy węzeł wystawiłby bazę na port
         raise JobFailed(t("guest.old_node", version="4.1.0"))
     if spec.source.entry and not node_since(node, ENTRY_SINCE):  # starszy węzeł uruchomiłby domyślny plik
         raise JobFailed(t("guest.old_node", version="4.2.0"))
+    if (spec.background or adopt_stack) and not node_since(node, CONVERT_SINCE):  # starszy węzeł wymaga portu
+        raise JobFailed(t("guest.old_node", version=".".join(map(str, CONVERT_SINCE))))
     spec = app_vpn.effective(panel, node, spec, options)
     first = app["status"] == "new"
     panel.db.update("apps", app_id, status="deploying", last_job=job.id, last_error=None)
@@ -147,7 +153,7 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
                 spec = spec.model_copy(update={"refresh_image": refresh, "verify": bool(merged.domains), "cleanup": True})
                 spec = app_vpn.effective(panel, node, spec, options)
                 adopt_container = cid
-        if first and not adopt_container and not inplace:  # ochrona przed przepełnieniem — ponowne wdrożenie już nie pyta (świadoma decyzja)
+        if first and not takeover and not adopt_container and not inplace:  # ochrona przed przepełnieniem — ponowne wdrożenie już nie pyta (świadoma decyzja)
             from . import resources
 
             problem = await resources.capacity_problem(panel, node, spec.memory_mb)
@@ -168,6 +174,9 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         elif adopt_container:
             body = {"container": adopt_container, "spec": spec.model_dump(mode="json")}
             remote = await relay.start_and_follow(client, f"/api/apps/{spec.slug}/adopt", body, job, "  ")
+        elif adopt_stack:
+            body = {"stack": adopt_stack, "spec": spec.model_dump(mode="json")}
+            remote = await relay.start_and_follow(client, f"/api/apps/{spec.slug}/adopt-stack", body, job, "  ")
         else:
             remote = await relay.start_and_follow(client, "/api/apps/deploy", spec.model_dump(mode="json"), job, "  ")
         result = remote.get("result") or {}

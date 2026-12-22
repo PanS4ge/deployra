@@ -22,9 +22,8 @@ from deployra_common.client import RemoteError
 from deployra_common.runtimes import RUNTIMES
 
 from ..context import Panel, get_panel
-from ..deps import current_user
+from ..deps import current_user, ws_session
 from ..i18n import t
-from ..security import SESSION_COOKIE
 from ..services import access, deploy, dns, guest, own_domain, relay, resources
 from ..web import redirect, render, templates, toast
 from .jobs import job_sse, line_html
@@ -195,6 +194,7 @@ async def change_source(request: Request, row: dict = Depends(_grant), panel: Pa
     app = row["app"]
     if not guest.editable(app, user):
         raise HTTPException(403, t("guest.not_yours"))
+    _need(row, access.DEPLOY)
     running = panel.jobs.get(app.get("last_job") or "")
     if running and not running.done:
         return toast(t("msg.deploy_running"), "warn", status=409)
@@ -236,13 +236,13 @@ async def logs(row: dict = Depends(_grant), panel: Panel = Depends(get_panel)):
                 if event == "line":
                     yield ServerSentEvent(raw_data=line_html(data), event="line")
     except RemoteError as exc:
-        err_msg = line_html(f"⚠️ Nie można pobrać strumienia logów: {exc.detail}")
+        err_msg = line_html("⚠️ " + t("servers.log_error", error=exc.detail))
         yield ServerSentEvent(raw_data=err_msg, event="line")
     except (httpx.HTTPError, asyncio.TimeoutError):
-        err_msg = line_html(f"⚠️ Węzeł {target.node.get('name', 'zdalny')} nie odpowiada")
+        err_msg = line_html("⚠️ " + t("servers.log_node_down", node=target.node.get("name", "")))
         yield ServerSentEvent(raw_data=err_msg, event="line")
     except Exception as exc:
-        err_msg = line_html(f"⚠️ Błąd strumienia logów: {exc}")
+        err_msg = line_html("⚠️ " + t("servers.log_error", error=exc))
         yield ServerSentEvent(raw_data=err_msg, event="line")
 
 
@@ -273,16 +273,20 @@ async def console_ws(websocket: WebSocket, grant_id: int, shell: str = "auto", c
     from .terminal import relay_terminal
 
     panel: Panel = websocket.app.state.panel
-    session = await run_in_threadpool(panel.sessions.load, websocket.cookies.get(SESSION_COOKIE))
-    try:
-        row = access.grant(panel, session, grant_id) if session else None
-    except LookupError:
-        row = None
-    if not row or not access.can(row, access.CONSOLE):
+
+    def allowed(account: dict) -> bool:
+        try:
+            return access.can(access.grant(panel, account, grant_id), access.CONSOLE)
+        except LookupError:
+            return False
+
+    session = await ws_session(websocket, panel)
+    if not session or not allowed(session):
         await websocket.close(code=4401)
         return
+    row = access.grant(panel, session, grant_id)
     target = access.target(panel, row)
-    await relay_terminal(websocket, panel, session, target.node, target.container, target.ep, shell, cols, rows)
+    await relay_terminal(websocket, panel, session, target.node, target.container, target.ep, shell, cols, rows, allowed=allowed)
 
 
 @router.post("/servers/{grant_id}/upload")
@@ -342,11 +346,16 @@ async def save_env(request: Request, row: dict = Depends(_grant), panel: Panel =
         raise HTTPException(400, t("servers.app_only"))
     form = await request.form()
     spec, options = deploy.load(panel, app)
+    from .apps import host_problems
+
+    before = host_problems(spec)
     try:
         env, scopes = envfile.parse(str(form.get("env") or ""))
         guest.check_env(env, spec.env)
         spec = spec.model_copy(update={"env": env, "env_scopes": scopes})
         type(spec).model_validate(spec.model_dump())
+        if opened := [p for p in host_problems(spec) if p not in before]:  # `${KATALOG}:/dane` ze zmienną na katalog systemowy
+            raise ValueError(t("guest.not_allowed", what="; ".join(opened)))
     except ValueError as exc:
         return toast(str(exc), "err", status=400)
     panel.db.update("apps", app["id"], spec=deploy.store(panel, spec, options))

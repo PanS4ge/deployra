@@ -95,7 +95,7 @@ async def create_container(spec: ContainerSpec, client: Any = Depends(dk), ctx: 
     def work(job):
         if spec.pull:
             docker_svc.pull_image(client, job, spec.image)
-        cid = docker_svc.run_container(client, spec)
+        cid = docker_svc.run_container(client, spec, log=job.log)
         job.log(tr("node.container_started", name=spec.name, id=cid[:12]))
         return {"id": cid}
 

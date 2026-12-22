@@ -310,6 +310,8 @@ class AppSpec(BaseModel):
     network: str | None = Field(default=None, pattern=r"^deployra-u\d{1,9}$")  # własna sieć konta z przydziałem zamiast wspólnej
     internal: bool = False  # bez portu na hoście: widzą ją tylko inne aplikacje z tej samej sieci (np. baza)
     vpn: AppVpn | None = None  # panel dokłada przy wdrożeniu (`app_vpn.effective`); w bazie leży w opcjach aplikacji
+    background: bool = False  # bot, proces w tle: Deployra nie wystawia portu ani domeny (obraz i compose; środowisko poznaje się po braku portu)
+    takeover: bool = False  # jednorazowo: zamiana działającego stacka lub kontenera na aplikację, bez pobierania nowszych obrazów
     cleanup: bool = False  # jednorazowo: po udanym wdrożeniu usuń stary obraz (gdy nieużywany) i kopię przejętego kontenera
 
     @field_validator("slug")
@@ -353,7 +355,12 @@ class AppSpec(BaseModel):
             raise ValueError(tr("srv.schema.static_local"))
         if self.vpn and (self.source.kind not in VPN_KINDS or self.source.git_static_dir):
             raise ValueError(tr("srv.vpn.kind"))
-        if self.source.kind in ("image", "compose") and not self.container_port:
+        if self.source.kind not in ("image", "compose"):
+            self.background = False
+        if self.background:
+            self.container_port = self.host_port = None
+            self.domains = []
+        elif self.source.kind in ("image", "compose") and not self.container_port:
             raise ValueError(tr("srv.schema.need_port"))
         if self.source.kind == "git" and not self.source.git_static_dir and not self.container_port:
             raise ValueError(tr("srv.schema.need_port"))

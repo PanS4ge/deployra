@@ -25,7 +25,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.netstat import parse_listening
 from deployra_common.schemas import AppSpec, ContainerSpec, PortMap, VolumeMount, check_slug
 
-from . import compose, docker_svc, git_build, ports, runtime, static_sites, vpn
+from . import compose, docker_svc, git_build, ports, runtime, stackify, static_sites, vpn
 
 KEEP_BUILDS = 3
 
@@ -347,8 +347,8 @@ def _launch(ctx: Any, job: Job, client: Any, spec: AppSpec, container: Container
     if spec.vpn:
         tunnel = vpn.start(ctx, job, client, spec.slug, spec.vpn, container.network or ctx.config.docker_network, extra, container.ports,
                            container_name(spec.slug))  # fmt: skip
-        return docker_svc.run_container(client, container.model_copy(update={"network": f"container:{tunnel}", "ports": []}))
-    cid = docker_svc.run_container(client, container)
+        return docker_svc.run_container(client, container.model_copy(update={"network": f"container:{tunnel}", "ports": []}), log=job.log)
+    cid = docker_svc.run_container(client, container, log=job.log)
     for name in extra:
         try:
             client.api.connect_container_to_network(cid, name)
@@ -547,7 +547,7 @@ def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: di
     host_port = ports.allocate_spare(ctx.state, client, spec.slug, cfg.port_pool, check_host=endpoint.kind == "host")
     job.log(tr("node.app.handover_starting", name=next_name(spec.slug), image=image, host_port=host_port, port=spec.container_port))
     try:
-        cid = docker_svc.run_container(client, _container_spec(ctx, spec, image, host_port, name=next_name(spec.slug)))
+        cid = docker_svc.run_container(client, _container_spec(ctx, spec, image, host_port, name=next_name(spec.slug)), log=job.log)
     except Exception:
         ports.release_spare(ctx.state, spec.slug)
         raise
@@ -682,6 +682,14 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         job.log(tr("node.app.static_ready", port=port))
         return _record(ctx, spec.slug, **base, host_port=port, sha=sha, domains=spec.domains)
 
+    if kind == "compose":
+        check_stack_free(ctx, client, spec)
+    if kind == "image" and spec.background:
+        ports.release(ctx.state, spec.slug)
+        image = _image(client, job, spec)
+        cid = replace_container(ctx, job, spec, image, None)
+        return _record(ctx, spec.slug, **base, host_port=None, image=image, previous_image=previous.get("image"), container=cid)
+
     if kind == "runtime" and not spec.container_port:  # proces w tle (bot, skrypt) — bez portu i domeny
         ports.release(ctx.state, spec.slug)
         image = _prepare_runtime(ctx, job, spec, client)
@@ -698,7 +706,15 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
     if spec.zero_downtime and kind in ("image", "git", "runtime"):  # z portem (bez portu — wyżej)
         return _handover_deploy(ctx, job, spec, base, previous)
 
-    wanted = spec.host_port or previous.get("host_port")
+    service, host_network = None, False
+    if kind == "compose":
+        services = compose.parse_compose(spec.source.compose, spec.source.expose_service)["services"]
+        service = spec.source.expose_service or next(iter(services))
+        host_network = (services[service] or {}).get("network_mode") == "host"
+    if spec.background or host_network:  # w sieci hosta usługa sama zajmuje swój port, nie ma czego przydzielać
+        ports.release(ctx.state, spec.slug)
+        internal = True
+    wanted = None if internal else spec.host_port or previous.get("host_port")
     host_port = None if internal else ports.allocate(ctx.state, client, spec.slug, cfg.port_pool, wanted, check_host=endpoint.kind == "host",
                                                      fallback=not spec.host_port)  # fmt: skip
     if wanted and host_port and host_port != wanted:  # zapamiętany port ktoś zajął — aplikacja dostaje inny, panel przepnie bramkę
@@ -712,22 +728,20 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
                 **report}
 
     if kind == "image":
-        image = docker_svc.pull_image(client, job, spec.source.image)
+        image = _image(client, job, spec)
         spec = real_port(client, job, spec, host_port)
         cid = replace_container(ctx, job, spec, image, host_port, report)
         return {**_record(ctx, spec.slug, **base, host_port=host_port, image=image, previous_image=previous.get("image"), container=cid),
                 "container_port": report.get("container_port", spec.container_port)}
 
     if kind == "compose":
-        service = spec.source.expose_service or next(iter(compose.parse_compose(spec.source.compose)["services"]))
-        compose.parse_compose(spec.source.compose, service)
         override = compose.expose_override(service, host_port, spec.container_port, spec.slug)
         root = compose.stacks_root(cfg.stacks_dir, spec.endpoint)
         compose.write_stack(root, spec.slug, spec.source.compose, spec.runtime_env(), override)
-        compose.up(job, root, spec.slug, pull=True, env=docker_env)
+        compose.up(job, root, spec.slug, pull=not spec.takeover, env=docker_env, client=client)
         if spec.network:
             _join_network(client, spec, service)
-        return _record(ctx, spec.slug, **base, host_port=host_port, service=service)
+        return _record(ctx, spec.slug, **base, host_port=spec.container_port if host_network else host_port, service=service)
 
     if kind == "git":
         tag, sha = _git_image(ctx, job, spec)
@@ -738,6 +752,32 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         ), **report}
 
     raise JobFailed(tr("node.app.unknown_kind", kind=kind))
+
+
+def _image(client: Any, job: Job, spec: AppSpec) -> str:
+    """Obraz aplikacji. Przy zamianie działającego kontenera zostaje ten, na którym działał: nowszy mógłby nie otworzyć starych danych."""
+    if spec.takeover:
+        try:
+            client.api.inspect_image(spec.source.image)
+            job.log(tr("node.app.image_kept", image=spec.source.image))
+            return spec.source.image or ""
+        except Exception:  # noqa: BLE001 — nie ma go lokalnie, więc pobieramy
+            pass
+    return docker_svc.pull_image(client, job, spec.source.image)
+
+
+def check_stack_free(ctx: Any, client: Any, spec: AppSpec) -> None:
+    """Aplikacja compose dzieli nazwę z projektem, więc nie może po cichu nadpisać zwykłego stacka, który już tak się nazywa."""
+    slug = spec.slug
+    if spec.takeover or slug in ctx.state.get("apps", {}):
+        return
+    folder = compose.stacks_root(ctx.config.stacks_dir, spec.endpoint) / slug
+    running = [c.get("Labels") or {} for c in client.api.containers(all=True, filters={"label": f"{stackify.PROJECT}={slug}"})]
+    running = [labels for labels in running if labels.get(stackify.PROJECT) == slug]
+    if any(labels.get(docker_svc.APP_LABEL) == slug for labels in running) or (folder / compose.OVERRIDE_FILE).exists():
+        return  # nasza aplikacja: przeniesiona z innego węzła albo po utracie danych węzła
+    if running or (folder / compose.COMPOSE_FILE).exists():
+        raise JobFailed(tr("node.compose.taken", name=slug))
 
 
 def _join_network(client: Any, spec: AppSpec, service: str) -> None:
@@ -785,6 +825,8 @@ def remove(ctx: Any, job: Job, slug: str, delete_data: bool) -> None:
     root = compose.stacks_root(cfg.stacks_dir, endpoint)
     if client and (kind == "compose" or (root / slug / compose.COMPOSE_FILE).exists()):
         compose.remove(job, root, slug, volumes=delete_data, env=docker_env)
+        if delete_data:  # w pliku odtworzonym z kontenerów wolumeny są zewnętrzne, więc `down -v` ich nie rusza
+            compose.remove_volumes(client, job, slug)
     existing = docker_svc.find_container(client, container_name(slug)) if client else None
     if existing:
         client.api.remove_container(existing["Id"], force=True, v=delete_data)

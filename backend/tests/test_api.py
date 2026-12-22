@@ -71,7 +71,7 @@ def test_deploy_image_app_and_rollback_on_crash(api, ctx):
     assert [c["name"] for c in containers] == ["app-web"]
     assert containers[0]["app"] == "web" and containers[0]["ports"][0]["host"] == app["host_port"]
     stored = next(iter(ctx.docker.api.containers_.values()))
-    assert stored["host_config"]["mem_limit"] is None and stored["env"] == {"A": "1"}
+    assert stored["host_config"].get("mem_limit") is None and stored["env"] == {"A": "1"}
 
     # nowa wersja się wysypuje → wraca poprzednia
     ctx.docker.api.crash_images.add("nginx:broken")

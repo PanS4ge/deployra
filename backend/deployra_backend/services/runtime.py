@@ -17,7 +17,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.runtimes import KEEP_DIRS, RUNTIMES, Runtime, env_for
 from deployra_common.schemas import AppSpec, VolumeMount
 
-from . import docker_svc, static_sites
+from . import docker_svc, limits, static_sites
 
 INSTALL_TIMEOUT = 30 * 60
 
@@ -108,23 +108,29 @@ def install(ctx: Any, job: Job, spec: AppSpec, client: Any) -> None:
     network = spec.network or ctx.config.docker_network
     docker_svc.ensure_network(client, network)
     mount = _mount(ctx.config, spec, runtime)
-    host_config = client.api.create_host_config(
-        binds={mount.source: {"bind": mount.target, "mode": "rw"}},
-        network_mode=network,
-        log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "1"}},
-        # instalacja na cudzym koncie mieści się w tym samym limicie, co aplikacja
-        **({**docker_svc.CONFINED, "mem_limit": f"{spec.memory_mb}m" if spec.memory_mb else None,
-            "nano_cpus": int(spec.cpus * 1e9) if spec.cpus else None} if spec.network else {}),
-    )
+    created: list[str] = []
+
+    def make(given: dict[str, Any]) -> str:
+        host_config = client.api.create_host_config(
+            binds={mount.source: {"bind": mount.target, "mode": "rw"}},
+            network_mode=network,
+            log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "1"}},
+            **(docker_svc.CONFINED if spec.network else {}),
+            **given,
+        )
+        # instalacja dostaje wszystkie zmienne (build i both — jako zmienne budowania, runtime — jak dotąd)
+        created[:] = [client.api.create_container(
+            image, command=["sh", "-c", command], name=name, environment=env_for(runtime, spec.container_port, spec.env),
+            working_dir=runtime.mount, labels={docker_svc.SYSTEM_LABEL: "install", docker_svc.APP_LABEL: spec.slug}, host_config=host_config,
+        )["Id"]]  # fmt: skip
+        return created[0]
+
     job.log(tr("node.runtime.installing", image=image))
     job.log(f"$ {command}")
-    # instalacja dostaje wszystkie zmienne (build i both — jako zmienne budowania, runtime — jak dotąd)
-    cid = client.api.create_container(
-        image, command=["sh", "-c", command], name=name, environment=env_for(runtime, spec.container_port, spec.env),
-        working_dir=runtime.mount, labels={docker_svc.SYSTEM_LABEL: "install", docker_svc.APP_LABEL: spec.slug}, host_config=host_config,
-    )["Id"]  # fmt: skip
+    # instalacja na cudzym koncie mieści się w tym samym limicie, co aplikacja
+    allowed = {"memory_mb": spec.memory_mb, "cpus": spec.cpus, "pids": docker_svc.CONFINED_PIDS} if spec.network else {}
     try:
-        client.api.start(cid)
+        cid = limits.launch(client, make, log=job.log, **allowed)
         pending = ""
         for chunk in client.api.logs(cid, stream=True, follow=True):
             pending += chunk.decode(errors="replace") if isinstance(chunk, bytes) else str(chunk)
@@ -135,7 +141,8 @@ def install(ctx: Any, job: Job, spec: AppSpec, client: Any) -> None:
             job.log("  " + pending.rstrip())
         code = client.api.wait(cid, timeout=INSTALL_TIMEOUT).get("StatusCode", 1)
     finally:
-        client.api.remove_container(cid, force=True)
+        for left in created:
+            client.api.remove_container(left, force=True)
     if code != 0:
         raise JobFailed(tr("node.runtime.install_failed", code=code))
 

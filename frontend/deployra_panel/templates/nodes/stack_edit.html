@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block crumbs %}<div class="crumbs"><a href="/nodes/{{ node.id }}">{{ node.name }}</a> / <a href="/nodes/{{ node.id }}/stacks{{ epq }}">{{ t("stacks.crumb") }}</a> /</div>{% endblock %}
+{% block actions %}{% if not new and has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn sm" href="/nodes/{{ node.id }}/stacks/{{ stack.name }}/convert{{ epq }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.button") }}</a>{% endif %}{% endblock %}
 {% block content %}
+{% if new %}<div class="callout"><i class="bi bi-rocket-takeoff"></i><div class="small">{{ t("convert.new_stack_hint") }} <a href="/apps/new?kind=compose&node={{ node.id }}">{{ t("convert.new_stack_link") }}</a></div></div>{% endif %}
 <form class="stack" hx-post="/nodes/{{ node.id }}/stacks/save{{ epq }}" hx-swap="none" hx-encoding="multipart/form-data">
   <div class="card">
     <div class="card-body form-grid">

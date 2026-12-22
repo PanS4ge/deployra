@@ -29,6 +29,7 @@ z nazwą aplikacji i węzła). Linia nigdy nie zawiera wartości zmiennych środ
 | `DPL-PORT-POOL` | w puli portów węzła (`pool`) nie ma wolnego | poszerz `DEPLOYRA_PORT_POOL` na węźle albo usuń nieużywane aplikacje |
 | `DPL-INPLACE-START` | aktualizacja w miejscu: nowy kontener (`image`) nie wstał / nie odpowiedział — wrócił stary (`previous`) | logi nad linią; zwykle niezgodność nowej wersji (np. PHP 8.2 vs stary kod) |
 | `DPL-INPLACE-BACKUP` | działa kopia `<nazwa>-pre-update` z poprzedniej aktualizacji | zatrzymaj albo usuń kopię |
+| `DPL-HOST` | kontenera nie da się uruchomić przez ustawienia serwera albo dostawcy (AppArmor w LXC, brak tabeli `nat`, zły procesor obrazu, limit kluczy jądra…) | pierwsze zdanie błędu mówi, co ustawić; na cudzym hostingu trzeba napisać do dostawcy. Brak limitów RAM/CPU to nie błąd: aplikacja wstaje bez nich |
 | `DPL-SYSTEM` | aplikacja wskazuje kontener samej Deployry | Deployrę aktualizuje aktualizator (Ustawienia → Aktualizacje), nie „Wdróż”/„Napraw” |
 | `DPL-NODE-<status>` | API węzła odmówiło (`400` zły wniosek, `404` brak kontenera/trasy — często za stary węzeł, `409` konflikt) | komunikat obok; przy `404` zaktualizuj węzeł |
 | `DPL-NODE-JOB` | zadanie na węźle padło bez własnego kodu (węzeł starszy niż 1.8.1) | linie z węzła (wcięte) nad końcem |

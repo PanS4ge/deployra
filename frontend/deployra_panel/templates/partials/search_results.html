@@ -1,0 +1,8 @@
+{% for group in groups %}
+<div class="palette-group">{{ t("search.group_" ~ group.key) }}</div>
+{% for item in group["items"] %}
+<a class="palette-item" role="option" href="{{ item.href }}"><i class="bi bi-{{ item.icon }}"></i><span class="trunc">{{ item.title }}</span>{% if item.hint %}<span class="hint trunc">{{ item.hint }}</span>{% endif %}</a>
+{% endfor %}
+{% else %}
+<div class="palette-empty">{{ t("search.nothing", q=q) }}</div>
+{% endfor %}

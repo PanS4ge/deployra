@@ -47,6 +47,8 @@ def checkout(job: Job, builds_dir: Path, data_dir: Path, slug: str, url: str, br
     repo = work / "repo"
     env = _ssh_env(work, data_dir, ssh_key)
     if (repo / ".git").exists():
+        # adres repozytorium mógł się zmienić w ustawieniach aplikacji, a `fetch` bierze go z katalogu
+        _git(job, ["remote", "set-url", "origin", url], repo, env, None, f"git remote set-url origin {_safe_url(url)}")
         _git(job, ["fetch", "--depth", "1", "origin", branch], repo, env, token, f"git fetch origin {branch}")
         _git(job, ["checkout", "--force", "FETCH_HEAD"], repo, env, None, "git checkout FETCH_HEAD")
         _git(job, ["clean", "-fdx"], repo, env, None, "git clean -fdx")

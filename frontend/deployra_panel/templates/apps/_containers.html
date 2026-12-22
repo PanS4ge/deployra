@@ -28,7 +28,9 @@
         {% if published %}<div class="row" style="gap: 4px; flex-wrap: wrap">{% for p in published[:4] %}<span class="badge mono">{{ p.host }}→{{ p.container }}</span>{% endfor %}</div>{% endif %}
         <div class="row" style="gap: 4px; justify-content: flex-end">
           {% if not c.app and not c.stack and not c.system and has(user, P.ALLOW_DEPLOYMENT) %}
-          <a class="btn sm ghost" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/adopt" title="{{ t('adopt.button') }}"><i class="bi bi-box-arrow-in-down-right"></i> {{ t("apps.adopt_short") }}</a>
+          <a class="btn sm ghost convert" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/adopt" title="{{ t('convert.button') }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.short") }}</a>
+          {% elif c.stack and not c.app and not c.system and has(user, P.ALLOW_DEPLOYMENT) %}
+          <a class="btn sm ghost convert" href="/nodes/{{ node.id }}/stacks/{{ c.stack | urlencode }}/convert" title="{{ t('convert.button_stack') }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.short") }}</a>
           {% endif %}
           <a class="btn icon sm ghost" title="{{ t('common.logs') }}" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}#logs"><i class="bi bi-journal-text"></i></a>
           {% if has(user, P.ALLOW_CONTAINER_FILES) and (c.state == "running" or c.mounts) %}

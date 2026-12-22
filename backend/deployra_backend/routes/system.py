@@ -24,7 +24,7 @@ from deployra_common.jobs import Job
 
 from .. import NAME, __version__, enroll
 from ..context import Context, get_ctx
-from ..services import wg_spoke
+from ..services import limits, wg_spoke
 from . import job_events, job_response, signed
 
 public = APIRouter()
@@ -144,6 +144,7 @@ def info(refresh: bool = False, ctx: Context = Depends(get_ctx)) -> dict:
         else None,
         **ctx.vitals.static_info(),
         "hardware": _hardware(ctx),
+        "limits": limits.summary(ctx.docker) if "error" not in docker_version else {"missing": [], "notes": []},
     }
 
 

@@ -162,6 +162,8 @@ def build(text: str, quota: dict[str, Any], main_port: int, expose: str | None, 
         data = yaml.safe_load(text)
     except yaml.YAMLError:
         raise ValueError(t("drun.err_no_command")) from None
+    if not trusted and "DEPLOYRA_" in str(data):  # "\\x44EPLOYRA_…" w cudzysłowie to po wczytaniu ta sama nazwa
+        raise ValueError(t("guest.not_allowed", what="DEPLOYRA_*"))
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict) or not services or not all(isinstance(s, dict) for s in services.values()):
         raise ValueError(t("drun.err_no_command"))

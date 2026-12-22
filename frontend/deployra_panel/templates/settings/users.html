@@ -69,7 +69,7 @@
               <input class="input mono" name="quota_domains" value="{{ (q.domains or []) | reject('in', zones) | join(', ') }}" placeholder="{{ t('guest.q_domains_other') }}">
               <label class="check small"><input type="checkbox" name="quota_own_domain" value="1" {{ "checked" if q.get("own_domain", True) }}><span class="sw"></span><span>{{ t("own.q_allow") }}</span></label></div>
             <div class="stack" style="gap: 6px"><span>{{ t("guest.q_nodes") }}</span>
-              {% for n in nodes %}<label class="check small"><input type="checkbox" name="quota_node" value="{{ n.id }}" {{ "checked" if n.id in (q.nodes or []) }}><span class="sw"></span><span>{{ n.name }}</span></label>{% endfor %}
+              {% for n in nodes %}<label class="check small"><input type="checkbox" name="quota_node" value="{{ n.id }}" {{ "checked" if n.id in (q.nodes or []) }}><span class="sw"></span><span>{{ n.name }}{% if node_limits.names(n) %} <span class="small" style="color: var(--warn)">{{ t("nolimit.quota", what=node_limits.names(n)) }}</span>{% endif %}</span></label>{% endfor %}
               <span class="small muted">{{ t("guest.q_nodes_hint") }}</span></div>
             <label class="check"><input type="checkbox" name="quota_pick_node" value="1" {{ "checked" if q.pick_node }}><span class="sw"></span><span>{{ t("guest.q_pick") }}</span></label>
           </fieldset>

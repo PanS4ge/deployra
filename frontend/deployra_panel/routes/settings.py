@@ -20,7 +20,7 @@ from ..i18n import catalog, t
 from ..deps import current_user, require
 from ..permissions import GROUPS, LABELS, RISKY, Permission, encode, grantable, has, parse
 from ..security import SESSION_COOKIE
-from ..services import cloudflared, db_backups, dns, guest
+from ..services import access, cloudflared, db_backups, dns, guest
 from ..services.persistent_jobs import ARCHIVE_CHOICES
 from ..web import redirect, render, toast
 
@@ -148,7 +148,7 @@ def users_page(request: Request, panel: Panel = Depends(get_panel), user: dict =
         rows = [r for r in rows if r["id"] == user["id"]]
     return render(request, "settings/users.html", title=t("nav.users"), tab="users", users=rows, labels=LABELS, risky=RISKY,
                   parse=parse, grantable=grantable, groups=GROUPS, zones=guest.known_domains(panel),
-                  nodes=panel.db.fetchall("SELECT id, name FROM nodes WHERE status = 'paired' ORDER BY name"))  # fmt: skip
+                  nodes=panel.db.fetchall("SELECT id, name, info FROM nodes WHERE status = 'paired' ORDER BY name"))  # fmt: skip
 
 
 USER_ADMIN = (Permission.ALLOW_CREATING_USERS_SETTING, Permission.ALLOW_MODIFYING_USERS, Permission.ALLOW_DELETING_USERS)
@@ -157,6 +157,15 @@ USER_ADMIN = (Permission.ALLOW_CREATING_USERS_SETTING, Permission.ALLOW_MODIFYIN
 def _admin_account(row: dict) -> bool:
     """Pierwsze konto albo konto z pełnym dostępem."""
     return bool(row.get("undeletable")) or Permission.FULL_ACCESS in parse(row.get("permissions"))
+
+
+def _outranks(panel: Panel, actor: dict, target: dict) -> bool:
+    """Czy konto może coś, czego `actor` nie może. Zmiana jego hasła albo e-maila byłaby przejęciem tych uprawnień."""
+    if has(actor, Permission.FULL_ACCESS):
+        return False
+    grants = panel.db.fetchall("SELECT perms FROM grants WHERE user_id = ?", [target["id"]])
+    theirs = parse(target.get("permissions")) | {access.NEEDS[p] for g in grants for p in g["perms"] or "" if p in access.NEEDS}
+    return _admin_account(target) or any(not has(actor, p) for p in theirs)
 
 
 @router.post("/settings/users/save")
@@ -171,6 +180,8 @@ async def save_user(request: Request, panel: Panel = Depends(get_panel), user: d
     if target and target["id"] != user["id"] and _admin_account(target) and not has(user, Permission.FULL_ACCESS):
         # hasło / e-mail administratora = przejęcie pełnego dostępu
         return toast(t("msg.no_perm_edit_admin"), "err", status=403)
+    if target and target["id"] != user["id"] and _outranks(panel, user, target):
+        return toast(t("msg.no_perm_edit_stronger"), "err", status=403)
     if not target and not has(user, Permission.ALLOW_CREATING_USERS_SETTING):
         return toast(t("msg.no_perm_create_users"), "err", status=403)
     email = str(form.get("email") or "").strip().lower()
@@ -258,9 +269,14 @@ def delete_user(request: Request, user_id: int, panel: Panel = Depends(get_panel
         return toast(t("msg.first_admin"), "err", status=400)
     if target["id"] == user["id"]:
         return toast(t("msg.delete_self"), "err", status=400)
+    if _outranks(panel, user, target):
+        return toast(t("msg.no_perm_edit_stronger"), "err", status=403)
     panel.sessions.destroy_for_user(target["id"])
-    panel.db.execute("UPDATE apps SET owner_id = NULL WHERE owner_id = ?", [target["id"]])  # serwery zostają, przejmuje je administrator
-    panel.db.delete("users", target["id"])
+    with panel.db.transaction():
+        panel.db.execute("UPDATE apps SET owner_id = NULL WHERE owner_id = ?", [target["id"]])  # serwery zostają, przejmuje je administrator
+        for table in ("api_tokens", "grants", "forward_sessions"):  # MySQL potrafi nadać ten sam numer następnemu kontu
+            panel.db.execute(f"DELETE FROM {table} WHERE user_id = ?", [target["id"]])
+        panel.db.delete("users", target["id"])
     return redirect(request, "/settings/users", t("msg.user_deleted", email=target["email"]))
 
 
@@ -277,8 +293,6 @@ def _target_user(panel: Panel, user_id: int) -> dict:
 @router.get("/settings/users/{user_id}/servers")
 def user_servers(request: Request, user_id: int, panel: Panel = Depends(get_panel),
                  user: dict = Depends(require(Permission.ALLOW_MODIFYING_USERS))):  # fmt: skip
-    from ..services import access
-
     target = _target_user(panel, user_id)
     apps = panel.db.fetchall("SELECT a.id, a.name, a.slug, n.name AS node_name FROM apps a LEFT JOIN nodes n ON n.id = a.node_id ORDER BY a.name")
     nodes = panel.db.fetchall("SELECT id, name FROM nodes WHERE status = 'paired' ORDER BY name")
@@ -290,12 +304,11 @@ def user_servers(request: Request, user_id: int, panel: Panel = Depends(get_pane
 @router.post("/settings/users/{user_id}/servers")
 async def add_user_server(request: Request, user_id: int, panel: Panel = Depends(get_panel),
                           user: dict = Depends(require(Permission.ALLOW_MODIFYING_USERS))):  # fmt: skip
-    from ..services import access
-
     _target_user(panel, user_id)
     form = await request.form()
     kind = str(form.get("kind") or "app")
     perms = "".join(p for p in access.ALL if form.get(f"perm_{p}"))
+    access.check_grantable(user, access.clean_perms(perms, kind))
     access.add(panel, user_id, kind, perms, app_id=int(form.get("app_id") or 0) or None, node_id=int(form.get("node_id") or 0) or None,
                container=str(form.get("container") or "").strip() or None)  # fmt: skip
     return redirect(request, f"/settings/users/{user_id}/servers", t("servers.added"))
@@ -304,13 +317,12 @@ async def add_user_server(request: Request, user_id: int, panel: Panel = Depends
 @router.post("/settings/users/{user_id}/servers/{grant_id}")
 async def update_user_server(request: Request, user_id: int, grant_id: int, panel: Panel = Depends(get_panel),
                              user: dict = Depends(require(Permission.ALLOW_MODIFYING_USERS))):  # fmt: skip
-    from ..services import access
-
     row = panel.db.fetchone("SELECT * FROM grants WHERE id = ? AND user_id = ?", [grant_id, user_id])
     if not row:
         raise HTTPException(404, t("servers.not_found"))
     form = await request.form()
     perms = access.clean_perms("".join(p for p in access.ALL if form.get(f"perm_{p}")), row["kind"])
+    access.check_grantable(user, "".join(p for p in perms if p not in (row["perms"] or "")))
     panel.db.update("grants", grant_id, perms=perms)
     return toast(t("servers.saved"))
 
@@ -434,24 +446,28 @@ async def import_backup(request: Request, file: UploadFile, panel: Panel = Depen
                         user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):  # fmt: skip
     try:
         data = json.loads(await file.read())
-        assert data.get("deployra") == 1
-    except (ValueError, AssertionError):
+        if data.get("deployra") != 1 or not isinstance(data["tables"], dict):
+            raise ValueError
+    except (ValueError, AttributeError, KeyError):
         return toast(t("msg.not_backup"), "err", status=400)
     restored = 0
     raw_nginx = has(user, Permission.ALLOW_PROXY_ADVANCED)  # surowy nginx z pliku kopii tylko dla tych, którzy mogą go pisać
-    with panel.db.transaction():
-        for row in data["tables"].get("settings", []):
-            value = row["value"]
-            if row["skey"] == "cloudflare_token" and isinstance(value, dict):
-                value = panel.sealer.seal(value.get("plain"))
-            panel.db.set_setting(row["skey"], value)
-        for table in ("access_lists", "certificates", "sites", "streams"):
-            panel.db.execute(f"DELETE FROM {table}")
-            for row in data["tables"].get(table, []):
-                if table == "sites" and not raw_nginx:
-                    row = {**row, "advanced": "", "locations": [{**loc, "advanced": ""} for loc in row.get("locations") or [] if isinstance(loc, dict)]}
-                panel.db.insert(table, **row)
-                restored += 1
+    try:
+        with panel.db.transaction():
+            for row in data["tables"].get("settings", []):
+                value = row["value"]
+                if row["skey"] == "cloudflare_token" and isinstance(value, dict):
+                    value = panel.sealer.seal(value.get("plain"))
+                panel.db.set_setting(row["skey"], value)
+            for table in ("access_lists", "certificates", "sites", "streams"):
+                panel.db.execute(f"DELETE FROM {table}")
+                for row in data["tables"].get(table, []):
+                    if table == "sites" and not raw_nginx:
+                        row = {**row, "advanced": "", "locations": [{**loc, "advanced": ""} for loc in row.get("locations") or [] if isinstance(loc, dict)]}
+                    panel.db.insert(table, **row)
+                    restored += 1
+    except Exception as exc:  # noqa: BLE001 - obcy albo uszkodzony plik; transakcja cofnęła wszystko
+        return toast(t("msg.bad_backup", error=str(exc)[:200]), "err", status=400)
     from ..services import proxy_state
 
     result = await proxy_state.push(panel)
@@ -639,8 +655,7 @@ def risky_page(request: Request, user: dict = Depends(require(Permission.ALLOW_R
 def factory_reset(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
     """Fabryczny reset panelu: czyści bazę. Węzły i bramka zostają nietknięte (trzeba je potem zresetować i sparować)."""
     with panel.db.transaction():
-        for table in ("monitor_checks", "monitor_hourly", "monitors", "dns_records", "apps", "sites", "streams", "access_lists",
-                      "certificates", "nodes", "gateway", "notifications", "settings", "sessions", "users"):
+        for table in panel.db.tables():  # wszystkie: tokeny, przypisania i hasła do rejestrów nie mogą zostać dla następnego właściciela
             panel.db.execute(f"DELETE FROM {table}")
     panel._clients.clear()
     response = redirect(request, "/setup", t("msg.factory_reset"), "warn")

@@ -21,6 +21,7 @@ from markupsafe import Markup
 from . import NAME, __version__, clock
 from .i18n import catalog, lang, t, tm
 from .permissions import LABELS, Permission, has
+from .services import devices, node_limits
 
 BASE = Path(__file__).parent
 _EP = re.compile(r"^(local|ct-\d{1,9})$")
@@ -255,7 +256,7 @@ templates.env.globals.update(ssh_settings=_ssh_settings, ssh_configured=_ssh_con
 templates.env.globals.update(
     NAME=NAME, VERSION=__version__, P=Permission, PERM_LABELS=LABELS, has=has, gravatar=gravatar, now=time.time, server_now=clock.server_now,
     update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta, RUNTIME_START=runtime_start,
-    icon_v=icon_v, asset=asset, AI_ON=_ai_on,
+    icon_v=icon_v, asset=asset, AI_ON=_ai_on, node_limits=node_limits, device=devices.describe,
 )
 
 

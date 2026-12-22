@@ -1,8 +1,8 @@
 """Serwer SFTP w procesie backendu (asyncssh).
 
 Konta są w stanie węzła i działają od razu (bez restartu). Każde konto jest
-zamknięte (chroot) w katalogu swojej strony. Tylko SFTP — bez powłoki,
-exec i przekierowań portów.
+zamknięte w katalogu swojej strony, także przed dowiązaniami (`sftp_files`).
+Tylko SFTP — bez powłoki, exec i przekierowań portów.
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from loguru import logger
 from deployra_common.i18n import tr
 from deployra_common.passwords import verify_password
 from deployra_common.schemas import check_slug
+
+from .sftp_files import ConfinedSFTPServer
 
 FAIL_DELAY = 1.0  # sekundy
 
@@ -72,7 +74,7 @@ class SftpService:
         user = self.user(chan.get_extra_info("username")) or {}
         root = self.sites_dir / check_slug(user.get("slug", "x"))
         root.mkdir(parents=True, exist_ok=True)
-        return asyncssh.SFTPServer(chan, chroot=os.fsencode(root))
+        return ConfinedSFTPServer(chan, root)
 
     async def start(self, host: str, port: int) -> None:
         self._acceptor = await asyncssh.create_server(

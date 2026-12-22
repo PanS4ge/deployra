@@ -53,6 +53,11 @@ def relay_job(panel: Panel, node: dict, title: str, method: str, path: str, body
     return panel.jobs.start("node", title, work)
 
 
+def app_slugs(panel: Panel, node_id: int) -> dict[str, int]:
+    """Aplikacje węzła: identyfikator → numer. Stack o tej samej nazwie to aplikacja compose, a nie zwykły stack."""
+    return {a["slug"]: a["id"] for a in panel.db.fetchall("SELECT id, slug FROM apps WHERE node_id = ?", [node_id])}
+
+
 def ep_param(ep: str = "local") -> str:
     """Endpoint Dockera: `local` (host) albo `ct-<vmid>` (kontener LXC na Proxmoxie)."""
     ep = (ep or "local").strip()
@@ -101,7 +106,7 @@ async def containers(request: Request, node: dict = Depends(node_or_404), ep: st
                 pass
     template = "nodes/_containers_table.html" if request.headers.get("HX-Target") == "containers" else "nodes/containers.html"
     return render(request, template, title=f"{node['name']} · {t('containers.crumb')}", node=node, tab="containers", items=items, monitors=monitors, proxy_map=proxy_map,
-                  **health)  # fmt: skip
+                  app_slugs=app_slugs(panel, node["id"]), **health)  # fmt: skip
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/action/{action}")
@@ -290,7 +295,8 @@ async def container(request: Request, cid: str, node: dict = Depends(node_or_404
 
     return render(request, "nodes/container.html", title=name, node=node, tab="containers", c=info, name=name,
                   profile=profile, initial_logs=initial_logs, raw=json.dumps(info, indent=2, ensure_ascii=False), ep=ep,
-                  connected_sites=connected_sites, web_port=web_port)  # fmt: skip
+                  connected_sites=connected_sites, web_port=web_port,
+                  own_app=((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.project") in app_slugs(panel, node["id"]))  # fmt: skip
 
 
 async def quick_action(request: Request, panel: Panel, node: dict, cid: str, ep: str, action_id: str) -> Response:
@@ -477,7 +483,7 @@ async def network_remove(request: Request, network_id: str = Form(...), node: di
 @router.get("/nodes/{node_id}/stacks")
 async def stacks(request: Request, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel)):
     items = await _client(panel, node).get(_p("/api/stacks", ep))
-    apps = {a["slug"] for a in panel.db.fetchall("SELECT slug FROM apps WHERE node_id = ?", [node["id"]])}
+    apps = app_slugs(panel, node["id"])
     return render(request, "nodes/stacks.html", title=f"{node['name']} · {t('stacks.crumb')}", node=node, tab="stacks", items=items, apps=apps)
 
 
@@ -510,7 +516,7 @@ async def stack_save(request: Request, name: str = Form(...), compose: str = For
 
     from deployra_common import hostaccess
 
-    if denied := host_access_denied(user, hostaccess.compose_problems(spec.compose)):
+    if denied := host_access_denied(user, hostaccess.compose_problems(spec.compose, spec.env)):
         return denied
 
     # Sprawdzenie kolizji portów hosta w compose

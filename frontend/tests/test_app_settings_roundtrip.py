@@ -21,6 +21,7 @@ class EditForm(HTMLParser):
         self.ctx["entry"] = entry.group(1) if entry else ""
         found = re.search(r"gstatic: (true|false)", html)
         self.ctx["gstatic"] = bool(found and found.group(1) == "true")
+        self.ctx["bg"] = "bg: true" in html
         self.inside, self.textarea, self.data = False, None, {}
         self.feed(html)
 
@@ -40,7 +41,7 @@ class EditForm(HTMLParser):
             return
         if tag == "input":
             if attrs.get("type") == "checkbox":
-                if "checked" in attrs:
+                if self.ctx[attrs["x-model"]] if attrs.get("x-model") in self.ctx else "checked" in attrs:
                     self._add(attrs, attrs.get("value") or "on")
             elif "x-model" in attrs:
                 self._add(attrs, str(self.ctx[attrs["x-model"]]))
@@ -78,6 +79,8 @@ SPECS = {
     "flask": ({"source": {"kind": "runtime", "runtime": "python-flask", "start_command": "gunicorn -b 0.0.0.0:8000 app:app"},
                "memory_mb": 192, "domains": ["f.example.com"]}, {"https": True}),
     "bot": ({"source": {"kind": "runtime", "runtime": "python-script"}}, {}),
+    "bot-obraz": ({"source": {"kind": "image", "image": "bot:1"}, "background": True}, {}),
+    "bot-compose": ({"source": {"kind": "compose", "compose": "services:\n  bot:\n    image: bot:1\n"}, "background": True}, {}),
     "statyczna": ({"source": {"kind": "static"}, "domains": ["s.example.com"]}, {"https": True, "force_ssl": False}),
     "bez-przestojow": ({"source": {"kind": "image", "image": "nginx:1.27"}, "container_port": 80, "zero_downtime": True,
                         "health_path": "/up"}, {}),  # fmt: skip

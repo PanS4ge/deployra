@@ -11,13 +11,17 @@ from typing import Any
 
 import yaml
 
+from deployra_common.errors import CodedError
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
+
+from . import limits
 
 _STACK_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 COMPOSE_FILE = "compose.yml"
 OVERRIDE_FILE = "deployra.override.yml"
 ENV_FILE = ".env"
+FITTED_FILE = ".deployra.compose.yml"  # kopia bez limitów, których serwer nie obsługuje; oryginał zostaje nietknięty
 CHANGED_FILE = ".deployra-files"  # znacznik: od ostatniego startu doszły pliki użytkownika
 
 
@@ -79,8 +83,8 @@ def expose_override(service: str, host_port: int | None, container_port: int, sl
     return {"services": {service: extra}}
 
 
-def compose_cmd(stack_dir: Path, name: str, *args: str) -> list[str]:
-    cmd = ["docker", "compose", "-p", name, "-f", str(stack_dir / COMPOSE_FILE)]
+def compose_cmd(stack_dir: Path, name: str, *args: str, file: str = COMPOSE_FILE) -> list[str]:
+    cmd = ["docker", "compose", "-p", name, "-f", str(stack_dir / file)]
     if (stack_dir / OVERRIDE_FILE).exists():
         cmd += ["-f", str(stack_dir / OVERRIDE_FILE)]
     if (stack_dir / ENV_FILE).exists():
@@ -88,21 +92,24 @@ def compose_cmd(stack_dir: Path, name: str, *args: str) -> list[str]:
     return cmd + list(args)
 
 
-def run_streaming(job: Job, cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None, shown: str | None = None) -> None:
-    """Uruchamia polecenie i przepisuje wyjście do logu zadania."""
+def run_streaming(job: Job, cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None, shown: str | None = None,
+                  seen: list[str] | None = None) -> None:  # fmt: skip
+    """Uruchamia polecenie i przepisuje wyjście do logu zadania; `seen` zbiera też linie dla wywołującego."""
     job.log(f"$ {shown or ' '.join(cmd)}")
     # zmienne samego węzła (sekrety Deployry) nie mogą trafić do stacka przez ${…} ani przesłonić zmiennych aplikacji
     inherited = {k: v for k, v in os.environ.items() if not k.startswith("DEPLOYRA_")}
     full_env = {**inherited, "COMPOSE_ANSI": "never", "COMPOSE_PROGRESS": "plain", "BUILDKIT_PROGRESS": "plain", **(env or {})}
     try:
         proc = subprocess.Popen(
-            cmd, cwd=cwd, env=full_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1
+            cmd, cwd=cwd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1
         )
     except FileNotFoundError as exc:
         raise JobFailed(tr("node.compose.no_program", name=repr(cmd[0]))) from exc
     assert proc.stdout is not None
     for line in proc.stdout:
         job.log(line.rstrip("\n"))
+        if seen is not None:
+            seen.append(line)
     code = proc.wait()
     if code != 0:
         raise JobFailed(tr("node.compose.exit_code", code=code))
@@ -113,9 +120,11 @@ def stacks_root(base: Path, endpoint: str) -> Path:
     return base if endpoint == "local" else base / "_ep" / endpoint
 
 
-def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str, str] | None = None) -> None:
+def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str, str] | None = None, client: Any = None) -> None:
+    """Stawia stack. Gdy serwer nie obsługuje któregoś limitu z pliku, stack rusza z kopii pliku bez tego limitu."""
     stack_dir = stacks_dir / check_name(name)
-    services = parse_compose((stack_dir / COMPOSE_FILE).read_text(encoding="utf-8"))["services"]
+    text = (stack_dir / COMPOSE_FILE).read_text(encoding="utf-8")
+    services = parse_compose(text)["services"]
     builds = any(isinstance(s, dict) and s.get("build") for s in services.values())
     changed = stack_dir / CHANGED_FILE
     extra = ["--build"] if builds else []
@@ -123,7 +132,29 @@ def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str,
         extra.append("--force-recreate")
     if pull:  # obrazu budowanego z plików stacka nie ma w żadnym rejestrze
         run_streaming(job, compose_cmd(stack_dir, name, "pull", *(["--ignore-buildable"] if builds else [])), cwd=stack_dir, env=env)
-    run_streaming(job, compose_cmd(stack_dir, name, "up", "-d", "--remove-orphans", *extra), cwd=stack_dir, env=env)
+    while True:
+        absent = limits.missing(client) if client else frozenset()
+        fitted, lost = limits.fit_compose(text, absent, limits.info(client).get("NCPU")) if client else (text, set())
+        copy = stack_dir / FITTED_FILE
+        if fitted == text:
+            copy.unlink(missing_ok=True)
+        else:
+            copy.write_text(fitted, encoding="utf-8")
+        if lost:
+            job.log(tr("node.limits.skipped", what=limits.names(lost)))
+        lines: list[str] = []
+        cmd = compose_cmd(stack_dir, name, "up", "-d", "--remove-orphans", *extra, file=COMPOSE_FILE if fitted == text else FITTED_FILE)
+        try:
+            run_streaming(job, cmd, cwd=stack_dir, env=env, seen=lines)
+            break
+        except JobFailed as exc:
+            output = "".join(lines)
+            fresh = limits.learn(client, output) - absent if client else set()
+            if not fresh:
+                if hint := limits.explain(output, client):
+                    raise CodedError(hint, code="DPL-HOST") from exc
+                raise
+            job.log(tr("node.limits.retry", what=limits.names(fresh)))
     changed.unlink(missing_ok=True)
 
 
@@ -143,6 +174,24 @@ def remove(job: Job, stacks_dir: Path, name: str, volumes: bool = False, env: di
         )
     shutil.rmtree(stack_dir, ignore_errors=True)
     job.log(tr("node.compose.removed", name=name))
+
+
+def discard(job: Job, stacks_dir: Path, name: str) -> None:
+    """Sprząta stack, który nie wstał (bez wolumenów); kłopot przy sprzątaniu nie może zasłonić pierwotnego błędu."""
+    try:
+        remove(job, stacks_dir, name)
+    except JobFailed:
+        shutil.rmtree(stacks_dir / check_name(name), ignore_errors=True)
+
+
+def remove_volumes(client: Any, job: Job, name: str) -> None:
+    """Wolumeny z etykietą tego stacka, które zostały po `down -v`."""
+    for volume in client.api.volumes(filters={"label": f"com.docker.compose.project={name}"}).get("Volumes") or []:
+        try:
+            client.api.remove_volume(volume["Name"])
+            job.log(tr("node.compose.volume_removed", name=volume["Name"]))
+        except Exception as exc:  # noqa: BLE001 — ktoś go jeszcze używa
+            job.log(tr("node.compose.volume_kept", name=volume["Name"], error=exc))
 
 
 def read_stack(stacks_dir: Path, name: str) -> dict[str, Any]:

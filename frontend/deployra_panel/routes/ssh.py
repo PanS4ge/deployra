@@ -5,19 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Form, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 
-from deployra_common.passwords import verify_password
-
 from ..context import Panel, get_panel
-from ..deps import node_or_404, require
+from ..deps import node_or_404, require, same_origin, ws_session, ws_still_allowed
 from ..i18n import t
 from ..permissions import Permission, has
-from ..security import SESSION_COOKIE, Sessions
+from ..security import Sessions, client_ip
 from ..services import node_ssh
 from ..web import redirect, render, toast
 
@@ -41,15 +38,12 @@ async def reauth(request: Request, password: str = Form(""), to: str = Form(""),
     """Ponowne potwierdzenie hasłem (i kodem 2FA, gdy konto go ma) przed powłoką na serwerze."""
     from ..services import account_security
 
-    ip = request.client.host if request.client else "?"
-    if await run_in_threadpool(panel.limiter.blocked, ip):
+    code = str((await request.form()).get("code") or "")
+    try:
+        ok = await run_in_threadpool(account_security.confirm, panel, user, client_ip(request, panel.trusted_proxies()), password, code)
+    except account_security.TooManyCodes:
         return toast(t("msg.too_many_attempts"), "err", status=429)
-    ok = await run_in_threadpool(verify_password, password, user.get("password_hash"))
-    if ok and user.get("totp_secret"):
-        form = await request.form()
-        ok = await run_in_threadpool(account_security.check_code, panel, user, str(form.get("code") or ""))
     if not ok:
-        await run_in_threadpool(panel.limiter.fail, ip, user["email"])
         return toast(t("ssh.reauth_failed"), "err", status=403)
     panel.sessions.mark_reauth(user["sid"])
     return redirect(request, f"/nodes/{node['id']}/" + ("proxmox/ssh/terminal" if to == "proxmox" else "ssh"))
@@ -95,12 +89,11 @@ async def accept_host_key(request: Request, fingerprint: str = Form(...), node: 
 @router.websocket("/nodes/{node_id}/ssh/ws")
 async def ssh_ws(websocket: WebSocket, node_id: int, cols: int = 120, rows: int = 32) -> None:
     panel: Panel = websocket.app.state.panel
-    session = await run_in_threadpool(panel.sessions.load, websocket.cookies.get(SESSION_COOKIE))
+    session = await ws_session(websocket, panel)
     if not session or not has(session, SSH) or session.get("scoped"):
         await websocket.close(code=4401)
         return
-    origin = websocket.headers.get("origin")
-    if origin and urlparse(origin).netloc != websocket.headers.get("host"):
+    if not same_origin(websocket):
         await websocket.close(code=4403)
         return
     if not Sessions.reauth_fresh(session, node_ssh.REAUTH_SECONDS):
@@ -125,7 +118,7 @@ async def ssh_ws(websocket: WebSocket, node_id: int, cols: int = 120, rows: int 
     logger.info(f"WebSSH: {session['email']} → {node['name']}")
     from ..services import audit
 
-    ip = websocket.client.host if websocket.client else ""
+    ip = client_ip(websocket, panel.trusted_proxies())
     await run_in_threadpool(audit.record, panel, "ssh_open", user=session, ip=ip, target=node["name"])
     last = {"at": time.time()}
     try:
@@ -159,7 +152,8 @@ async def ssh_ws(websocket: WebSocket, node_id: int, cols: int = 120, rows: int 
                 while time.time() - last["at"] < node_ssh.IDLE_SECONDS:
                     await asyncio.sleep(30)
 
-            tasks = [asyncio.create_task(to_browser()), asyncio.create_task(to_server()), asyncio.create_task(idle())]
+            tasks = [asyncio.create_task(to_browser()), asyncio.create_task(to_server()), asyncio.create_task(idle()),
+                     asyncio.create_task(ws_still_allowed(websocket, panel, lambda s: has(s, SSH) and not s.get("scoped")))]  # fmt: skip
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()

@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 import websockets
 from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
@@ -14,10 +15,10 @@ from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 
 from ..context import Panel
-from ..deps import node_or_404, require
+from ..deps import node_or_404, require, same_origin, ws_session, ws_still_allowed
 from ..i18n import t
 from ..permissions import Permission, has
-from ..security import SESSION_COOKIE
+from ..security import client_ip
 from ..web import render
 
 router = APIRouter()
@@ -37,19 +38,23 @@ def terminal_page(request: Request, cid: str, node: dict = Depends(node_or_404),
 async def terminal_ws(websocket: WebSocket, node_id: int, cid: str, ep: str = "local", shell: str = "auto",
                       cols: int = 120, rows: int = 32, user: str = "", workdir: str = "") -> None:  # fmt: skip
     panel: Panel = websocket.app.state.panel
-    session = await run_in_threadpool(panel.sessions.load, websocket.cookies.get(SESSION_COOKIE))
-    if not session or not has(session, Permission.ALLOW_CONTAINER_TERMINAL) or session.get("scoped"):
+
+
+    def allowed(account: dict) -> bool:
+        return has(account, Permission.ALLOW_CONTAINER_TERMINAL) and not account.get("scoped")
+
+    session = await ws_session(websocket, panel)
+    if not session or not allowed(session):
         await websocket.close(code=4401)
         return
-    await relay_terminal(websocket, panel, session, panel.node(node_id), cid, ep, shell, cols, rows, user, workdir)
+    await relay_terminal(websocket, panel, session, panel.node(node_id), cid, ep, shell, cols, rows, user, workdir, allowed=allowed)
 
 
 async def relay_terminal(websocket: WebSocket, panel: Panel, session: dict, node: dict | None, cid: str, ep: str, shell: str,
-                         cols: int, rows: int, user: str = "", workdir: str = "") -> None:  # fmt: skip
-    """Przeglądarka ↔ węzeł (docker exec). Uprawnienia sprawdza wywołujący; tu origin i poprawność parametrów."""
-    origin = websocket.headers.get("origin")
-    if origin and urlparse(origin).netloc != websocket.headers.get("host"):
-        await websocket.close(code=4403)  # obrona przed cross-site WebSocket hijacking
+                         cols: int, rows: int, user: str = "", workdir: str = "", *, allowed: Callable[[dict], bool]) -> None:  # fmt: skip
+    """Przeglądarka ↔ węzeł (docker exec). Uprawnienia sprawdza wywołujący (`allowed` w trakcie); tu origin i poprawność parametrów."""
+    if not same_origin(websocket):
+        await websocket.close(code=4403)
         return
     user, workdir = user.strip(), workdir.strip()
     if (not node or not _EP.match(ep) or not _CID.match(cid) or shell not in ("auto", "sh", "bash", "ash") or not _USER.match(user)
@@ -64,13 +69,13 @@ async def relay_terminal(websocket: WebSocket, panel: Panel, session: dict, node
     logger.info(f"Terminal: {session['email']} → {node['name']}/{ep}/{cid}" + (f" ({user})" if user else ""))
     from ..services import audit
 
-    await run_in_threadpool(audit.record, panel, "terminal", user=session, ip=websocket.client.host if websocket.client else "",
+    await run_in_threadpool(audit.record, panel, "terminal", user=session, ip=client_ip(websocket, panel.trusted_proxies()),
                             target=f"{node['name']}/{cid}", exec_user=user or None)  # fmt: skip
-    await bridge(websocket, client, path)
+    await bridge(websocket, client, path, lambda: ws_still_allowed(websocket, panel, allowed))
 
 
-async def bridge(websocket: WebSocket, client: Any, path: str) -> None:
-    """Przekazuje bajty i sterowanie między przyjętym WebSocketem przeglądarki a WebSocketem węzła."""
+async def bridge(websocket: WebSocket, client: Any, path: str, guard: Callable[[], Awaitable[None]]) -> None:
+    """Przekazuje bajty i sterowanie między przyjętym WebSocketem przeglądarki a WebSocketem węzła, aż `guard` się skończy."""
     try:
         async with websockets.connect(client.ws_url(path), additional_headers=client.ws_headers(path), max_size=None,
                                       open_timeout=15) as remote:  # fmt: skip
@@ -92,7 +97,7 @@ async def bridge(websocket: WebSocket, client: Any, path: str) -> None:
                     else:
                         await websocket.send_text(data)
 
-            tasks = [asyncio.create_task(to_remote()), asyncio.create_task(to_browser())]
+            tasks = [asyncio.create_task(to_remote()), asyncio.create_task(to_browser()), asyncio.ensure_future(guard())]
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in tasks:
                 task.cancel()

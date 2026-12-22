@@ -15,7 +15,7 @@
 
 <div class="card">
   <div class="table-wrap">
-    <table class="table">
+    <table class="table audit" data-fold="audit">
       <thead><tr><th>{{ t("audit.when") }}</th><th>{{ t("audit.user") }}</th><th>{{ t("audit.action") }}</th><th>{{ t("audit.what") }}</th><th>IP</th></tr></thead>
       <tbody>
       {% for r in rows %}
@@ -23,7 +23,7 @@
           <td class="small nowrap" title="{{ r.at | dt }}">{{ r.at | ago }}</td>
           <td class="small">{{ r.user_email or "—" }}</td>
           <td>{% set label = t("audit.a." ~ r.action) %}<span class="badge {{ '' if r.ok else 'err' }}">{{ label if label != "audit.a." ~ r.action else r.action }}</span></td>
-          <td class="small mono">{% if r.method %}{{ r.method }} {{ r.path }} <span class="{{ 'dim' if r.ok else 'err' }}">· {{ r.status }}</span>{% endif %}{% if r.target %} {{ r.target }}{% endif %}{% if r.details %} <span class="dim">{{ r.details | tojson }}</span>{% endif %}</td>
+          <td class="small mono">{% if r.method %}{{ r.method }} {{ r.path }} <span class="{{ 'dim' if r.ok else 'err' }}">· {{ r.status }}</span>{% endif %}{% if r.target %} {{ r.target }}{% endif %}{% if r.details is mapping %}{% for key, value in r.details.items() %} <span class="dim">{{ key }}: {{ device(value)[0] if key == "agent" else value if value is string or value is number else value | tojson }}{{ "," if not loop.last }}</span>{% endfor %}{% elif r.details %} <span class="dim">{{ r.details | tojson }}</span>{% endif %}</td>
           <td class="small mono">{{ r.ip or "—" }}</td>
         </tr>
       {% else %}

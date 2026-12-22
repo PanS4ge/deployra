@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import os
 import random
 import threading
 import time
@@ -135,6 +136,8 @@ class FakeAPI:
         self.image_labels: dict[str, dict] = {}
         self._files: dict[str, bytes] = {}
         self._exec_commands: dict[str, Any] = {}
+        # testy i podgląd: limity, na których start pada jak u dostawcy bez cgroup („memory”, „cpu”, „pids”)
+        self.refused = set(filter(None, os.environ.get("DEPLOYRA_FAKE_NO_LIMITS", "").split(",")))
         self.wg_connected, self.vpn_ip = True, "203.0.113.50"  # tunel aplikacji: handshake i adres widoczny w internecie
         if demo:
             vpn = self.create_container("qmcgaw/gluetun:v3", name="vpn", host_config={})["Id"]
@@ -167,6 +170,10 @@ class FakeAPI:
         out = []
         for c in self.containers_.values():
             if filters and "name" in filters and filters["name"] != f"^/{c['name']}$":
+                continue
+            wanted = (filters or {}).get("label") or []
+            labels = {f"{k}={v}" for k, v in (c["labels"] or {}).items()} | set(c["labels"] or {})
+            if not set([wanted] if isinstance(wanted, str) else wanted) <= labels:
                 continue
             out.append(
                 {
@@ -222,6 +229,10 @@ class FakeAPI:
 
     def start(self, cid: str) -> None:
         c = self._find(cid)
+        for key, option, file in (("memory", "mem_limit", "memory.max"), ("cpu", "nano_cpus", "cpu.max"), ("pids", "pids_limit", "pids.max")):
+            if key in self.refused and c["host_config"].get(option):
+                raise _conflict("OCI runtime create failed: runc create failed: unable to start container process: error during container init: "
+                                f"openat2 /sys/fs/cgroup/docker/{c['id']}/{file}: no such file or directory: unknown")  # fmt: skip
         if c["labels"].get("deployra.system") == "files":  # pomocnik menedżera plików: listing podpiętego folderu
             c["state"] = "exited"
             self.oneoff_runs.append({"image": c["image"], "command": c["command"], "volumes_from": c["host_config"].get("volumes_from")})
@@ -510,3 +521,9 @@ class FakeAPI:
 class FakeDocker:
     def __init__(self, demo: bool = False) -> None:
         self.api = FakeAPI(demo)
+        self.details: dict[str, Any] = {}  # testy: pola `docker info` do nadpisania
+
+    def info(self) -> dict[str, Any]:
+        return {"ID": f"atrapa-{id(self)}", "NCPU": 8, "Architecture": "x86_64", "Driver": "overlay2", "CgroupDriver": "systemd", "CgroupVersion": "2",
+                "KernelVersion": "6.8", "MemoryLimit": True, "SwapLimit": True, "CpuCfsQuota": True, "CpuCfsPeriod": True, "PidsLimit": True,
+                "CPUSet": True, "SecurityOptions": ["name=seccomp,profile=builtin", "name=cgroupns"], **self.details}  # fmt: skip

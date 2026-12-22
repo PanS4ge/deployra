@@ -4,7 +4,8 @@
 <span class="badge {{ {'critical': 'crit', 'high': 'err', 'medium': 'warn', 'low': 'info'}.get(level, '') }}">{{ t("vuln.sev." ~ level) }}</span>
 {%- endmacro %}
 {% block actions %}
-{% if has(user, P.ALLOW_SETTINGS) %}<a class="btn ghost icon" href="/settings/security" title="{{ t('nav.settings') }}" aria-label="{{ t('nav.settings') }}"><i class="bi bi-gear"></i></a>{% endif %}
+{% if has(user, P.ALLOW_SETTINGS) %}<a class="btn" href="/security/checkup"><i class="bi bi-shield-check"></i> {{ t("checkup.title") }}</a>
+<a class="btn ghost icon" href="/settings/security" title="{{ t('nav.settings') }}" aria-label="{{ t('nav.settings') }}"><i class="bi bi-gear"></i></a>{% endif %}
 {% if has(user, P.ALLOW_DEPLOYMENT) %}
 <button class="btn primary" hx-post="/security/scan" hx-swap="none" {{ "disabled" if running }}><span class="spin"></span><i class="bi bi-arrow-repeat"></i> {{ t("vuln.scan_now") }}</button>
 {% endif %}

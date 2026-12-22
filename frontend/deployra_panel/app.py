@@ -6,6 +6,7 @@ import hmac
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -27,9 +28,9 @@ from .services import access
 from .web import is_htmx, render, toast
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-PUBLIC_PREFIXES = ("/static/", "/hooks/", "/healthz", "/login", "/setup", "/language", "/favicon.ico", "/mcp",
+PUBLIC_PREFIXES = ("/static/", "/hooks/", "/healthz", "/login", "/setup", "/language", "/favicon.ico", "/mcp", "/status/",
                    "/minecraft/bridge/", "/minecraft/download/")  # plugin Minecrafta: podpis HMAC zamiast sesji
-TWOFA_FREE = {"account", "logout", "language", "static", "login", "healthz", "favicon.ico", "session"}  # dostępne bez 2FA przy wymuszonym 2FA
+TWOFA_FREE = {"account", "logout", "language", "static", "login", "healthz", "favicon.ico", "session", "status"}  # dostępne bez 2FA przy wymuszonym 2FA
 FORWARD_PUBLIC = ("/auth/forward", "/auth/forward/callback", "/auth/forward/login", "/auth/forward/totp", "/auth/forward/logout")  # bramka i host aplikacji: bez sesji (dokładne ścieżki)
 
 
@@ -146,13 +147,13 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
                 if request.method == "GET" and "text/event-stream" not in request.headers.get("accept", ""):
                     return _redirect(request, "/account")
                 return JSONResponse({"detail": i18n.t("account.forced")}, status_code=403)
-            if session.get("scoped") and not access.path_allowed(path):
+            if session.get("scoped") and not path.startswith("/status/") and not access.path_allowed(path):
                 # konto „tylko przypisane serwery”: cała reszta panelu jest zamknięta, nie tylko ukryta w menu
                 if request.method == "GET" and "text/event-stream" not in request.headers.get("accept", ""):
                     return _redirect(request, "/servers")
                 return JSONResponse({"detail": i18n.t("servers.denied")}, status_code=403)
         elif not (path in FORWARD_PUBLIC or any(path.startswith(p) for p in PUBLIC_PREFIXES)):
-            return _redirect(request, f"/login?next={path}" if request.method == "GET" else "/login")
+            return _redirect(request, f"/login?next={quote(path)}" if request.method == "GET" else "/login")
         return await call_next(request)
 
     @app.middleware("http")

@@ -3,7 +3,7 @@
 <div class="card-body stack">
   {% if current %}
   <div class="grid grid-3">
-    <div><div class="small muted">RAM</div><div class="mono">{{ current.mem | bytes }}{% if current.limit %} <span class="muted">/ {{ current.limit | bytes }}</span>{% endif %}</div>
+    <div><div class="small muted">RAM</div><div class="mono">{{ current.mem | bytes }}{% if current.limit %} <span class="muted">/ {{ current.limit | bytes }}</span>{% endif %}{% if current.soft %} <i class="bi bi-speedometer" style="color: var(--warn)" title="{{ t('nolimit.soft') }}"></i>{% endif %}</div>
       {% if current.limit %}{{ meter(current.mem / current.limit * 100) }}{% endif %}</div>
     <div><div class="small muted">CPU</div><div class="mono">{{ "%.1f%%" | format(current.cpu) if current.cpu is not none else "—" }}</div></div>
     <div><div class="small muted">{{ t("res.restarts") }}</div><div class="mono">{{ current.restarts or 0 }}{% if current.oom_at %} <span class="badge err" title="{{ current.oom_at }}">OOM</span>{% endif %}</div></div>

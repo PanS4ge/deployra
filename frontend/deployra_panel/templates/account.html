@@ -50,7 +50,7 @@
       <tbody>
       {% for s in sessions %}
         <tr>
-          <td class="small"><span class="trunc" style="max-width: 420px; display: inline-block">{{ s.user_agent or "—" }}</span>{% if s.handle == current %} <span class="badge violet">{{ t("account.this_session") }}</span>{% endif %}</td>
+          <td class="small">{% set name, icon = device(s.user_agent) %}<span title="{{ s.user_agent or '' }}"><i class="bi bi-{{ icon }}"></i> {{ name }}</span>{% if s.handle == current %} <span class="badge violet">{{ t("account.this_session") }}</span>{% endif %}</td>
           <td class="mono small">{{ s.ip or "—" }}</td>
           <td class="small muted">{{ (s.last_seen or s.created_at) | ago }}</td>
           <td class="actions">{% if s.handle != current %}<button class="btn icon sm ghost" title="{{ t('account.revoke') }}" hx-post="/account/sessions/{{ s.handle }}/revoke" hx-swap="none"><i class="bi bi-x-lg"></i></button>{% endif %}</td>

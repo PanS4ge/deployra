@@ -1,3 +1,4 @@
+import html
 import re
 
 import pytest
@@ -39,7 +40,7 @@ def test_logs_page_and_search(admin, nodes):
     path, body = calls[0]
     assert path == "/api/logs/search" and body["must"] == ["error"] and body["exclude"] == ["health"] and body["apps"] == ["web"]
     assert 3000 < body["until"] - body["since"] < 4000
-    assert "Trafienia: 7" in page and "<mark>ERROR</mark> timeout &lt;x&gt;" in page and "logFilter('container:app-web')" in page
+    assert "Trafienia: 7" in page and "<mark>ERROR</mark> timeout &lt;x&gt;" in page and 'logFilter("container:app-web")' in html.unescape(page)
     assert "/containers/app-web" in page
     bad = admin.get("/logs/search", params={"q": "/(/"}).text
     assert "callout err" in bad

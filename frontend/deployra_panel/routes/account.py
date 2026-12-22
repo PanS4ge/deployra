@@ -40,12 +40,10 @@ def account_security_handle(user: dict) -> str:
 
 
 async def _check_password(panel: Panel, request: Request, user: dict, password: str) -> bool:
-    ip = _ip(request)
-    if await run_in_threadpool(panel.limiter.blocked, ip):
-        return False
-    ok = await run_in_threadpool(verify_password, password, user.get("password_hash"))
-    if not ok:
-        await run_in_threadpool(panel.limiter.fail, ip, user["email"])
+    ticket = await run_in_threadpool(panel.limiter.attempt, _ip(request), user["email"])
+    ok = ticket is not None and await run_in_threadpool(verify_password, password, user.get("password_hash"))
+    if ok:
+        await run_in_threadpool(panel.limiter.release, ticket)
     return ok
 
 
@@ -95,10 +93,14 @@ def enable_2fa(request: Request, code: str = Form(""), panel: Panel = Depends(ge
 
 
 @router.post("/account/2fa/backup")
-def regenerate_backup(request: Request, code: str = Form(""), panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
-    if not account_security.has_2fa(user) or not account_security.check_code(panel, user, code):
+async def regenerate_backup(request: Request, code: str = Form(""), panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    try:
+        ok = account_security.has_2fa(user) and await run_in_threadpool(account_security.try_code, panel, user, _ip(request), code)
+    except account_security.TooManyCodes:
+        return toast(t("msg.too_many_attempts"), "err", status=429)
+    if not ok:
         return toast(t("account.bad_code"), "err", status=403)
-    codes = account_security.new_backup_codes(panel, user["id"])
+    codes = await run_in_threadpool(account_security.new_backup_codes, panel, user["id"])
     response = render(request, "account/_backup_codes.html", codes=codes, fresh=False)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -109,7 +111,11 @@ async def disable_2fa(request: Request, password: str = Form(""), code: str = Fo
                       user: dict = Depends(current_user)):  # fmt: skip
     if panel.db.setting("require_2fa"):
         return toast(t("account.2fa_required_by_admin"), "err", status=403)
-    if not await _check_password(panel, request, user, password) or not account_security.check_code(panel, user, code):
+    try:
+        ok = await run_in_threadpool(account_security.confirm, panel, user, _ip(request), password, code)
+    except account_security.TooManyCodes:
+        return toast(t("msg.too_many_attempts"), "err", status=429)
+    if not ok:
         return toast(t("account.bad_password_or_code"), "err", status=403)
     panel.db.update("users", user["id"], totp_secret=None, totp_step=None, backup_codes=None)
     return redirect(request, "/account", t("account.2fa_disabled"))

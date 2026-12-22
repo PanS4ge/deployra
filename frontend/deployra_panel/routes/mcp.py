@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from loguru import logger
 
@@ -23,8 +25,21 @@ from ..services.tokens import verify_token
 
 router = APIRouter()
 
-# Aktywne sesje SSE: session_id -> (asyncio.Queue, user_dict)
-_sse_sessions: dict[str, tuple[asyncio.Queue, dict[str, Any]]] = {}
+# Aktywne sesje SSE: session_id -> (kolejka odpowiedzi, funkcja sprawdzająca konto od nowa)
+_sse_sessions: dict[str, tuple[asyncio.Queue, Callable[[], dict[str, Any] | None]]] = {}
+
+
+def _recheck(request: Request, panel: Panel, user: dict[str, Any]) -> Callable[[], dict[str, Any] | None]:
+    """Połączenie SSE żyje godzinami: unieważniony token, wylogowanie albo odebrane uprawnienie ma działać od następnej wiadomości."""
+    auth = request.headers.get("Authorization", "")
+    raw = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else request.query_params.get("token", "").strip()
+    sid = user.get("sid")
+
+    def current() -> dict[str, Any] | None:
+        account = panel.sessions.load(sid) if sid else verify_token(panel, raw)
+        return account if account and not account.get("scoped") and has(account, Permission.ALLOW_MCP) else None
+
+    return current
 
 
 def _resolve_user(request: Request, panel: Panel) -> dict[str, Any] | None:
@@ -84,7 +99,7 @@ async def mcp_sse_connect(request: Request, panel: Panel = Depends(get_panel)) -
 
     session_id = secrets.token_hex(16)
     queue: asyncio.Queue = asyncio.Queue()
-    _sse_sessions[session_id] = (queue, user)
+    _sse_sessions[session_id] = (queue, _recheck(request, panel, user))
 
     async def event_generator():
         try:
@@ -126,7 +141,11 @@ async def mcp_receive_message(request: Request, session_id: str = "", panel: Pan
     if not session:
         return JSONResponse({"error": "Invalid or expired session_id"}, status_code=404)
 
-    queue, user = session
+    queue, current = session
+    user = await run_in_threadpool(current)
+    if not user:
+        _sse_sessions.pop(session_id, None)
+        return JSONResponse({"error": "Unauthorized: token revoked or missing ALLOW_MCP permission"}, status_code=401)
     try:
         body = await request.json()
     except Exception as exc:

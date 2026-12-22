@@ -26,7 +26,7 @@ from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import AppVpn, PortMap
 
-from . import docker_svc
+from . import docker_svc, limits
 
 SYSTEM = "vpn"
 IMAGE = "deployra/app-vpn:1"  # budowany raz na węźle; po zmianie DOCKERFILE podnieś numer
@@ -167,32 +167,37 @@ def _exec(client: Any, cid: str, cmd: list[str]) -> tuple[int, str]:
 
 def _create(client: Any, slug: str, vpn: AppVpn, endpoint: str, network: str, extra: list[str], ports: list[PortMap], alias: str,
             tun: bool) -> str:  # fmt: skip
-    host_config = client.api.create_host_config(
-        port_bindings={f"{p.container}/{p.protocol}": p.host for p in ports if p.host} or None,
-        restart_policy={"Name": "unless-stopped"},
-        network_mode=network,
-        cap_add=["NET_ADMIN"],
-        devices=[f"{TUN}:{TUN}:rwm"] if tun else None,  # wireguard-go, gdy jądro nie ma WireGuarda
-        dns=vpn.dns,
-        mem_limit="64m",
-        security_opt=["no-new-privileges:true"],
-        log_config={"Type": "json-file", "Config": {"max-size": "1m", "max-file": "2"}},
-    )
+    created: list[str] = []
     # alias: wspólne wejście i sąsiednie kontenery szukają aplikacji pod `app-<slug>`, a jej sieć jest teraz tutaj
     networking = client.api.create_networking_config({network: client.api.create_endpoint_config(aliases=[alias])})
-    cid = client.api.create_container(
-        IMAGE, command=["sh", f"{CONF_DIR}/run.sh"], name=container_name(slug), labels={docker_svc.SYSTEM_LABEL: SYSTEM},
-        ports=[p.container for p in ports] or None, host_config=host_config, networking_config=networking,
-    )["Id"]  # fmt: skip
-    try:
-        client.api.put_archive(cid, "/", _archive({"wg.conf": wg_conf(vpn, endpoint), "run.sh": script(vpn)}))
+
+    def make(given: dict[str, Any]) -> str:
+        host_config = client.api.create_host_config(
+            port_bindings={f"{p.container}/{p.protocol}": p.host for p in ports if p.host} or None,
+            restart_policy={"Name": "unless-stopped"},
+            network_mode=network,
+            cap_add=["NET_ADMIN"],
+            devices=[f"{TUN}:{TUN}:rwm"] if tun else None,  # wireguard-go, gdy jądro nie ma WireGuarda
+            dns=vpn.dns,
+            security_opt=["no-new-privileges:true"],
+            log_config={"Type": "json-file", "Config": {"max-size": "1m", "max-file": "2"}},
+            **given,
+        )
+        created[:] = [client.api.create_container(
+            IMAGE, command=["sh", f"{CONF_DIR}/run.sh"], name=container_name(slug), labels={docker_svc.SYSTEM_LABEL: SYSTEM},
+            ports=[p.container for p in ports] or None, host_config=host_config, networking_config=networking,
+        )["Id"]]  # fmt: skip
+        client.api.put_archive(created[0], "/", _archive({"wg.conf": wg_conf(vpn, endpoint), "run.sh": script(vpn)}))
         for name in extra:  # przed startem, bo skrypt czyta sieci raz
-            client.api.connect_container_to_network(cid, name, aliases=[alias])
-        client.api.start(cid)
+            client.api.connect_container_to_network(created[0], name, aliases=[alias])
+        return created[0]
+
+    try:
+        return limits.launch(client, make, memory_mb=64)
     except BaseException:
-        client.api.remove_container(cid, force=True)
+        for left in created:
+            client.api.remove_container(left, force=True)
         raise
-    return cid
 
 
 def start(ctx: Any, job: Job, client: Any, slug: str, vpn: AppVpn, network: str, extra: list[str], ports: list[PortMap], alias: str) -> str:

@@ -135,12 +135,12 @@ def _host_port(form: Any, existing: AppSpec | None) -> int | None:
     return int(value) if value else None
 
 
-def _host_problems(spec: AppSpec) -> list[str]:
+def host_problems(spec: AppSpec) -> list[str]:
     from deployra_common import hostaccess
 
     out = hostaccess.spec_problems(spec.volumes)
     if spec.source.kind == "compose":
-        out += hostaccess.compose_problems(spec.source.compose or "")
+        out += hostaccess.compose_problems(spec.source.compose or "", spec.env)
     return out
 
 
@@ -171,7 +171,8 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
     elif kind == "runtime":
         source.update(runtime=get("runtime"), start_command=get("start_command") or None, install_command=get("install_command") or None,
                       entry=get("entry") or None)
-    port = get("container_port")
+    background = kind in ("image", "compose") and bool(form.get("background"))
+    port = "" if background else get("container_port")
     with_container = kind in ("image", "git", "runtime")  # bez kontenera (compose, strona) nie ma wdrożenia bez przestojów
     zero_downtime = bool(form.get("zero_downtime")) and with_container
     env, env_scopes = env_from_form(form)
@@ -187,6 +188,7 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
         cpus=float(get("cpus")) if get("cpus") else None,
         domains=domains,
         host_port=_host_port(form, existing),
+        background=background,
         zero_downtime=zero_downtime,
         health_path=get("health_path") if with_container else None,
         internal=bool(existing and existing.internal and not domains),  # domena dodana przez administratora wymaga portu
@@ -275,7 +277,7 @@ async def docker_hub_search(q: str = "") -> list[dict]:
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             resp = await client.get(
-                f"https://hub.docker.com/v2/search/repositories/?query={query}&page_size=8",
+                "https://hub.docker.com/v2/search/repositories/", params={"query": query[:100], "page_size": 8},
                 headers={"Accept": "application/json", "User-Agent": "Deployra/1.2"},
             )
             if resp.status_code == 200:
@@ -335,11 +337,11 @@ async def other_containers(request: Request, panel: Panel = Depends(get_panel)):
 
 
 @router.get("/apps/new")
-def new_app(request: Request, template: str = "", panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):
-    return _wizard(request, panel, panel.plugins.app_template(template) if template else None, template)
+def new_app(request: Request, template: str = "", kind: str = "", node: int = 0, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):
+    return _wizard(request, panel, panel.plugins.app_template(template) if template else None, template, node or None, kind)
 
 
-def _wizard(request: Request, panel: Panel, prefill: dict | None, template: str = "", node_id: int | None = None):
+def _wizard(request: Request, panel: Panel, prefill: dict | None, template: str = "", node_id: int | None = None, kind: str = ""):
     settings = panel.db.settings()
     nodes = _nodes(panel)
     picks = resources.suggest(nodes, (prefill or {}).get("memory_mb"))
@@ -351,7 +353,7 @@ def _wizard(request: Request, panel: Panel, prefill: dict | None, template: str 
     return render(
         request, "apps/new.html", title=t("apps.new"), nodes=nodes, picks=picks, base_domain=settings.get("base_domain", ""),
         has_cf=bool(settings.get("cloudflare_token")), has_gateway=bool(panel.gateway()), prefill=prefill,
-        app_templates=panel.plugins.app_templates(), template=template, node_id=node_id,
+        app_templates=panel.plugins.app_templates(), template=template, node_id=node_id, kind=kind if kind in ("compose", "git", "static") else "image",
         enved=editor_state("env", env, scopes), groups=group_picker(panel, []), attached=[],
     )  # fmt: skip
 
@@ -381,6 +383,14 @@ def docker_run_parse(request: Request, command: str = Form(...), node_id: int = 
     return _wizard(request, panel, prefill, node_id=node_id)
 
 
+async def _stack_exists(panel: Panel, node: dict, spec: AppSpec) -> bool:
+    try:
+        stacks = await panel.node_client(node).get(f"/api/stacks?ep={spec.endpoint}")
+    except (RemoteError, httpx.HTTPError, LookupError):
+        return False  # węzeł i tak sprawdzi to przy wdrożeniu
+    return isinstance(stacks, list) and any(s.get("name") == spec.slug for s in stacks)
+
+
 @router.post("/apps/new")
 async def create_app(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):
     form = await request.form()
@@ -391,10 +401,12 @@ async def create_app(request: Request, panel: Panel = Depends(get_panel), user: 
         return toast(t("msg.pick_paired_node"), "err", status=400)
     try:
         spec, options = spec_from_form(form, slug)
-        if denied := host_access_denied(user, _host_problems(spec)):
+        if denied := host_access_denied(user, host_problems(spec)):
             return denied
         if panel.db.get("apps", spec.slug, key="slug"):
             raise ValueError(t("msg.app_exists", slug=spec.slug))
+        if spec.source.kind == "compose" and await _stack_exists(panel, node, spec):  # nie nadpisujemy cudzego pliku compose
+            raise ValueError(t("convert.taken", node=node["name"], name=spec.slug))
         group_ids = env_groups.resolve_ids(panel, _group_ids(form, user, []))
         upload = await _save_upload(panel, form.get("file")) if spec.source.kind in ("static", "runtime") else None
         if upload:  # pliki trafiają na węzeł przed pierwszym wdrożeniem — zamiast plików startowych
@@ -716,56 +728,6 @@ async def app_backup_dump(app: dict = Depends(_app), panel: Panel = Depends(get_
     return error or await dump_to_storage(panel, *target)
 
 
-# --- przejęcie kontenera spoza Deployry -----------------------------------------------------------
-
-
-@router.get("/nodes/{node_id}/containers/{cid}/adopt")
-async def adopt_page(request: Request, cid: str, node_id: int, panel: Panel = Depends(get_panel),
-                     user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
-    node = panel.node(node_id)
-    if not node or node["status"] != "paired":
-        raise HTTPException(404, t("msg.pick_paired_node"))
-    plan = await panel.node_client(node).get(f"/api/containers/{cid}/adopt-plan")
-    settings = panel.db.settings()
-    slug = slugify(plan["name"])
-    return render(request, "apps/adopt.html", title=t("adopt.title", name=plan["name"]), node=node, cid=cid, plan=plan, slug=slug,
-                  base_domain=settings.get("base_domain", ""), has_cf=bool(settings.get("cloudflare_token")),
-                  has_gateway=bool(panel.gateway()))  # fmt: skip
-
-
-@router.post("/nodes/{node_id}/containers/{cid}/adopt")
-async def adopt(request: Request, cid: str, node_id: int, panel: Panel = Depends(get_panel),
-                user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
-    node = panel.node(node_id)
-    if not node or node["status"] != "paired":
-        return toast(t("msg.pick_paired_node"), "err", status=400)
-    form = await request.form()
-    plan = await panel.node_client(node).get(f"/api/containers/{cid}/adopt-plan")  # specyfikacja z węzła, nie z formularza
-    if plan["problems"]:
-        return toast(plan["problems"][0], "err", status=400)
-    name = str(form.get("name") or plan["name"]).strip()[:60]
-    slug = slugify(str(form.get("slug") or name))
-    port = next((p for p in plan["ports"] if str(p["container"]) == str(form.get("port"))), (plan["ports"] or [None])[0])
-    if not port:
-        return toast(t("adopt.no_port"), "err", status=400)
-    try:
-        spec = AppSpec(
-            slug=slug, source={"kind": "image", "image": plan["image"], "command": plan["command"]}, container_port=port["container"],
-            host_port=port.get("host"), env=plan["env"], volumes=[VolumeMount(**v) for v in plan["volumes"]],
-            memory_mb=plan["memory_mb"], cpus=plan["cpus"],
-            domains=[d.lower() for d in _lines(str(form.get("domains") or "").replace(",", "\n"))],
-        )  # fmt: skip
-        options = {"https": bool(form.get("https")), "force_ssl": bool(form.get("force_ssl")), "dns": bool(form.get("dns"))}
-        app_id = deploy.create_app_row(panel, name or slug, node["id"], spec, options)
-    except (ValidationError, ValueError) as exc:
-        return toast(_errors(exc), "err", status=400)
-    title = t("adopt.job", name=plan["name"], slug=slug)
-    job = panel.jobs.start("deploy", title, lambda job: deploy.run(panel, job, app_id, adopt_container=cid))
-    panel.db.update("apps", app_id, last_job=job.id)
-    panel.notify(t("adopt.notify", user=user["email"], name=plan["name"], slug=slug))
-    return redirect(request, f"/apps/{app_id}?job={job.id}")
-
-
 @router.get("/apps/{app_id}/own-domain")
 async def app_own_domain(request: Request, now: str = "", app: dict = Depends(_app), panel: Panel = Depends(get_panel)):
     from .servers import render_own_domain
@@ -957,7 +919,7 @@ async def stack_files_upload(request: Request, app: dict = Depends(_app), panel:
     if app["kind"] != "compose":
         return toast(t("msg.upload_static_only"), "err", status=400)
     spec, _ = deploy.load(panel, app)
-    if denied := host_access_denied(user, _host_problems(spec)):  # compose z `include` wciągnąłby wgrany plik bez kontroli
+    if denied := host_access_denied(user, host_problems(spec)):  # compose z `include` wciągnąłby wgrany plik bez kontroli
         return denied
     try:
         count = await stack_files.send(panel, panel.node(app["node_id"]), app["slug"], stack_files.chosen(await request.form()),
@@ -1035,8 +997,8 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
         group_ids = env_groups.resolve_ids(panel, _group_ids(form, user, env_groups.attached_ids(panel, app["id"])))
     except (ValidationError, ValueError) as exc:
         return toast(_errors(exc), "err", status=400)
-    if _host_problems(spec) != _host_problems(old_spec):  # nowy dostęp do hosta (stary, przejęty, zostaje bez pytania)
-        if denied := host_access_denied(user, _host_problems(spec)):
+    if host_problems(spec) != host_problems(old_spec):  # nowy dostęp do hosta (stary, przejęty, zostaje bez pytania)
+        if denied := host_access_denied(user, host_problems(spec)):
             return denied
     changes = _changes(old_spec, spec)
     decision = str(form.get("decision") or "")

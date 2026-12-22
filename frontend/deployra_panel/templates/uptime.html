@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 {% if has(user, P.ALLOW_SETTINGS) %}
-  <div class="card">
-    <div class="card-head"><h3><i class="bi bi-plus-circle"></i> {{ t("uptime.url_monitor") }}</h3></div>
-    <form class="card-body form-grid" hx-post="/uptime/url" hx-swap="none">
+  <div class="card" x-data="{ open: innerWidth > 700 }">
+    <div class="card-head" @click="open = !open" style="cursor: pointer"><h3><i class="bi bi-plus-circle"></i> {{ t("uptime.url_monitor") }}</h3><span class="spacer"></span><i class="bi" :class="open ? 'bi-chevron-up' : 'bi-chevron-down'"></i></div>
+    <form class="card-body form-grid" x-show="open" x-cloak hx-post="/uptime/url" hx-swap="none">
       <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" placeholder="{{ t('uptime.name_placeholder') }}"></div>
       <div class="field"><label>{{ t("uptime.interval") }}</label><select class="select" name="interval"><option value="60">{{ t("uptime.every_minute") }}</option><option value="30">{{ t("uptime.every", value="30 s") }}</option><option value="300">{{ t("uptime.every", value="5 min") }}</option><option value="900">{{ t("uptime.every", value="15 min") }}</option></select></div>
       <div class="field full"><label>{{ t("common.address") }}</label><input class="input" name="url" placeholder="https://example.com/health" required></div>
@@ -11,6 +11,7 @@
       <div class="full row" style="justify-content: flex-end"><button class="btn primary"><i class="bi bi-plus-lg"></i> {{ t("common.add") }}</button></div>
     </form>
   </div>
+  {% if items %}{% include "partials/status_page_form.html" %}{% endif %}
 {% endif %}
 <div class="card">
   <div id="uptime-list" hx-get="/uptime" hx-trigger="every 30s [!document.hidden]" hx-swap="innerHTML" hx-disinherit="*">

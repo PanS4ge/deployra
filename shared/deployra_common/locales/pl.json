@@ -173,7 +173,8 @@
       "listen_ok": "✔ Aplikacja słucha na porcie {port} w kontenerze",
       "listen_loopback": "⚠ Aplikacja słucha na porcie {port}, ale tylko na 127.0.0.1 — z zewnątrz kontenera się nie połączysz. Ustaw nasłuch na 0.0.0.0.",
       "listen_none": "⚠ Po starcie aplikacja nie słucha jeszcze na porcie {port} — jeśli strona nie odpowiada, sprawdź port w kontenerze i logi.",
-      "listen_moved": "⚠ Port w kontenerze {port} jest zły — aplikacja słucha na: {ports}. Przepinam na {real} i zapisuję w ustawieniach."
+      "listen_moved": "⚠ Port w kontenerze {port} jest zły — aplikacja słucha na: {ports}. Przepinam na {real} i zapisuję w ustawieniach.",
+      "image_kept": "Zostaje obraz, na którym kontener już działał: {image}"
     },
     "bad_code": "zły kod parowania",
     "bad_key": "zły klucz",
@@ -186,7 +187,10 @@
       "no_service": "brak usługi {name} w pliku compose",
       "no_services": "plik compose musi mieć sekcję services",
       "removed": "Usunięto stack {name}",
-      "var_newline": "zmienna {key} nie może zawierać nowych linii"
+      "var_newline": "zmienna {key} nie może zawierać nowych linii",
+      "taken": "Na węźle działa już zwykły stack o nazwie „{name}”. Zamień go na aplikację (Węzeł → Stacki) albo wybierz inny identyfikator.",
+      "volume_removed": "Usunięto wolumen {name}",
+      "volume_kept": "Wolumen {name} został: {error}"
     },
     "container_started": "✔ Uruchomiono {name} ({id})",
     "endpoint_missing": "endpoint {endpoint} nie istnieje albo CT nie działa",
@@ -402,6 +406,32 @@
       "not_proxmox": "Na tym serwerze nie ma Proxmoxa (brak /etc/pve)",
       "scan_failed": "Nie udało się odczytać listy z Proxmoxa: {error}",
       "action_failed": "{command} nie powiodło się: {error}"
+    },
+    "bad_port": "Port musi być z zakresu 1–65535",
+    "limits": {
+      "memory": "RAM",
+      "swap": "swap",
+      "cpu": "CPU",
+      "pids": "liczba procesów",
+      "cpuset": "wybór rdzeni",
+      "io": "dysk",
+      "skipped": "⚠ Ten serwer nie pozwala ograniczać: {what}. Aplikacja działa bez tego limitu, a wartość z ustawień zostaje i wróci na serwerze, który ją obsługuje.",
+      "retry": "Serwer odrzucił limit ({what}) — uruchamiam jeszcze raz bez niego",
+      "fewer_cores": "⚠ Limit CPU {wanted} jest większy niż liczba rdzeni tego serwera — ustawiam {cores}",
+      "redeploy": "Ten serwer nie obsługuje limitu ({what}), z którym powstał ten kontener. Wdróż aplikację ponownie, a wstanie bez niego."
+    },
+    "host": {
+      "apparmor": "Serwer blokuje start kontenerów (AppArmor w kontenerze LXC). Trzeba zaktualizować host Proxmox (pakiety pve-container i lxc-pve) i zrestartować ten kontener LXC, a na cudzym hostingu napisać do dostawcy.",
+      "iptables": "Na serwerze brakuje modułów iptables (tabela nat), bez których Docker nie wystawi portów. Na OpenVZ i podobnych musi je włączyć dostawca.",
+      "arch": "Ten obraz nie ma wersji dla procesora tego serwera ({arch}). Wybierz inny tag albo obraz, który ją ma, lub postaw aplikację na innym węźle.",
+      "cgroup": "Grupy zasobów (cgroup v2) na tym serwerze są w złym stanie. Zwykle pomaga restart serwera, a w LXC włączenie opcji nesting.",
+      "keyring": "Serwer ma za mały limit kluczy jądra. Na hoście ustaw kernel.keys.maxkeys=2000 i kernel.keys.maxbytes=2000000 (sysctl), a na cudzym hostingu poproś o to dostawcę.",
+      "nesting": "Ten serwer to kontener bez zgody na uruchamianie kontenerów w środku. W Proxmoxie włącz mu nesting=1 i keyctl=1, a na cudzym hostingu poproś o to dostawcę.",
+      "veth": "Jądro serwera nie potrafi utworzyć sieci dla kontenera (brak modułu veth). Zrestartuj serwer po aktualizacji jądra, a jeśli to nie pomoże, napisz do dostawcy.",
+      "storage": "Dysk tego serwera nie obsługuje overlay2. W /etc/docker/daemon.json ustaw inny storage-driver (np. fuse-overlayfs, a w ostateczności vfs) i zrestartuj Dockera."
+    },
+    "stackify": {
+      "local_image": "Obraz usługi {name} ({image}) zbudowano na tym serwerze, więc nie da się go pobrać na innym. Przed przenosinami zbuduj go z repozytorium."
     }
   },
   "srv": {

@@ -5,6 +5,7 @@
 {% block actions %}{% if has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn primary" href="/nodes/{{ node.id }}/stacks/new{{ epq }}"><i class="bi bi-plus-lg"></i> {{ t("stacks.new") }}</a>{% endif %}{% endblock %}
 {% block content %}
 {% include "nodes/_tabs.html" %}
+{% if items and items | rejectattr("name", "in", apps) | list %}<div class="callout"><i class="bi bi-info-circle"></i><div class="small">{{ t("convert.stacks_hint") }}</div></div>{% endif %}
 {% if items %}
 <div class="grid grid-auto">
   {% for s in items %}
@@ -26,7 +27,10 @@
         <button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/stacks/{{ s.name }}/remove{{ epq }}" hx-swap="none" hx-confirm="{{ t('stacks.remove_confirm', name=s.name) }}" data-danger data-math><i class="bi bi-trash"></i></button>
       </div>
       {% elif s.name in apps %}
-      <a class="small" href="/apps">{{ t("stacks.manage_in_apps") }}</a>
+      <a class="small" href="/apps/{{ apps[s.name] }}">{{ t("stacks.manage_in_apps") }}</a>
+      {% endif %}
+      {% if s.name not in apps and s.containers and has(user, P.ALLOW_DEPLOYMENT) %}
+      <a class="btn sm convert" href="/nodes/{{ node.id }}/stacks/{{ s.name }}/convert{{ epq }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.button") }}</a>
       {% endif %}
     </div>
   </div>

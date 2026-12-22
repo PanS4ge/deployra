@@ -12,7 +12,7 @@
         ingress: '{{ site.ingress or 'public' }}',
         scheme: '{{ tg.scheme or 'http' }}',
         port: '{{ tg.port or '' }}',
-        path: '{{ tg.path or '' }}',
+        path: {{ (tg.path or '') | jsonattr }},
         websockets: {{ 'true' if site.websockets else 'false' }},
         caching: {{ 'true' if site.caching else 'false' }},
         block_exploits: {{ 'true' if site.block_exploits else 'false' }},

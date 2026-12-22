@@ -1,0 +1,15 @@
+{# Wybór portu przy zamianie na aplikację. `can_skip`: węzeł umie aplikacje bez portu. Wymaga w x-data: port. #}
+<div class="field full"><label>{{ t("convert.port") }}</label>
+  <select class="select" name="port" x-model="port">
+    {% for p in plan.ports %}
+    <option value="{{ (p.service ~ ':') if p.service }}{{ p.container }}">{% if p.service %}{{ p.service }} · {% endif %}{{ p.container }}{% if p.host %} ({{ t("adopt.host_port", port=p.host) if p.public is not defined or p.public else t("convert.local_port", port=p.host) }}){% endif %}</option>
+    {% endfor %}
+    <option value="other">{{ t("convert.other_port") }}</option>
+    {% if can_skip %}<option value="none">{{ t("convert.no_port") }}</option>{% endif %}
+  </select>
+  <div class="hint" x-show="port === 'none'" x-cloak>{{ t("convert.no_port_hint") }}</div>
+  <div class="row" x-show="port === 'other'" x-cloak style="gap: 10px; margin-top: 8px">
+    {% if services and services | length > 1 %}<select class="select" name="service_other" aria-label="{{ t('apps.expose_service') }}" style="flex: 1" :disabled="port !== 'other'">{% for s in services %}<option>{{ s }}</option>{% endfor %}</select>{% endif %}
+    <input class="input" type="number" name="port_other" min="1" max="65535" placeholder="{{ t('apps.service_port') }}" style="flex: 1" :disabled="port !== 'other'" :required="port === 'other'">
+  </div>
+</div>

@@ -66,6 +66,7 @@
       {% if node.ram_balance %}<span class="badge ok">{{ t("ram.on") }}</span>{% endif %}</div>
     <div class="card-body stack">
       <div class="small">{{ t("ram.text") }}</div>
+      {% if node_limits.lacks_memory(node) %}<div class="callout warn"><i class="bi bi-speedometer"></i><div class="small">{{ t("nolimit.ram_balance") }}</div></div>{% endif %}
       {% if node.ram_error %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ node.ram_error }}</div></div>{% endif %}
       {% if node.ram_balance %}
       {% if ram.rows %}
@@ -83,7 +84,7 @@
       {% endif %}
       <form class="row" style="justify-content: flex-end" hx-post="/nodes/{{ node.id }}/ram-balance" hx-swap="none" hx-disabled-elt="find button">
         <input type="hidden" name="on" value="{{ '' if node.ram_balance else '1' }}">
-        <button class="btn {{ '' if node.ram_balance else 'primary' }}">{{ t("ram.disable") if node.ram_balance else t("ram.enable") }}</button>
+        <button class="btn {{ '' if node.ram_balance else 'primary' }}" {{ "disabled" if not node.ram_balance and node_limits.lacks_memory(node) }}>{{ t("ram.disable") if node.ram_balance else t("ram.enable") }}</button>
       </form>
     </div>
   </div>

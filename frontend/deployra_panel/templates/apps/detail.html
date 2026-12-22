@@ -25,7 +25,7 @@
 <div class="grid grid-4">
   <div class="card stat">
     <div class="label"><i class="bi bi-globe2"></i> {{ t("common.address") }}</div>
-    {% for d in app.domains or [] %}<a class="mono trunc" href="{{ 'https' if cert else 'http' }}://{{ d }}" target="_blank" rel="noopener">{{ d }} <i class="bi bi-box-arrow-up-right small"></i></a>{% else %}<span class="muted">{{ t("apps.tunnel_only") }}</span>{% endfor %}
+    {% for d in app.domains or [] %}<a class="mono trunc" href="{{ 'https' if cert else 'http' }}://{{ d }}" target="_blank" rel="noopener">{{ d }} <i class="bi bi-box-arrow-up-right small"></i></a>{% else %}<span class="muted">{{ t("apps.background_short") if spec.background else t("apps.tunnel_only") }}</span>{% endfor %}
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-hdd-network"></i> {{ t("apps.node") }}</div>
@@ -42,7 +42,7 @@
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-shield-lock"></i> {{ t("certs.certificate") }}</div>
-    {% if cert %}{{ status_badge(cert.status) }}<div class="small muted">{{ t("certs.until", date=cert.expires_at | dt) }}</div>{% elif options.https %}<span class="badge warn">{{ t("certs.not_issued") }}</span>{% else %}<span class="muted">HTTP</span>{% endif %}
+    {% if cert %}{{ status_badge(cert.status) }}<div class="small muted">{{ t("certs.until", date=cert.expires_at | dt) }}</div>{% elif options.https and app.domains %}<span class="badge warn">{{ t("certs.not_issued") }}</span>{% else %}<span class="muted">{{ "—" if spec.background else "HTTP" }}</span>{% endif %}
   </div>
 </div>
 
@@ -179,7 +179,8 @@
         {% if spec.container_port %}<dt>{{ t("apps.container_port") }}</dt><dd>{{ spec.container_port }}</dd>{% endif %}
         <dt>{{ t("apps.variables") }}</dt><dd>{{ spec.env | length }}</dd>
         <dt>{{ t("nodes.tab_volumes") }}</dt><dd>{{ volume_list(spec) }}</dd>
-        <dt>{{ t("apps.limits") }}</dt><dd>{{ (spec.memory_mb ~ " MB") if spec.memory_mb else t("apps.ram_unlimited") }} · {{ (spec.cpus ~ " CPU") if spec.cpus else t("apps.cpu_unlimited") }}</dd>
+        <dt>{{ t("apps.limits") }}</dt><dd>{{ (spec.memory_mb ~ " MB") if spec.memory_mb else t("apps.ram_unlimited") }} · {{ (spec.cpus ~ " CPU") if spec.cpus else t("apps.cpu_unlimited") }}
+          {% set ignored = node_limits.ignored(node, spec.memory_mb, spec.cpus) %}{% if ignored %}<span class="badge warn" title="{{ t('nolimit.text') }}">{{ t("nolimit.app", what=ignored) }}</span>{% endif %}</dd>
         <dt>{{ t("apps.last_deploy") }}</dt><dd>{{ app.last_deploy_at | ago }}</dd>
         {% if site %}<dt>{{ t("apps.proxy_host") }}</dt><dd><a href="/proxy/hosts/{{ site.id }}">#{{ site.id }}</a></dd>{% endif %}
       </dl>
@@ -275,6 +276,7 @@
             {% if tg.free is not none %}
             <span class="small dim">RAM · {{ t("move.free_of", free=(tg.free / 1024) | round(1), total=((tg.total or 0) / 1024) | round(1)) }}</span>
             {{ meter(tg.ram) }}
+            {% set lost = node_limits.ignored(tg.node, spec.memory_mb, spec.cpus) %}{% if lost and tg.fit != "here" %}<span class="badge warn" title="{{ t('nolimit.text') }}">{{ t("nolimit.badge", what=lost) }}</span>{% endif %}
             <span class="small muted row between"><span>CPU {{ "%.0f" | format(tg.cpu or 0) }}%</span>{% if tg.disk_free is not none %}<span>{{ t("res.disk") }} {{ t("move.free_gb", gb=(tg.disk_free / 1024) | round(1)) }}</span>{% endif %}</span>
             {% endif %}
           </label>

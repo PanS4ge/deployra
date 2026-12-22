@@ -162,7 +162,7 @@ async def quick_gateway_host(
         return toast(t("msg.no_gateway"), "err", status=400)
     clean_host = host.strip().lower()
     if not clean_host or any(c.isspace() or c in "/:@" for c in clean_host.strip("[]")):
-        return toast("Niepoprawny adres IP / domena", "err", status=400)
+        return toast(t("msg.bad_address"), "err", status=400)
     bootstrap = f"http://{clean_host}:{port}"
     fields = {"public_host": clean_host, "bootstrap_url": bootstrap}
     if wg_port and 1 <= wg_port <= 65535:

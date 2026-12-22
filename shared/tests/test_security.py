@@ -132,3 +132,37 @@ def test_host_access_checks():
     problems = hostaccess.compose_problems(compose)
     assert len(problems) == 3 and any("NET_ADMIN" in p for p in problems)
     assert hostaccess.compose_problems("services:\n  web:\n    image: nginx\n    volumes: ['./html:/usr/share/nginx/html:ro']\n") == []
+
+
+def _compose(service: str, extra: str = "") -> str:
+    return f"services:\n  a:\n    image: x\n    {service}\n{extra}"
+
+
+def test_compose_check_sees_through_variables():
+    from deployra_common.hostaccess import compose_problems
+
+    mount = _compose("volumes: ['${KATALOG}:/dane']")
+    assert compose_problems(mount, {"KATALOG": "/"}) and compose_problems(mount)  # nieznana wartość też nie przechodzi
+    assert compose_problems(mount, {"KATALOG": "./dane"}) == []
+    assert compose_problems(_compose("volumes: ['${KATALOG:-/etc}:/dane']")) and compose_problems(_compose("volumes: ['$KATALOG/x:/dane']"))
+    assert compose_problems(_compose("volumes: ['${KATALOG:-./dane}:/dane']")) == []
+    assert compose_problems(_compose("volumes: ['${A:-${B:-/root}}:/dane']"))
+    assert compose_problems(_compose("volumes: ['./dane:/dane']\n    environment: ['X=${HASLO}', 'Y=$$HOME']")) == []
+    assert compose_problems(_compose("privileged: ${P}"), {"P": "true"}) and compose_problems(_compose("privileged: ${P}"), {"P": "false"}) == []
+    assert compose_problems(_compose("network_mode: ${SIEC}"), {"SIEC": "host"}) and compose_problems(_compose("network_mode: ${SIEC}"))
+
+
+def test_compose_check_covers_less_known_ways_to_the_host():
+    from deployra_common.hostaccess import compose_problems
+
+    for service in ("volumes: ['~/.ssh:/x']", "env_file: /var/lib/deployra/state.json", "env_file: [{path: ../inny/.env}]", "build: /etc",
+                    "build: {context: ., additional_contexts: {x: /root}}", "build: {context: ., network: host}", "volumes_from: ['container:baza']",
+                    "device_cgroup_rules: ['b 8:* rmw']", "use_api_socket: true", "provider: {type: model}", "cgroup_parent: /", "pid: 'container:baza'",
+                    "post_start: [{command: id, privileged: true}]"):  # fmt: skip
+        assert compose_problems(_compose(service)), service
+    assert compose_problems(_compose("secrets: [s]", "secrets: {s: {file: /etc/shadow}}\n"))
+    assert compose_problems(_compose("configs: [c]", "configs: {c: {file: ../inny/tajne.yml}}\n"))
+    assert compose_problems(_compose("networks: [n]", "networks: {n: {external: true, name: host}}\n"))
+    fine = _compose("env_file: [.env, {path: ./app.env}]\n    build: {context: ./app, dockerfile: Dockerfile}\n    volumes_from: [b]\n    networks: [n]",
+                    "secrets: {s: {file: ./haslo.txt}}\nnetworks: {n: {external: true, name: deployra}}\n")
+    assert compose_problems(fine) == []

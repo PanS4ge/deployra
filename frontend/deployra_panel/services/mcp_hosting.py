@@ -72,7 +72,7 @@ def _job_view(job: Any, tail: int = 80) -> dict[str, Any]:
 def flow(spec: AppSpec, node_name: str, host_port: int | None, options: dict[str, Any], pool: tuple[int, int] | None = None) -> list[str]:
     """Droga ruchu od przeglądarki do procesu w kontenerze — ta sama, którą panel rysuje w kreatorze."""
     kind = spec.source.kind
-    worker = kind == "runtime" and not spec.container_port
+    worker = spec.background or (kind == "runtime" and not spec.container_port)
     container = f"app-{spec.slug}"
     if kind == "runtime":
         what = RUNTIMES.get(spec.source.runtime or "").name if RUNTIMES.get(spec.source.runtime or "") else spec.source.runtime
@@ -125,7 +125,7 @@ def _form(args: dict[str, Any], kind: str) -> dict[str, Any]:
     env = args.get("env") or {}
     form["env"] = "\n".join(f"{k}={v}" for k, v in env.items())
     form["volumes"] = "\n".join(args.get("volumes") or [])
-    for flag, default in (("https", True), ("force_ssl", True), ("dns", False), ("zero_downtime", False)):
+    for flag, default in (("https", True), ("force_ssl", True), ("dns", False), ("zero_downtime", False), ("background", False)):
         if args.get(flag, default):
             form[flag] = "1"
     return form
@@ -142,6 +142,10 @@ def _warnings(spec: AppSpec, node: dict[str, Any], host_port: int | None) -> lis
     if host_port and host_port < 1024:
         out.append(f"host_port {host_port} is a privileged/system port on the node; on shared-IP VPS providers (e.g. mikr.us) "
                    "port 80/443 belongs to the provider. Prefer a forwarded high port.")  # fmt: skip
+    from . import node_limits
+
+    if lost := node_limits.ignored(node, spec.memory_mb, spec.cpus):
+        out.append(f"this node cannot enforce: {lost} (provider restriction). The app will run without that limit.")
     if spec.domains and not cport and spec.source.kind != "static":
         out.append("domains are set but there is no container_port — nothing can serve the domain.")
     if spec.source.kind == "image" and spec.source.image and ":" not in spec.source.image.rsplit("/", 1)[-1]:
@@ -167,6 +171,7 @@ COMMON_PROPS: dict[str, Any] = {
     "start_command": {"type": "string"}, "install_command": {"type": "string"},
     "container_port": {"type": "integer", "description": "Port the app listens on INSIDE the container (nginx/apache: 80). "
                        "Defaults to the runtime's port. NOT the public port."},
+    "background": {"type": "boolean", "description": "kind=image/compose: bot or worker, no port and no domain"},
     "host_port": {"type": "integer", "description": "Public port on the node. Omit for automatic (node pool, e.g. 20000-29999). "
                   "Set it when the provider forwards only specific ports (e.g. mikr.us 20001)."},
     "domains": {"type": "array", "items": {"type": "string"}},
@@ -237,14 +242,14 @@ async def _plan_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) ->
     permission=Permission.ALLOW_DEPLOYMENT,
 )
 async def _create_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
-    from ..routes.apps import _host_problems, start_deploy
+    from ..routes.apps import host_problems, start_deploy
     from . import deploy
 
     from ..permissions import has
 
     spec, options, node, name = _build(panel, args)
 
-    if _host_problems(spec) and not has(user, Permission.ALLOW_DOCKER_HOST):
+    if host_problems(spec) and not has(user, Permission.ALLOW_DOCKER_HOST):
         raise ValueError("This definition needs host access (system paths, docker.sock, host network) — missing permission")
     app_id = deploy.create_app_row(panel, name, node["id"], spec, options)
     out: dict[str, Any] = {"app_id": app_id, "slug": spec.slug, "flow": flow(spec, node["name"], spec.host_port, options, _pool(node)),
@@ -260,7 +265,7 @@ UPDATE_PROPS: dict[str, Any] = {
     "app_id": {"type": "integer"}, "slug": {"type": "string"},
     "name": {"type": "string"}, "image": {"type": "string"}, "command": {"type": "string"},
     "start_command": {"type": "string"}, "install_command": {"type": "string"},
-    "container_port": {"type": "integer", "description": "Port inside the container"},
+    "container_port": {"type": "integer", "description": "Port inside the container (0 = background process without a port)"},
     "host_port": {"type": "integer", "description": "Public port on the node; 0 = back to automatic"},
     "domains": {"type": "array", "items": {"type": "string"}},
     "env_set": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Variables to add/overwrite"},
@@ -280,7 +285,7 @@ UPDATE_PROPS: dict[str, Any] = {
     permission=Permission.ALLOW_DEPLOYMENT_MODIFICATIONS,
 )
 async def _update_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
-    from ..routes.apps import _host_problems, start_deploy
+    from ..routes.apps import host_problems, start_deploy
     from ..permissions import has
     from . import deploy
 
@@ -301,6 +306,7 @@ async def _update_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) 
     data["source"] = src
     if args.get("container_port") is not None:
         data["container_port"] = int(args["container_port"]) or None
+        data["background"] = not data["container_port"]  # 0 = bot albo proces w tle
         changed.append("container_port")
     if args.get("host_port") is not None:
         data["host_port"] = int(args["host_port"]) or None
@@ -330,7 +336,7 @@ async def _update_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) 
     if not changed and not args.get("name"):
         raise ValueError("Nothing to change — pass at least one field")
     new = AppSpec.model_validate(data)
-    if _host_problems(new) != _host_problems(spec) and not has(user, Permission.ALLOW_DOCKER_HOST):
+    if host_problems(new) != host_problems(spec) and not has(user, Permission.ALLOW_DOCKER_HOST):
         raise ValueError("The change needs host access (system paths, docker.sock, host network) — missing permission")
     panel.db.update("apps", app["id"], name=str(args.get("name") or app["name"])[:60], spec=deploy.store(panel, new, options),
                     domains=new.domains, **deploy.strategy_columns(new))  # fmt: skip

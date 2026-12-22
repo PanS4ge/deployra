@@ -70,16 +70,21 @@ async def login(
     wait = await run_in_threadpool(panel.limiter.delay, account)
     if wait:  # zgadywanie hasła jednego konta zwalnia, ale go nie blokuje (obcy nie zablokuje właściciela)
         await asyncio.sleep(wait)
+    ticket = await run_in_threadpool(panel.limiter.attempt, ip, account)  # próba liczy się przed sprawdzeniem hasła
+    if ticket is None:
+        return toast(t("msg.too_many_attempts"), "err", status=429)
     user = await run_in_threadpool(panel.db.fetchone, "SELECT * FROM users WHERE email = ?", [account])
     # nieistniejące konto też liczy hash — czas odpowiedzi nie zdradza, które adresy mają konto
     ok = await run_in_threadpool(verify_password, password, user["password_hash"] if user else dummy_hash())
     if not ok or not user:
-        await run_in_threadpool(panel.limiter.fail, ip, account)
         audit.record(panel, "login", email=account, ip=ip, ok=False, user=user if user else None)
         logger.info(f"logowanie nieudane: {account} ip={ip}")
         await _failed_spike(panel)
         return toast(t("msg.bad_login"), "err", status=401)
-    await run_in_threadpool(panel.limiter.reset, ip, account)
+    if account_security.has_2fa(user):  # dopiero połowa logowania: znajomość hasła nie zeruje licznika błędnych kodów
+        await run_in_threadpool(panel.limiter.release, ticket)
+    else:
+        await run_in_threadpool(panel.limiter.success, ticket, account)
     if needs_rehash(user["password_hash"]):  # starszy, słabszy hash — przeliczamy przy okazji
         panel.db.update("users", user["id"], password_hash=await run_in_threadpool(hash_password, password))
     if account_security.has_2fa(user):  # drugi krok: kod z aplikacji — sesja powstaje dopiero po nim
@@ -173,14 +178,14 @@ async def login_2fa(request: Request, code: str = Form(""), next: str = Form("/"
     user = _pending_user(request, panel)
     if not user:
         return toast(t("account.2fa_expired"), "err", status=401)
-    if await run_in_threadpool(panel.limiter.blocked, ip):
+    try:
+        ok = await run_in_threadpool(account_security.try_code, panel, user, ip, code)
+    except account_security.TooManyCodes:
         return toast(t("msg.too_many_attempts"), "err", status=429)
-    if not await run_in_threadpool(account_security.check_code, panel, user, code):
-        await run_in_threadpool(panel.limiter.fail, ip, user["email"])
+    if not ok:
         audit.record(panel, "login_2fa", user=user, ip=ip, ok=False)
         await _failed_spike(panel)
         return toast(t("account.bad_code"), "err", status=401)
-    await run_in_threadpool(panel.limiter.reset, ip, user["email"])
     response = redirect(request, safe_next(next), _who(user))
     sid = start_session(request, response, panel, user["id"])
     panel.sessions.mark_reauth(sid)  # świeżo po 2FA — WebSSH bez ponownego pytania przez chwilę
@@ -247,12 +252,12 @@ async def setup(
     import hmac
 
     expected = panel.setup_code() or ""
+    ticket = await run_in_threadpool(panel.limiter.attempt, _client_ip(request))
+    if ticket is None:
+        return toast(t("msg.too_many_attempts"), "err", status=429)
     if not hmac.compare_digest(setup_code.strip().upper().encode(), expected.encode()):
-        ip = _client_ip(request)
-        await run_in_threadpool(panel.limiter.fail, ip)
-        if await run_in_threadpool(panel.limiter.blocked, ip):
-            return toast(t("msg.too_many_attempts"), "err", status=429)
         return toast(t("setup.bad_code"), "err", status=403)
+    await run_in_threadpool(panel.limiter.release, ticket)
     email = email.strip().lower()
     if not EMAIL.match(email):
         return toast(t("msg.bad_email"), "err", status=400)

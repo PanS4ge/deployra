@@ -55,7 +55,9 @@ document.addEventListener("alpine:init", () => {
 
         // Nasłuchiwanie wiadomości z ramki podglądu (Click-to-Edit)
         window.addEventListener("message", (event) => {
-          if (event.data && event.data.type === "deployra-editor-update") {
+          const frame = this.$refs.previewFrame;
+          if (!frame || event.source !== frame.contentWindow || !this.clickToEdit) return;  // tylko z naszej ramki
+          if (event.data && event.data.type === "deployra-editor-update" && typeof event.data.html === "string") {
             if (this.isInternalSync) return;
             this.isInternalSync = true;
             this.content = event.data.html;
@@ -209,10 +211,10 @@ document.addEventListener("alpine:init", () => {
                     if (active[j].getAttribute('class') === '') active[j].removeAttribute('class');
                   }
                   
-                  var hasDoctype = /^\s*<!doctype/i.test(src || '');
+                  var hasDoctype = ${/^\s*<!doctype/i.test(src)};
                   var htmlOut = cloneDoc.outerHTML;
-                  if (hasDoctype && !/^\s*<!doctype/i.test(htmlOut)) {
-                    htmlOut = '<!DOCTYPE html>\n' + htmlOut;
+                  if (hasDoctype) {
+                    htmlOut = '<!DOCTYPE html>\\n' + htmlOut;
                   }
                   window.parent.postMessage({
                     type: 'deployra-editor-update',
@@ -289,7 +291,7 @@ document.addEventListener("alpine:init", () => {
         }
 
         try {
-          const res = await fetch(`${this.readUrl}?path=${encodeURIComponent(newPath)}`);
+          const res = await fetch(`${this.readUrl}${this.readUrl.includes("?") ? "&" : "?"}path=${encodeURIComponent(newPath)}`);
           if (!res.ok) {
             const errTitle = window.I18N?.editor_read_error || "Błąd odczytu pliku";
             throw new Error(`${errTitle} (${res.status})`);

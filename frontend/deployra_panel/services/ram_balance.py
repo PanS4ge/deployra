@@ -20,6 +20,7 @@ from loguru import logger
 from deployra_common.client import RemoteError
 
 from ..i18n import t
+from . import node_limits
 
 MB = 1024 * 1024
 FLOOR = 64  # mniej nie dajemy nikomu
@@ -98,6 +99,10 @@ def rules_for(panel: Any, apps: dict[str, dict]) -> dict[str, dict]:
 
 async def tick(panel: Any, node: dict[str, Any], usage: dict[str, Any], apps: dict[str, dict], ts: float) -> list[Change]:
     if not node.get("ram_balance"):
+        return []
+    if node_limits.lacks_memory(node):  # nie ma czego dzielić; przełącznik zostaje, bo dostawca może włączyć obsługę
+        if node.get("ram_error") != (problem := t("nolimit.ram_balance")):
+            panel.db.update("nodes", node["id"], ram_error=problem)
         return []
     rows = {r["container"]: r for r in panel.db.fetchall("SELECT * FROM ram_limits WHERE node_id = ?", [node["id"]])}
     memory = {name: {"peak": r["peak"], "since": r["since"], "oom_at": r["oom_at"]} for name, r in rows.items()}

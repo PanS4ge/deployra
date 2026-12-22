@@ -15,7 +15,7 @@ from deployra_common.jobs import JobFailed
 
 from . import compose, static_sites
 
-RESERVED = {compose.COMPOSE_FILE, compose.OVERRIDE_FILE, compose.ENV_FILE, compose.CHANGED_FILE}  # te pliki pisze Deployra
+RESERVED = {compose.COMPOSE_FILE, compose.OVERRIDE_FILE, compose.ENV_FILE, compose.CHANGED_FILE, compose.FITTED_FILE}  # te pliki pisze Deployra
 MAX_LISTED = 200
 
 

@@ -148,6 +148,13 @@ class Database:
         _check_ident(table, order)
         return self.fetchall(f"SELECT * FROM {table} ORDER BY {order}")
 
+    def tables(self) -> list[str]:
+        """Tabele założone przez migracje panelu. Baza MySQL bywa wspólna z innymi programami, więc nie pytamy jej o wszystkie."""
+        from .migrations import MIGRATIONS
+
+        created = (re.match(r"\s*CREATE TABLE (\w+)", sql) for _, statements in MIGRATIONS for sql in statements(self.dialect))
+        return sorted({found.group(1) for found in created if found})
+
     # --- ustawienia ------------------------------------------------------------------
 
     def setting(self, key: str, default: Any = None) -> Any:

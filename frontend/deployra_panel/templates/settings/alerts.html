@@ -67,7 +67,7 @@
 <form class="card" hx-post="/settings/alerts/rules" hx-swap="none">
   <div class="card-head"><h3><i class="bi bi-sliders"></i> {{ t("alerts.rules") }}</h3><span class="spacer"></span><button class="btn sm primary"><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>
   <div class="table-wrap">
-    <table class="table">
+    <table class="table rules">
       <thead><tr><th></th><th>{{ t("alerts.rule_column") }}</th><th>{{ t("alerts.threshold") }}</th><th>{{ t("alerts.channels") }}</th></tr></thead>
       <tbody>
       {% for rule_id, rule in rules.items() %}{% set c = config[rule_id] %}
@@ -101,7 +101,7 @@
   <div class="card-head"><h3><i class="bi bi-clock-history"></i> {{ t("alerts.history") }}</h3></div>
   {% if history %}
   <div class="table-wrap">
-    <table class="table">
+    <table class="table" data-fold="history">
       <tbody>
       {% for a in history %}
         <tr>

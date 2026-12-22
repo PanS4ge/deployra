@@ -16,7 +16,9 @@
 {% endif %}
 {% set lbl = (c.Config or {}).Labels or {} %}
 {% if ep == "local" and has(user, P.ALLOW_DEPLOYMENT) and not lbl.get("deployra.app") and not lbl.get("deployra.system") and not lbl.get("com.docker.compose.project") %}
-<a class="btn sm" href="/nodes/{{ node.id }}/containers/{{ c.Id[:12] }}/adopt"><i class="bi bi-box-arrow-in-down-right"></i> {{ t("adopt.button") }}</a>
+<a class="btn sm" href="/nodes/{{ node.id }}/containers/{{ c.Id[:12] }}/adopt"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.button") }}</a>
+{% elif has(user, P.ALLOW_DEPLOYMENT) and lbl.get("com.docker.compose.project") and not own_app and not lbl.get("deployra.system") %}
+<a class="btn sm" href="/nodes/{{ node.id }}/stacks/{{ lbl["com.docker.compose.project"] | urlencode }}/convert{{ epa }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.button_stack") }}</a>
 {% endif %}
 {% if has(user, P.ALLOW_CONTAINER_FILES) and (st.Running or c.Mounts) %}
 <a class="btn sm" href="/nodes/{{ node.id }}/containers/{{ c.Id[:12] }}/files{{ epa }}"><i class="bi bi-folder2-open"></i> {{ t("containers.files") }}</a>

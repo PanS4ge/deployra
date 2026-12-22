@@ -23,6 +23,33 @@ def check_code(panel: Any, user: dict, code: str) -> bool:
     return use_backup_code(panel, user, code)
 
 
+class TooManyCodes(Exception):
+    """Za dużo błędnych prób: z tego adresu albo dla tego konta."""
+
+
+def try_code(panel: Any, user: dict, ip: str, code: str) -> bool:
+    """`check_code` z limitem prób. Limit jest też na konto, bo kto zna hasło, mógłby zgadywać kod z wielu adresów."""
+    hard = f"2fa:{user['id']}"
+    ticket = panel.limiter.attempt(ip, user["email"], hard=hard)
+    if ticket is None:
+        raise TooManyCodes
+    if not check_code(panel, user, code):
+        return False
+    panel.limiter.success(ticket, user["email"], hard=hard)
+    return True
+
+
+def confirm(panel: Any, user: dict, ip: str, password: str, code: str) -> bool:
+    """Potwierdzenie tożsamości zalogowanej osoby: hasło i, gdy konto je ma, 2FA. Rzuca `TooManyCodes` po wyczerpaniu prób."""
+    ticket = panel.limiter.attempt(ip, user["email"])
+    if ticket is None:
+        raise TooManyCodes
+    if not verify_password(password, user.get("password_hash")):
+        return False
+    panel.limiter.release(ticket)
+    return try_code(panel, user, ip, code) if has_2fa(user) else True
+
+
 def use_backup_code(panel: Any, user: dict, code: str) -> bool:
     clean = (code or "").strip().upper().replace(" ", "")
     if len(clean) < 8:

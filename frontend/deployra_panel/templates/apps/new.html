@@ -12,10 +12,10 @@
 <form hx-post="/apps/new" hx-swap="none" hx-encoding="multipart/form-data" class="stack"
       @input="if ($event.target.name === 'container_port') cport = $event.target.value; if ($event.target.name === 'image') image = $event.target.value"
       x-data="{
-        step: {{ 3 if prefill and prefill.notes is defined else 1 }}, kind: '{{ prefill.kind if prefill else 'image' }}', name: {{ (prefill.name if prefill else '') | tojson | forceescape }}, slug: '', slugEdited: false, domains: '', domainsEdited: false,
+        step: {{ 3 if prefill and prefill.notes is defined else 1 }}, kind: '{{ prefill.kind if prefill else kind }}', name: {{ (prefill.name if prefill else '') | tojson | forceescape }}, slug: '', slugEdited: false, domains: '', domainsEdited: false,
         base: {{ base_domain | tojson | forceescape }}, node: '{{ node_id if node_id in nodes | map(attribute='id') else nodes[0].id }}', endpoint: '',
         eps: {{ node_eps | tojson | forceescape }}, pipeline: {{ pipeline | tojson | forceescape }},
-        runtime: 'php', rport: '', entry: '', mem:'{{ prefill.memory_mb if prefill and prefill.memory_mb else '' }}', rts: {{ RUNTIME_META() | tojson | forceescape }},
+        bg: false, runtime: 'php', rport: '', entry: '', mem:'{{ prefill.memory_mb if prefill and prefill.memory_mb else '' }}', rts: {{ RUNTIME_META() | tojson | forceescape }},
         cport: '{{ prefill.container_port if prefill and prefill.container_port else '' }}', hport: '{{ prefill.host_port or '' if prefill }}', httpsOn: true, image: {{ (prefill.source.image or '' if prefill else '') | tojson | forceescape }},
         names: {{ node_names | tojson | forceescape }}, pools: {{ node_pools | tojson | forceescape }},
         domainList() { return this.domains.split(/[\s,]+/).map(d => d.trim()).filter(Boolean); },
@@ -32,7 +32,7 @@
           if (input) { input.value = guess; } this.cport = guess;
         },
         pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; this.entry = ''; this.mem = this.rts[id].memory || ''; },
-        get worker() { return this.kind === 'runtime' && !this.rport; },
+        get worker() { return (this.kind === 'runtime' && !this.rport) || (['image', 'compose'].includes(this.kind) && this.bg); },
         slugify(t) { return t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); },
         sync() { if (!this.slugEdited) this.slug = this.slugify(this.name); if (!this.domainsEdited && this.base && this.slug) this.domains = this.slug + '.' + this.base; },
         get static() { return this.kind === 'static'; },
@@ -159,6 +159,9 @@
             <textarea class="textarea mono" name="volumes" style="min-height: 70px" placeholder="{{ t('apps.volumes_placeholder') }}">{{ prefill.volumes if prefill else '' }}</textarea>{{ volume_help() }}</div>
           <div class="field"><label>{{ t("containers.memory") }}</label><input class="input" name="memory_mb" type="number" min="16" placeholder="{{ t('containers.no_limit') }}" x-model="mem"></div>
           <div class="field"><label>{{ t("apps.cpus") }}</label><input class="input" name="cpus" type="number" step="any" min="0.01" value="{{ prefill.cpus or '' if prefill }}" placeholder="{{ t('containers.no_limit') }}"></div>
+          {% for n in nodes if node_limits.names(n, ("memory", "cpu")) %}
+          <div class="field full" x-show="node == '{{ n.id }}'" x-cloak><div class="callout warn"><i class="bi bi-speedometer"></i><div class="small">{{ t("nolimit.form", what=node_limits.names(n, ("memory", "cpu"))) }}</div></div></div>
+          {% endfor %}
           <div class="field full" x-show="['image', 'git', 'runtime'].includes(kind)" x-cloak><label class="check"><input type="checkbox" name="zero_downtime" value="1"><span class="sw"></span><span>{{ t("apps.zero_downtime") }}</span></label></div>
           <div class="field" x-show="['image', 'git', 'runtime'].includes(kind)" x-cloak><label>{{ t("apps.health_path") }}</label><input class="input mono" name="health_path" placeholder="/up"></div>
         </div>

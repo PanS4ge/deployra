@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block actions %}<a class="btn ghost" href="/security"><i class="bi bi-bug"></i> {{ t("nav.security") }}</a>
+<a class="btn" href="/security/checkup"><i class="bi bi-arrow-repeat"></i> {{ t("checkup.again") }}</a>{% endblock %}
+{% block content %}
+<div class="callout {{ 'info' if result.ok < result.checks | length else 'ok' }}"><i class="bi bi-shield-check"></i><div>{{ t("checkup.score", ok=result.ok, all=result.checks | length) }}</div></div>
+{% if result.silent %}<div class="callout warn"><i class="bi bi-wifi-off"></i><div>{{ t("checkup.silent", nodes=result.silent | join(", ")) }}</div></div>{% endif %}
+<div class="card checkup">
+  {% for c in result.checks %}
+  <div class="checkup-row {{ c.level }}">
+    <i class="bi bi-{{ {'ok': 'check-circle-fill', 'warn': 'exclamation-triangle-fill', 'err': 'x-octagon-fill'}[c.level] }}"></i>
+    <div class="grow"><b>{{ t("checkup." ~ c.key) }}</b>
+      <div class="small muted">{{ t("checkup." ~ c.key ~ ("_ok" if c.level == "ok" else "_bad"), count=c.count) }}</div>
+      {% if c["items"] %}<div class="checkup-items">{% for name in c["items"][:8] %}<span class="pill small">{{ name }}</span>{% endfor %}{% if c["items"] | length > 8 %}<span class="small muted">+{{ c["items"] | length - 8 }}</span>{% endif %}</div>{% endif %}
+    </div>
+    {% if c.level != "ok" %}<a class="btn sm" href="{{ c.href }}">{{ t("checkup.go") }} <i class="bi bi-arrow-right"></i></a>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

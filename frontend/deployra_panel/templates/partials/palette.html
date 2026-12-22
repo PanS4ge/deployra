@@ -1,0 +1,11 @@
+{# Szybkie szukanie: Ctrl+K albo „/”, na telefonie przycisk w dolnym pasku. #}
+<div class="modal-backdrop palette" x-data="palette" x-show="open" x-cloak @click.self="open = false" @open-palette.window="show()" @keydown.window="hotkey($event)">
+  <div class="card palette-box" role="dialog" aria-modal="true" aria-label="{{ t('search.title') }}">
+    <div class="palette-in"><i class="bi bi-search"></i>
+      <input type="search" name="q" x-ref="q" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="{{ t('search.placeholder') }}" aria-label="{{ t('search.title') }}"
+             hx-get="/search" hx-trigger="input changed delay:120ms, palette-open" hx-target="#palette-list" hx-swap="innerHTML" hx-sync="this:replace"
+             @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="go()">
+      <button type="button" class="btn sm ghost icon" @click="open = false" aria-label="{{ t('common.close') }}"><i class="bi bi-x-lg"></i></button></div>
+    <div class="palette-list" id="palette-list" role="listbox" @htmx:after-swap="active = 0; $nextTick(() => paint())" @click="if ($event.target.closest('a')) open = false"></div>
+  </div>
+</div>

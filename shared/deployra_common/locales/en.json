@@ -173,7 +173,8 @@
       "listen_ok": "✔ The app is listening on port {port} inside the container",
       "listen_loopback": "⚠ The app listens on port {port}, but only on 127.0.0.1 — nothing outside the container can connect. Listen on 0.0.0.0.",
       "listen_none": "⚠ After start the app is not listening on port {port} yet — if the site doesn't respond, check the container port and logs.",
-      "listen_moved": "⚠ Container port {port} is wrong — the app listens on: {ports}. Switching to {real} and saving it in the settings."
+      "listen_moved": "⚠ Container port {port} is wrong — the app listens on: {ports}. Switching to {real} and saving it in the settings.",
+      "image_kept": "Keeping the image the container already ran on: {image}"
     },
     "bad_code": "wrong pairing code",
     "bad_key": "invalid key",
@@ -186,7 +187,10 @@
       "no_service": "no service {name} in the compose file",
       "no_services": "the compose file needs a services section",
       "removed": "Stack {name} removed",
-      "var_newline": "variable {key} can't contain newlines"
+      "var_newline": "variable {key} can't contain newlines",
+      "taken": "The node already has a plain stack named “{name}”. Turn it into an app (Node → Stacks) or pick a different identifier.",
+      "volume_removed": "Removed volume {name}",
+      "volume_kept": "Volume {name} was kept: {error}"
     },
     "container_started": "✔ Started {name} ({id})",
     "endpoint_missing": "endpoint {endpoint} doesn't exist or the CT isn't running",
@@ -402,6 +406,32 @@
       "not_proxmox": "This server is not Proxmox (no /etc/pve)",
       "scan_failed": "Could not read the list from Proxmox: {error}",
       "action_failed": "{command} failed: {error}"
+    },
+    "bad_port": "The port must be between 1 and 65535",
+    "limits": {
+      "memory": "memory",
+      "swap": "swap",
+      "cpu": "CPU",
+      "pids": "process count",
+      "cpuset": "CPU pinning",
+      "io": "disk I/O",
+      "skipped": "⚠ This server can't limit: {what}. The app runs without that limit; the value stays in its settings and applies again on a server that supports it.",
+      "retry": "The server rejected a limit ({what}) — starting again without it",
+      "fewer_cores": "⚠ The CPU limit {wanted} is higher than this server's core count — using {cores}",
+      "redeploy": "This server doesn't support a limit ({what}) this container was created with. Redeploy the app and it will start without it."
+    },
+    "host": {
+      "apparmor": "The server blocks container startup (AppArmor inside an LXC container). Update the Proxmox host (packages pve-container and lxc-pve) and restart this LXC container, or contact the provider on hosted machines.",
+      "iptables": "The server is missing iptables modules (the nat table), which Docker needs to publish ports. On OpenVZ and similar hosting the provider has to enable them.",
+      "arch": "This image has no build for this server's processor ({arch}). Pick another tag or image that has one, or run the app on a different node.",
+      "cgroup": "Resource groups (cgroup v2) on this server are in a bad state. A server restart usually helps; in LXC, enable the nesting option.",
+      "keyring": "The server's kernel key quota is too small. Set kernel.keys.maxkeys=2000 and kernel.keys.maxbytes=2000000 (sysctl) on the host, or ask the provider.",
+      "nesting": "This server is a container that isn't allowed to run containers inside. In Proxmox enable nesting=1 and keyctl=1 for it, or ask the provider.",
+      "veth": "The server's kernel can't create a container network (missing veth module). Reboot after a kernel update; if that doesn't help, contact the provider.",
+      "storage": "This server's disk doesn't support overlay2. Set another storage-driver in /etc/docker/daemon.json (e.g. fuse-overlayfs, or vfs as a last resort) and restart Docker."
+    },
+    "stackify": {
+      "local_image": "The image of service {name} ({image}) was built on this server, so another one can't pull it. Build it from a repository before moving the app."
     }
   },
   "srv": {

@@ -44,7 +44,7 @@
       </thead>
       <tbody>
       {% for p in ports_data.used or [] %}
-        <tr x-show="(!q || '{{ p.port }} {{ p.owner }} {{ p.kind }}'.toLowerCase().includes(q.toLowerCase())) && (!proto || '{{ p.protocol }}' === proto)">
+        <tr x-show="(!q || {{ (p.port ~ ' ' ~ p.owner ~ ' ' ~ p.kind) | jsonattr }}.toLowerCase().includes(q.toLowerCase())) && (!proto || '{{ p.protocol }}' === proto)">
           <td class="mono bold" style="font-size: 1.05rem; color: var(--violet-2)">{{ p.port }}</td>
           <td><span class="badge {{ 'info' if p.protocol == 'tcp' else 'warn' }}">{{ p.protocol | upper }}</span></td>
           <td class="name">

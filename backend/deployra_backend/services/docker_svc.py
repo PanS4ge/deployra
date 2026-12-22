@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from deployra_common import container_profiles
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import ContainerSpec, NetworkSpec, VolumeSpec
+
+from . import limits
 
 SYSTEM_LABEL = "deployra.system"
 APP_LABEL = "deployra.app"
@@ -74,7 +76,14 @@ def inspect_container(client: Any, cid: str) -> dict:
 def container_action(client: Any, cid: str, action: str) -> None:
     if action not in CONTAINER_ACTIONS:
         raise ValueError(tr("node.unknown_action", action=action))
-    getattr(client.api, action)(cid)
+    try:
+        getattr(client.api, action)(cid)
+    except Exception as exc:
+        if lost := limits.learn(client, str(exc)):  # kontener powstał z limitem, którego ten serwer nie zna
+            raise ValueError(tr("node.limits.redeploy", what=limits.names(lost))) from exc
+        if hint := limits.explain(str(exc), client):
+            raise ValueError(hint) from exc
+        raise
 
 
 def remove_container(client: Any, cid: str, *, force: bool, volumes: bool) -> None:
@@ -222,9 +231,16 @@ def pull_image(client: Any, job: Job, image: str, auth_config: dict | None = Non
     tag = tag or "latest"
     job.log(tr("node.pulling", image=f"{repo}:{tag}"))
     last: dict[str, str] = {}
-    for event in client.api.pull(repo, tag=tag, stream=True, decode=True, auth_config=auth_config):
+    try:
+        events = client.api.pull(repo, tag=tag, stream=True, decode=True, auth_config=auth_config)
+    except Exception as exc:
+        clear = limits.host_error(exc, client)  # np. brak obrazu dla procesora ARM
+        if clear is exc:
+            raise
+        raise clear from exc
+    for event in events:
         if "error" in event:
-            raise JobFailed(event.get("error") or tr("node.pull_error"))
+            raise limits.host_error(JobFailed(event.get("error") or tr("node.pull_error")), client)
         status, layer = event.get("status", ""), event.get("id", "")
         if not layer:
             job.log(status)
@@ -322,7 +338,8 @@ def remove_network(client: Any, network_id: str) -> None:
     client.api.remove_network(network_id)
 
 
-CONFINED: dict[str, Any] = {"security_opt": ["no-new-privileges:true"], "pids_limit": 1024}
+CONFINED: dict[str, Any] = {"security_opt": ["no-new-privileges:true"]}
+CONFINED_PIDS = 1024
 
 
 def ensure_network(client: Any, name: str) -> None:
@@ -333,8 +350,9 @@ def ensure_network(client: Any, name: str) -> None:
 # --- uruchamianie kontenerów -------------------------------------------------
 
 
-def run_container(client: Any, spec: ContainerSpec, start: bool = True) -> str:
-    """Tworzy i uruchamia (chyba że `start=False`) kontener z bezpiecznej specyfikacji. Zwraca id."""
+def run_container(client: Any, spec: ContainerSpec, start: bool = True, log: Callable[[str], None] | None = None) -> str:
+    """Tworzy i uruchamia (chyba że `start=False`) kontener z bezpiecznej specyfikacji. Zwraca id. Limity, których serwer
+    nie obsługuje, pomija `limits.launch`; `log` dostaje wtedy ostrzeżenie."""
     if spec.network and not spec.network.startswith("container:"):
         ensure_network(client, spec.network)
     port_bindings: dict[str, Any] = {}
@@ -346,29 +364,33 @@ def run_container(client: Any, spec: ContainerSpec, start: bool = True) -> str:
             port_bindings[key] = (p.host_ip, p.host) if p.host_ip else p.host
     binds = {v.source: {"bind": v.target, "mode": "ro" if v.read_only else "rw"} for v in spec.volumes}
     restart = None if spec.restart == "no" else {"Name": spec.restart, **({"MaximumRetryCount": 5} if spec.restart == "on-failure" else {})}
-    host_config = client.api.create_host_config(
-        port_bindings=port_bindings or None,
-        binds=binds or None,
-        restart_policy=restart,
-        mem_limit=f"{spec.memory_mb}m" if spec.memory_mb else None,
-        nano_cpus=int(spec.cpus * 1e9) if spec.cpus else None,
-        network_mode=spec.network or None,
-        log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "3"}},
-        **(CONFINED if spec.confined else {}),
-    )
-    container = client.api.create_container(
-        spec.image,
-        command=spec.command,
-        working_dir=spec.working_dir,
-        name=spec.name,
-        environment=spec.env or None,
-        labels=spec.labels or None,
-        ports=[p if proto == "tcp" else (p, proto) for p, proto in exposed] or None,
-        host_config=host_config,
-    )
-    if start:
-        client.api.start(container["Id"])
-    return container["Id"]
+
+    def make(given: dict[str, Any]) -> str:
+        host_config = client.api.create_host_config(
+            port_bindings=port_bindings or None,
+            binds=binds or None,
+            restart_policy=restart,
+            network_mode=spec.network or None,
+            log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "3"}},
+            **(CONFINED if spec.confined else {}),
+            **given,
+        )
+        labels = dict(spec.labels or {})
+        if spec.memory_mb and "mem_limit" not in given:
+            labels[limits.LABEL] = str(spec.memory_mb)
+        return client.api.create_container(
+            spec.image,
+            command=spec.command,
+            working_dir=spec.working_dir,
+            name=spec.name,
+            environment=spec.env or None,
+            labels=labels or None,
+            ports=[p if proto == "tcp" else (p, proto) for p, proto in exposed] or None,
+            host_config=host_config,
+        )["Id"]
+
+    return limits.launch(client, make, memory_mb=spec.memory_mb, cpus=spec.cpus, pids=CONFINED_PIDS if spec.confined else None,
+                         start=start, log=log)  # fmt: skip
 
 
 def find_container(client: Any, name: str) -> dict | None:
@@ -612,17 +634,30 @@ def _helper(client: Any, cid: str, cmd: list[str], timeout: int = 120) -> tuple[
 
 def _image_shell(client: Any, cid: str, image: str, args: list[str]) -> tuple[int, str]:
     """`sh` z obrazu kontenera, bez sieci i z podpiętymi folderami tylko do odczytu. Aplikacja się nie uruchamia."""
-    host_config = client.api.create_host_config(
-        volumes_from=[f"{cid}:ro"], network_mode="none", mem_limit="128m",
-        log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "1"}}, **CONFINED,
-    )  # fmt: skip
-    hid = client.api.create_container(image, command=args, entrypoint=["sh"], user="0", labels={SYSTEM_LABEL: "files"}, host_config=host_config)["Id"]
-    return _run_helper(client, hid, 15)
+    created: list[str] = []
 
+    def make(given: dict[str, Any]) -> str:
+        host_config = client.api.create_host_config(
+            volumes_from=[f"{cid}:ro"], network_mode="none",
+            log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "1"}}, **CONFINED, **given,
+        )  # fmt: skip
+        created[:] = [client.api.create_container(image, command=args, entrypoint=["sh"], user="0", labels={SYSTEM_LABEL: "files"},
+                                                  host_config=host_config)["Id"]]  # fmt: skip
+        return created[0]
 
-def _run_helper(client: Any, hid: str, timeout: int) -> tuple[int, str]:
     try:
-        client.api.start(hid)
+        hid = limits.launch(client, make, memory_mb=128, pids=CONFINED_PIDS)
+    except Exception:
+        for left in created:
+            client.api.remove_container(left, force=True)
+        raise
+    return _run_helper(client, hid, 15, started=True)
+
+
+def _run_helper(client: Any, hid: str, timeout: int, started: bool = False) -> tuple[int, str]:
+    try:
+        if not started:
+            client.api.start(hid)
         code = (client.api.wait(hid, timeout=timeout) or {}).get("StatusCode", 1)
         out = client.api.logs(hid, stdout=True, stderr=True)
     finally:

@@ -138,6 +138,7 @@ class LoginLimiter:
         self.db, self.limit, self.window, self.free, self.scope = db, limit, window, free, scope
         self._hits: dict[str, list[float]] = {}
         self._lock = threading.Lock()
+        self._gate = threading.Lock()  # sprawdzenie limitu i zapis próby razem
 
     def _key(self, kind: str, value: str) -> str:
         return f"{self.scope}:{kind}:{(value or '?').strip().lower()[:150]}"
@@ -162,27 +163,56 @@ class LoginLimiter:
         over = self._count(self._key("acct", account)) - self.free
         return 0.0 if over < 0 else min(self.MAX_DELAY, 0.5 * 2**over)
 
-    def fail(self, ip: str, account: str | None = None) -> None:
-        keys = [self._key("ip", ip)] + ([self._key("acct", account)] if account else [])
+    def attempt(self, ip: str, account: str | None = None, hard: str | None = None) -> list[tuple[str, Any]] | None:
+        """Zapisuje próbę, zanim hasło zostanie sprawdzone, więc wiele równoległych żądań nie przejdzie razem pod limitem.
+        None = limit wyczerpany. `hard`: klucz z twardą granicą niezależną od adresu (kody 2FA jednego konta).
+        Po udanym sprawdzeniu trzeba wywołać `success` (koniec logowania) albo `release` (dalej jest drugi krok)."""
+        with self._gate:
+            if self.blocked(ip) or (hard and self._count(self._key("hard", hard)) >= self.limit):
+                return None
+            return self._add([self._key("ip", ip), *([self._key("acct", account)] if account else []), *([self._key("hard", hard)] if hard else [])])
+
+    def release(self, ticket: list[tuple[str, Any]]) -> None:
+        """Ta próba była poprawna; wcześniejsze błędy zostają policzone."""
+        for key, ref in ticket:
+            if self.db is not None:
+                self.db.delete("login_attempts", ref)
+                continue
+            with self._lock:
+                hits = self._hits.get(key, [])
+                if ref in hits:
+                    hits.remove(ref)
+
+    def success(self, ticket: list[tuple[str, Any]], account: str | None = None, hard: str | None = None) -> None:
+        """Zalogowano do końca: zeruje licznik konta. Licznika adresu nie, inaczej ktoś z własnym kontem zerowałby go sobie
+        między próbami na cudzym."""
+        self.release(ticket)
+        for key in [*([self._key("acct", account)] if account else []), *([self._key("hard", hard)] if hard else [])]:
+            self._drop(key)
+
+    def _add(self, keys: list[str]) -> list[tuple[str, Any]]:
         now_ = time.time()
         if self.db is not None:
-            for key in keys:
-                self.db.insert("login_attempts", akey=key, at=now_)
             self.db.execute("DELETE FROM login_attempts WHERE at < ?", [now_ - 2 * self.window])
-            return
+            return [(key, self.db.insert("login_attempts", akey=key, at=now_)) for key in keys]
         with self._lock:
             for key in keys:
                 self._hits.setdefault(key, []).append(now_)
+        return [(key, now_) for key in keys]
 
-    def reset(self, ip: str, account: str | None = None) -> None:
-        keys = [self._key("ip", ip)] + ([self._key("acct", account)] if account else [])
+    def _drop(self, key: str) -> None:
         if self.db is not None:
-            for key in keys:
-                self.db.execute("DELETE FROM login_attempts WHERE akey = ?", [key])
+            self.db.execute("DELETE FROM login_attempts WHERE akey = ?", [key])
             return
         with self._lock:
-            for key in keys:
-                self._hits.pop(key, None)
+            self._hits.pop(key, None)
+
+    def fail(self, ip: str, account: str | None = None) -> None:
+        self._add([self._key("ip", ip)] + ([self._key("acct", account)] if account else []))
+
+    def reset(self, ip: str, account: str | None = None) -> None:
+        for key in [self._key("ip", ip)] + ([self._key("acct", account)] if account else []):
+            self._drop(key)
 
 
 def client_ip(request: Any, trusted: set[str]) -> str:

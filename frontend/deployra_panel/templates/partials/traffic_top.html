@@ -5,7 +5,7 @@
 <div class="card-body small muted">{{ t("traffic.no_traffic") }}</div>
 {% else %}
 <div class="table-wrap">
-  <table class="table">
+  <table class="table" data-fold="top">
     <thead><tr><th>IP</th><th>{{ t("traffic.country") }}</th><th>ISP</th><th class="right">{{ t("analytics.requests") }}</th><th class="right">{{ t("analytics.transfer") }}</th><th class="right">4xx / 5xx</th><th>{{ t("setup.domains") }}</th><th>{{ t("traffic.last_seen") }}</th><th></th></tr></thead>
     <tbody>
     {% for item in data["items"] %}

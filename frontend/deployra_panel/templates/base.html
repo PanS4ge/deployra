@@ -2,7 +2,10 @@
 <html lang="{{ LANG() }}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b1a">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="apple-touch-icon" href="/static/img/app-180.png">
   <meta name="csrf-token" content="{{ csrf }}">
   <meta name="session-user" content="{{ user.id if user else '' }}">
   <meta name="htmx-config" content='{"defaultSwapStyle":"outerHTML","scrollIntoViewOnBoost":false,"historyCacheSize":0}'>
@@ -73,6 +76,7 @@
       </div>
       <div class="topbar-actions">{% block actions %}{% endblock %}</div>
       {% if not (user and user.scoped) %}
+      <button class="btn ghost icon search-btn" @click="$dispatch('open-palette')" title="{{ t('search.title') }} (Ctrl+K)" aria-label="{{ t('search.title') }}"><i class="bi bi-search"></i></button>
       <div style="position: relative" x-data="{ open: false }">
         <button class="btn ghost icon" @click="open = !open" hx-get="/notifications" hx-target="#notif-list" hx-swap="innerHTML" hx-trigger="click once" aria-label="{{ t('nav.notifications') }}">
           <i class="bi bi-bell"></i>
@@ -108,6 +112,16 @@
     </main>
   </div>
 </div>
+{% if user and not user.scoped %}
+<nav class="tabbar" aria-label="{{ t('nav.menu') }}">
+  <a href="/" class="{{ 'on' if path == '/' }}"><i class="bi bi-grid-1x2"></i><span>{{ t("nav.dashboard") }}</span></a>
+  <a href="/apps" class="{{ 'on' if path.startswith('/apps') }}"><i class="bi bi-rocket-takeoff"></i><span>{{ t("nav.apps") }}</span></a>
+  <a href="/nodes" class="{{ 'on' if path.startswith('/nodes') }}"><i class="bi bi-hdd-network"></i><span>{{ t("nav.nodes") }}</span></a>
+  <button type="button" @click="$dispatch('open-palette')"><i class="bi bi-search"></i><span>{{ t("search.short") }}</span></button>
+  <button type="button" @click.stop="nav = !nav" :class="nav && 'on'"><i class="bi bi-list"></i><span>{{ t("nav.menu") }}</span></button>
+</nav>
+{% include "partials/palette.html" %}
+{% endif %}
 {% endblock %}
 
 <div class="toasts" x-data>

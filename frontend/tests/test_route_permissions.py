@@ -14,6 +14,7 @@ PUBLIC = {
     # logowanie kontami list dostępu na hostach aplikacji: token bramki (X-Deployra-Gw) + CSRF + limity w trasie
     ("GET", "/auth/forward/login"), ("POST", "/auth/forward/login"), ("POST", "/auth/forward/totp"), ("GET", "/auth/forward/logout"),
     ("POST", "/hooks/git/{app_id}"), ("GET", "/hooks/wg/{token}"), ("POST", "/mcp"), ("GET", "/mcp/sse"), ("POST", "/mcp/messages"),
+    ("GET", "/status/{token}"),  # publiczna strona statusu: tylko nazwa, stan i historia wybranych monitorów
     ("GET", "/minecraft/download/DeployraBridge.jar"), ("POST", "/minecraft/bridge/pair"), ("POST", "/minecraft/bridge/poll"),
 }
 
@@ -23,7 +24,7 @@ SELF_CHECKED_PREFIXES = ("/servers/{grant_id}", "/nodes/{node_id}/containers/{ci
 
 # podgląd dla każdego zalogowanego pełnego konta (konta „tylko przypisane” zatrzymuje middleware); bez sekretów
 VIEW_ANY_ACCOUNT = {
-    ("GET", "/"), ("GET", "/dashboard/nodes"), ("GET", "/dashboard/tunnel"), ("GET", "/notifications"),
+    ("GET", "/"), ("GET", "/search"), ("GET", "/dashboard/nodes"), ("GET", "/dashboard/tunnel"), ("GET", "/notifications"),
     ("GET", "/analytics/spark"), ("GET", "/analytics/sparks"), ("GET", "/analytics/chart"), ("GET", "/analytics/domains"),
     ("GET", "/security"), ("POST", "/security/snooze"),
     ("GET", "/jobs"), ("GET", "/jobs/table"), ("GET", "/jobs/{job_id}"), ("GET", "/jobs/{job_id}/stream"),

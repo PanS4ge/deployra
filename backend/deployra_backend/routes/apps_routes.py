@@ -18,7 +18,7 @@ from deployra_common.server import receive_verified_upload
 from ..context import Context, get_ctx
 from deployra_common.runtimes import KEEP_DIRS
 
-from ..services import adopt, apps, compose, inplace, sftp_users, stack_uploads, static_sites, transfer, vpn
+from ..services import adopt, apps, compose, inplace, sftp_users, stack_uploads, stackify, static_sites, transfer, vpn
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -49,6 +49,23 @@ def stack(name: str, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict
         raise HTTPException(404, tr("node.stack_unmanaged")) from None
 
 
+@router.get("/stacks/{name}/plan")
+def stack_plan(name: str, fresh: bool = False, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
+    """Wszystko, czego potrzeba, by zamienić stack na aplikację; `rebuilt` = pliku nie mieliśmy, powstał z kontenerów."""
+    client, root, _ = _stack_target(ctx, ep)
+    compose.check_name(name)
+    found = stackify.stack(client, name)
+    try:
+        if fresh and found["compose"]:  # aplikacja dostanie inną nazwę, więc wolumeny trzeba wpisać po ich prawdziwych nazwach
+            raise FileNotFoundError(name)
+        stored = compose.read_stack(root, name)
+        return {**found, "name": name, "compose": stored["compose"], "env": stored["env"], "notes": [], "rebuilt": False}
+    except FileNotFoundError:
+        if not found["compose"]:
+            raise HTTPException(404, tr("node.stack_unmanaged")) from None
+        return {**found, "name": name, "env": {}, "rebuilt": True}
+
+
 @router.put("/stacks/{name}")
 async def save_stack(name: str, spec: StackSpec, pull: bool = False, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
     compose.check_name(name)
@@ -57,7 +74,7 @@ async def save_stack(name: str, spec: StackSpec, pull: bool = False, ep: str = "
 
     def work(job):
         compose.write_stack(root, name, spec.compose, spec.env)
-        compose.up(job, root, name, pull=pull, env=env)
+        compose.up(job, root, name, pull=pull, env=env, client=ctx.docker_for(ep))
 
     return job_response(ctx.jobs.start("stack", tr("node.job.stack_deploy", name=name), work))
 
@@ -194,6 +211,21 @@ async def adopt_container(slug: str, body: AdoptRequest, ctx: Context = Depends(
     return job_response(ctx.jobs.start("deploy", title, lambda job: adopt.adopt(ctx, job, body.container, body.spec)))
 
 
+class AdoptStackRequest(BaseModel):
+    stack: str
+    spec: AppSpec
+
+
+@router.post("/apps/{slug}/adopt-stack")
+async def adopt_stack(slug: str, body: AdoptStackRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    check_slug(slug)
+    compose.check_name(body.stack)
+    if body.spec.slug != slug or body.spec.source.kind != "compose" or slug == body.stack:
+        raise HTTPException(400, tr("node.adopt.bad_spec"))
+    title = tr("node.job.adopt", name=slug)
+    return job_response(ctx.jobs.start("deploy", title, lambda job: adopt.adopt_stack(ctx, job, body.stack, body.spec)))
+
+
 class InplaceRequest(BaseModel):
     image: str
     verify: bool = False  # po starcie aplikacja musi odpowiedzieć przez HTTP (< 500) na porcie hosta
@@ -318,7 +350,7 @@ def list_sftp(ctx: Context = Depends(get_ctx)) -> dict:
 @router.post("/sftp/config")
 async def update_sftp_config(body: SftpPortConfig, ctx: Context = Depends(get_ctx)) -> dict:
     if not (1 <= body.port <= 65535):
-        raise HTTPException(400, "Port musi być z zakresu 1-65535")
+        raise HTTPException(400, tr("node.bad_port"))
     ctx.state.update(sftp_port=body.port)
     if ctx.sftp:
         await ctx.sftp.stop()
@@ -336,7 +368,7 @@ class WgPortConfig(BaseModel):
 @router.post("/wg/config")
 async def update_wg_config(body: WgPortConfig, ctx: Context = Depends(get_ctx)) -> dict:
     if not (1 <= body.port <= 65535):
-        raise HTTPException(400, "Port musi być z zakresu 1-65535")
+        raise HTTPException(400, tr("node.bad_port"))
     ctx.state.update(wg_port=body.port)
     wg_conf = ctx.state.get("wg")
     if wg_conf and isinstance(wg_conf, dict):

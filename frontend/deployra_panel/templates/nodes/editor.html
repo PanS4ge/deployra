@@ -43,8 +43,8 @@
         <table class="table" style="margin: 0">
           <tbody>
             {% for item in dir_items %}
-            <tr x-show="!fileFilter || '{{ item.name | lower }}'.includes(fileFilter.toLowerCase())"
-                style="cursor: pointer" @click="selectFile('{{ item.path }}')">
+            <tr x-show="!fileFilter || {{ item.name | lower | jsonattr }}.includes(fileFilter.toLowerCase())"
+                style="cursor: pointer" @click="selectFile({{ item.path | jsonattr }})">
               <td style="width: 32px">
                 <i class="bi {{ 'bi-folder-fill' if item.is_dir else 'bi-file-earmark-code' }}" style="color: var(--violet-2)"></i>
               </td>
@@ -159,17 +159,18 @@
         </div>
 
         <div class="visual-editor-preview-frame-wrap">
+          {# bez allow-same-origin: skrypty podglądanej strony są z kontenera i nie mogą działać jako panel #}
           <template x-if="isHtml">
-            <iframe x-ref="previewFrame" class="visual-editor-preview-frame" sandbox="allow-same-origin allow-scripts allow-forms"></iframe>
+            <iframe x-ref="previewFrame" class="visual-editor-preview-frame" sandbox="allow-scripts allow-forms"></iframe>
           </template>
 
           <template x-if="isMarkdown">
-            <div class="card-body" style="background: var(--surface-solid); width: 100%; height: 100%; overflow: auto; border-radius: var(--radius-sm)" x-html="content"></div>
+            <div class="card-body" style="background: var(--surface-solid); width: 100%; height: 100%; overflow: auto; border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere" x-text="content"></div>
           </template>
 
           <template x-if="isImage">
             <div style="display: flex; align-items: center; justify-content: center; width: 100%; height: 100%">
-              <img :src="'/nodes/{{ node.id }}/containers/{{ cid }}/files/download?path=' + encodeURIComponent(filePath) + '{{ epa }}'"
+              <img :src="{{ ('/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/files/download?path=') | jsonattr }} + encodeURIComponent(filePath) + {{ epa | replace('?', '&') | jsonattr }}"
                    style="max-width: 90%; max-height: 90%; border-radius: var(--radius-sm); box-shadow: var(--shadow)">
             </div>
           </template>
@@ -213,8 +214,8 @@
           <table class="table" style="margin: 0">
             <tbody>
               {% for item in dir_items %}
-              <tr x-show="!fileFilter || '{{ item.name | lower }}'.includes(fileFilter.toLowerCase())"
-                  style="cursor: pointer" @click="selectFile('{{ item.path }}')">
+              <tr x-show="!fileFilter || {{ item.name | lower | jsonattr }}.includes(fileFilter.toLowerCase())"
+                  style="cursor: pointer" @click="selectFile({{ item.path | jsonattr }})">
                 <td style="width: 32px">
                   <i class="bi {{ 'bi-folder-fill' if item.is_dir else 'bi-file-earmark-code' }}" style="color: var(--violet-2)"></i>
                 </td>

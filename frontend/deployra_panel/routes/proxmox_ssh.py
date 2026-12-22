@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from typing import Any
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, Form, Request, WebSocket
@@ -14,10 +14,10 @@ from loguru import logger
 from deployra_common.client import RemoteError
 
 from ..context import Panel, get_panel
-from ..deps import node_or_404, require
+from ..deps import node_or_404, require, same_origin, ws_session, ws_still_allowed
 from ..i18n import t
 from ..permissions import Permission, has
-from ..security import SESSION_COOKIE, Sessions
+from ..security import Sessions, client_ip
 from ..services import deploy, node_ssh
 from ..web import redirect, render, toast
 from .terminal import bridge
@@ -96,12 +96,11 @@ def terminal_page(request: Request, node: dict = Depends(node_or_404), user: dic
 async def terminal_ws(websocket: WebSocket, node_id: int, cols: int = 120, rows: int = 32) -> None:
     """Powłoka roota na Proxmoxie: te same warunki co WebSSH (uprawnienie, Origin, świeże potwierdzenie hasłem i 2FA)."""
     panel: Panel = websocket.app.state.panel
-    session = await run_in_threadpool(panel.sessions.load, websocket.cookies.get(SESSION_COOKIE))
+    session = await ws_session(websocket, panel)
     if not session or not has(session, SSH) or session.get("scoped"):
         await websocket.close(code=4401)
         return
-    origin = websocket.headers.get("origin")
-    if origin and urlparse(origin).netloc != websocket.headers.get("host"):
+    if not same_origin(websocket):
         await websocket.close(code=4403)
         return
     if not Sessions.reauth_fresh(session, node_ssh.REAUTH_SECONDS):
@@ -114,10 +113,11 @@ async def terminal_ws(websocket: WebSocket, node_id: int, cols: int = 120, rows:
     await websocket.accept()
     from ..services import audit
 
-    entry = {"user": session, "ip": websocket.client.host if websocket.client else "", "target": f"{node['name']}/proxmox"}
+    entry = {"user": session, "ip": client_ip(websocket, panel.trusted_proxies()), "target": f"{node['name']}/proxmox"}
     await run_in_threadpool(audit.record, panel, "ssh_open", **entry)
     started = time.time()
     try:
-        await bridge(websocket, panel.node_client(node), "/api/proxmox/ssh/terminal?" + urlencode({"cols": max(cols, 10), "rows": max(rows, 2)}))
+        await bridge(websocket, panel.node_client(node), "/api/proxmox/ssh/terminal?" + urlencode({"cols": max(cols, 10), "rows": max(rows, 2)}),
+                     lambda: ws_still_allowed(websocket, panel, lambda s: has(s, SSH) and not s.get("scoped")))  # fmt: skip
     finally:
         await run_in_threadpool(audit.record, panel, "ssh_close", **entry, seconds=int(time.time() - started))

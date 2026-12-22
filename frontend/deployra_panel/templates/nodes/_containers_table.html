@@ -9,11 +9,16 @@
     <tr x-show="!q || {{ (c.name ~ ' ' ~ c.image ~ ' ' ~ (c.stack or '') ~ ' ' ~ (c.app or '')) | lower | tojson | forceescape }}.includes(q.toLowerCase())">
       <td>
         <a class="name" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}{{ epa }}">{{ c.name }}</a>
-        <div class="row" style="gap: 4px; margin-top: 2px">
+        <div class="row" style="gap: 4px; margin-top: 2px; flex-wrap: wrap">
           {% if c.app %}<span class="badge violet"><i class="bi bi-rocket-takeoff"></i> {{ c.app }}</span>{% endif %}
           {% if c.stack %}<span class="badge info"><i class="bi bi-layers"></i> {{ c.stack }}</span>{% endif %}
           {% if c.system %}<span class="badge"><i class="bi bi-gear"></i> deployra</span>{% endif %}
           {% if c.profile and c.profile.kind != 'generic' %}<span class="badge" style="background: rgba(139, 92, 246, 0.12); color: {{ c.profile.color }}"><i class="bi {{ c.profile.icon }}"></i> {{ c.profile.title }}</span>{% endif %}
+          {% if ep == "local" and not c.app and not c.stack and not c.system and has(user, P.ALLOW_DEPLOYMENT) %}
+          <a class="badge convert" title="{{ t('convert.button') }}" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/adopt"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.short") }}</a>
+          {% elif c.stack and not c.app and not c.system and c.stack not in app_slugs and has(user, P.ALLOW_DEPLOYMENT) %}
+          <a class="badge convert" title="{{ t('convert.button_stack') }}" href="/nodes/{{ node.id }}/stacks/{{ c.stack | urlencode }}/convert{{ epa }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.short") }}</a>
+          {% endif %}
         </div>
       </td>
       <td class="mono small trunc" style="max-width: 260px" title="{{ c.image }}">{{ c.image }}</td>
@@ -48,9 +53,6 @@
             <button class="btn icon sm ghost" title="{{ t('containers.start') }}" hx-post="/nodes/{{ node.id }}/containers/{{ c.id }}/action/start{{ epa }}" hx-swap="none"><span class="spin"></span><i class="bi bi-play-fill"></i></button>
             <button class="btn icon sm ghost danger" title="{{ t('containers.kill') }}" hx-post="/nodes/{{ node.id }}/containers/{{ c.id }}/action/kill{{ epa }}" hx-swap="none" hx-confirm="{{ t('containers.kill_confirm', name=c.name) }}"><span class="spin"></span><i class="bi bi-slash-circle"></i></button>
             {% endif %}
-          {% endif %}
-          {% if ep == "local" and not c.app and not c.stack and not c.system and has(user, P.ALLOW_DEPLOYMENT) %}
-          <a class="btn icon sm ghost" title="{{ t('adopt.button') }}" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/adopt"><i class="bi bi-box-arrow-in-down-right"></i></a>
           {% endif %}
           {% if has(user, P.ALLOW_PROXY) and c.ports %}
           {% set hp = (c.ports | selectattr('host') | map(attribute='host') | first) or (c.ports | map(attribute='container') | first) %}

@@ -4,54 +4,53 @@
 {% if plan.problems %}
 <div class="callout err"><i class="bi bi-x-octagon"></i><div>{{ plan.problems[0] }}</div></div>
 {% else %}
+{% set extras = plan.extras or [] %}
+{% set known = plan.ports | selectattr("host") | list or (plan.ports if not extras else []) %}
 <form class="stack" hx-post="/nodes/{{ node.id }}/containers/{{ cid }}/adopt" hx-swap="none"
-      x-data="{ name: {{ plan.name | tojson | forceescape }}, slug: {{ slug | tojson | forceescape }}, base: {{ base_domain | tojson | forceescape }} }">
+      x-data="{ name: {{ plan.name | tojson | forceescape }}, slug: {{ slug | tojson | forceescape }}, mode: '{{ 'compose' if extras else 'image' }}',
+                port: '{{ known[0].container if known else ('none' if can_skip else 'other') }}' }">
+  <div class="callout"><i class="bi bi-rocket-takeoff"></i><div class="small">{{ t("convert.intro") }}</div></div>
   <div class="grid grid-2">
     <div class="card">
+      <div class="card-head"><h3><i class="bi bi-rocket-takeoff"></i> {{ t("adopt.as_app") }}</h3></div>
+      <div class="card-body form-grid">
+        <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" x-model="name" maxlength="60" required></div>
+        <div class="field"><label>{{ t("apps.slug") }}</label><input class="input mono" name="slug" x-model="slug" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="40" required></div>
+        {% include "apps/_convert_port.html" %}
+        {% if plan.compose %}
+        <div class="field full"><label>{{ t("convert.mode") }}</label>
+          <select class="select" name="mode" x-model="mode">
+            <option value="image">{{ t("convert.mode_image") }}</option>
+            <option value="compose">{{ t("convert.mode_compose") }}</option>
+          </select>
+          <div class="hint" x-show="mode === 'compose'" x-cloak>{{ t("convert.mode_compose_hint") }}</div>
+          {% if extras %}<div class="hint" x-show="mode === 'image'" x-cloak style="color: var(--warn)">{{ t("convert.lost", what=extras | join(", ")) }}</div>{% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="card">
       <div class="card-head"><h3><i class="bi bi-box"></i> {{ t("adopt.carried") }}</h3></div>
-      <div class="card-body">
+      <div class="card-body stack">
         <dl class="kv small">
           <dt>{{ t("containers.image") }}</dt><dd class="mono">{{ plan.image }}</dd>
           {% if plan.command %}<dt>{{ t("apps.start_command") }}</dt><dd class="mono">{{ plan.command | shjoin }}</dd>{% endif %}
           <dt>{{ t("apps.variables") }}</dt><dd>{% for k in plan.env %}<span class="badge mono">{{ k }}</span> {% else %}—{% endfor %}</dd>
           <dt>{{ t("nodes.tab_volumes") }}</dt><dd class="mono">{% for v in plan.volumes %}{{ v.source }} → {{ v.target }}{{ " (ro)" if v.read_only }}<br>{% else %}—{% endfor %}</dd>
           <dt>{{ t("apps.limits") }}</dt><dd>{{ (plan.memory_mb ~ " MB") if plan.memory_mb else t("apps.ram_unlimited") }} · {{ (plan.cpus ~ " CPU") if plan.cpus else t("apps.cpu_unlimited") }}</dd>
+          {% if extras %}<dt>{{ t("convert.extras") }}</dt><dd>{% for e in extras %}<span class="badge mono">{{ e }}</span> {% endfor %}</dd>{% endif %}
         </dl>
         {% set other = plan.networks | reject("in", ["bridge", "deployra", "host"]) | list %}
-        {% if other %}<div class="callout warn" style="margin-top: 10px"><i class="bi bi-diagram-2"></i><div class="small">{{ t("adopt.networks", networks=other | join(", ")) }}</div></div>{% endif %}
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3><i class="bi bi-rocket-takeoff"></i> {{ t("adopt.as_app") }}</h3></div>
-      <div class="card-body form-grid">
-        <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" x-model="name" maxlength="60" required></div>
-        <div class="field"><label>{{ t("apps.slug") }}</label><input class="input mono" name="slug" x-model="slug" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="40" required></div>
-        <div class="field full"><label>{{ t("apps.listen_port") }}</label>
-          {% if plan.ports %}
-          <select class="select" name="port">{% for p in plan.ports %}<option value="{{ p.container }}">{{ p.container }}{% if p.host %} ({{ t("adopt.host_port", port=p.host) }}){% endif %}</option>{% endfor %}</select>
-          {% else %}<div class="small" style="color: var(--warn)">{{ t("adopt.no_port") }}</div>{% endif %}
-        </div>
+        {% if other %}<div class="callout warn" x-show="mode === 'image'"><i class="bi bi-diagram-2"></i><div class="small">{{ t("adopt.networks", networks=other | join(", ")) }}</div></div>{% endif %}
+        {% for note in plan.notes or [] %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ note }}</div></div>{% endfor %}
       </div>
     </div>
   </div>
-
-  <div class="card">
-    <div class="card-head"><h3><i class="bi bi-globe2"></i> {{ t("apps.domain_https") }}</h3></div>
-    <div class="card-body stack">
-      {% if not has_gateway %}<div class="callout warn"><i class="bi bi-diagram-3"></i><div class="small">{{ t("apps.no_gateway") }}</div></div>{% endif %}
-      <textarea class="textarea" name="domains" style="min-height: 60px" placeholder="{{ slug }}.{{ base_domain or 'example.com' }}"></textarea>
-      <div class="row" style="gap: 22px">
-        <label class="check"><input type="checkbox" name="https" value="1" checked><span class="sw"></span><span>{{ t("apps.https_le") }}</span></label>
-        <label class="check"><input type="checkbox" name="force_ssl" value="1" checked><span class="sw"></span><span>{{ t("apps.force_https") }}</span></label>
-        <label class="check"><input type="checkbox" name="dns" value="1" {% if has_cf %}checked{% else %}disabled{% endif %}><span class="sw"></span><span>{{ t("apps.dns_record") }}</span></label>
-      </div>
-    </div>
-  </div>
-
+  {% include "apps/_convert_domain.html" %}
   <div class="callout"><i class="bi bi-shield-check"></i><div class="small">{{ t("adopt.safety", name=plan.name) }}</div></div>
   <div class="row" style="justify-content: flex-end">
     <a class="btn ghost" href="/nodes/{{ node.id }}/containers">{{ t("common.cancel") }}</a>
-    <button class="btn primary" {{ "disabled" if not plan.ports }}><span class="spin"></span><i class="bi bi-box-arrow-in-down-right"></i> {{ t("adopt.button") }}</button>
+    <button class="btn primary"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("convert.button") }}</button>
   </div>
 </form>
 {% endif %}

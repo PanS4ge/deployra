@@ -9,8 +9,9 @@ from ..db import now
 from ..deps import current_user, node_or_404, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import uptime
+from ..services import status_page, uptime
 from ..web import redirect, render, toast
+from .minecraft import panel_url
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
@@ -24,9 +25,9 @@ def _monitor(monitor_id: int, panel: Panel = Depends(get_panel)) -> dict:
 
 @router.get("/uptime")
 def uptime_page(request: Request, panel: Panel = Depends(get_panel)):
-    items = uptime.all_stats(panel)
+    items, conf = uptime.all_stats(panel), status_page.config(panel)
     template = "partials/uptime_list.html" if request.headers.get("HX-Target") == "uptime-list" else "uptime.html"
-    return render(request, template, title="Uptime", items=items)
+    return render(request, template, title="Uptime", items=items, status_conf=conf, status_url=f"{panel_url(request, panel)}/status/{conf['token']}")
 
 
 @router.post("/uptime/url")
@@ -44,7 +45,7 @@ def add_url(request: Request, name: str = Form(...), url: str = Form(...), keywo
 def toggle(request: Request, monitor: dict = Depends(_monitor), panel: Panel = Depends(get_panel),
            user: dict = Depends(require(Permission.ALLOW_SETTINGS))):  # fmt: skip
     panel.db.update("monitors", monitor["id"], enabled=0 if monitor["enabled"] else 1, status="unknown")
-    return redirect(request, "/uptime", "Wstrzymano monitor" if monitor["enabled"] else "Wznowiono monitor")
+    return redirect(request, "/uptime", t("uptime.paused" if monitor["enabled"] else "uptime.resumed"))
 
 
 @router.post("/uptime/{monitor_id}/interval")

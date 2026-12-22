@@ -86,7 +86,13 @@ def app_volumes(ctx: Any, slug: str, spec: AppSpec) -> tuple[list[dict[str, Any]
     """(wolumeny Dockera do przeniesienia, pominięte ścieżki hosta)."""
     if spec.source.kind == "compose":
         found = ctx.docker.api.volumes(filters={"label": f"com.docker.compose.project={slug}"}).get("Volumes") or []
-        return [{"name": v["Name"], "labels": v.get("Labels") or {}} for v in found], []
+        volumes = {v["Name"]: v.get("Labels") or {} for v in found}
+        # stack zamieniony na aplikację może używać też wolumenów spoza projektu (utworzonych ręcznie, anonimowych)
+        for c in ctx.docker.api.containers(all=True, filters={"label": f"com.docker.compose.project={slug}"}):
+            for mount in (c.get("Mounts") or []) if (c.get("Labels") or {}).get("com.docker.compose.project") == slug else []:
+                if mount.get("Type") == "volume" and mount.get("Name"):
+                    volumes.setdefault(mount["Name"], {})
+        return [{"name": name, "labels": labels} for name, labels in volumes.items()], []
     named = [v.source for v in spec.volumes if not v.source.startswith("/")]
     skipped = [v.source for v in spec.volumes if v.source.startswith("/")]
     return [{"name": name, "labels": {}} for name in dict.fromkeys(named)], skipped

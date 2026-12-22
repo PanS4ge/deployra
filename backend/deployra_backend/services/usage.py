@@ -15,9 +15,9 @@ from typing import Any
 from deployra_common.i18n import tr
 
 from .. import __version__
-from . import docker_svc, netns, stack_files
+from . import docker_svc, limits, netns, stack_files
 
-ONEOFF = ("install", "transfer")
+ONEOFF = ("install", "transfer", "probe")
 DOCKER_WAIT = 11.0  # s — panel czeka na całą odpowiedź 15 s; Docker, który milczy dłużej, jest zacięty
 
 
@@ -30,15 +30,27 @@ def _memory(stats: dict) -> int:
     return max(usage - int(cache), 0)
 
 
+def _memory_of(client: Any, cid: str, stats: dict) -> int | None:
+    """Pamięć kontenera; na serwerze bez kontroli pamięci (statystyki są puste) suma RSS jego procesów z `docker top`."""
+    if (stats.get("memory_stats") or {}).get("usage"):
+        return _memory(stats)
+    try:
+        table = client.api.top(cid, "-eo pid,rss")
+        column = [title.upper() for title in table["Titles"]].index("RSS")
+        return sum(int(row[column]) for row in table["Processes"] or []) * 1024
+    except Exception:  # noqa: BLE001 — obraz albo host bez `ps`: nie wiemy, więc nie udajemy zera
+        return None
+
+
 def containers_memory(client: Any) -> int:
     """Pamięć wszystkich działających kontenerów — przybliżenie zajętego RAM-u hosta, gdy węzeł nie widzi meminfo LXC."""
     running = client.api.containers()
 
     def one(summary: dict) -> int:
         try:
-            return _memory(client.api.stats(summary["Id"], stream=False, one_shot=True))
+            return _memory_of(client, summary["Id"], client.api.stats(summary["Id"], stream=False, one_shot=True)) or 0
         except TypeError:
-            return _memory(client.api.stats(summary["Id"], stream=False))
+            return _memory_of(client, summary["Id"], client.api.stats(summary["Id"], stream=False)) or 0
         except Exception:  # noqa: BLE001
             return 0
 
@@ -123,7 +135,7 @@ class UsageSampler:
             if summary.get("State") == "running":
                 try:
                     stats = self._stats(client, summary["Id"])
-                    entry.update(cpu=self._cpu(summary["Id"], stats), mem=_memory(stats))
+                    entry.update(cpu=self._cpu(summary["Id"], stats), mem=_memory_of(client, summary["Id"], stats))
                 except Exception:  # noqa: BLE001 — kontener mógł właśnie zniknąć
                     pass
             if slug:
@@ -132,8 +144,11 @@ class UsageSampler:
                 except Exception:  # noqa: BLE001
                     info = {}
                 state = info.get("State") or {}
+                enforced = (info.get("HostConfig") or {}).get("Memory") or None
+                wanted = str(labels.get(limits.LABEL) or "")  # limit z ustawień, którego serwer nie umie wymusić
                 entry.update(
-                    limit=(info.get("HostConfig") or {}).get("Memory") or None,
+                    limit=enforced or (int(wanted) * 1024 * 1024 if wanted.isdigit() else None),
+                    soft=bool(wanted.isdigit() and not enforced),
                     restarts=int(info.get("RestartCount") or 0),
                     oom_at=state.get("FinishedAt") if state.get("OOMKilled") else None,
                     started_at=state.get("StartedAt"),
@@ -175,7 +190,14 @@ def set_memory(ctx: Any, name: str, limit_mb: int | None) -> int | None:
             used = _memory(client.api.stats(info["Id"], stream=False))
         if limit < used * 1.1:
             raise ValueError(tr("node.memory.in_use", name=name, used=used // 1048576))
-    client.api.update_container(info["Id"], mem_limit=limit, memswap_limit=limit * 2)
+    if "memory" in limits.missing(client):
+        raise ValueError(tr("node.memory.unsupported"))
+    try:
+        client.api.update_container(info["Id"], mem_limit=limit, memswap_limit=limit * 2)
+    except Exception as exc:
+        if limits.learn(client, str(exc)) & {"memory", "swap"}:
+            raise ValueError(tr("node.memory.unsupported")) from exc
+        raise
     real = int((client.api.inspect_container(info["Id"]).get("HostConfig") or {}).get("Memory") or 0)
     if real != limit:  # np. LXC bez kontroli pamięci: Docker przyjmuje zmianę i ją pomija
         raise ValueError(tr("node.memory.unsupported"))
@@ -189,13 +211,14 @@ def aggregate(containers: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if not c.get("app"):
             continue
         a = apps.setdefault(c["app"], {"cpu": 0.0, "mem": 0, "limit": 0, "restarts": 0, "oom_at": None, "running": 0, "containers": 0,
-                                       "unlimited": False})
+                                       "unlimited": False, "soft": False})
         a["containers"] += 1
         a["running"] += int(c.get("state") == "running")
         a["cpu"] = round(a["cpu"] + (c.get("cpu") or 0), 1)
         a["mem"] += c.get("mem") or 0
         a["limit"] += c.get("limit") or 0
         a["unlimited"] |= not c.get("limit")
+        a["soft"] |= bool(c.get("soft"))
         a["restarts"] += c.get("restarts") or 0
         if c.get("oom_at") and (not a["oom_at"] or c["oom_at"] > a["oom_at"]):
             a["oom_at"] = c["oom_at"]

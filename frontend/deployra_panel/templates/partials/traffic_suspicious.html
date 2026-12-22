@@ -5,7 +5,7 @@
 <div class="card-body row small"><span class="dot ok"></span><span class="muted">{{ t("traffic.all_clear") }}</span></div>
 {% else %}
 <div class="table-wrap">
-  <table class="table">
+  <table class="table" data-fold="suspicious">
     <thead><tr><th>IP</th><th>{{ t("traffic.country") }}</th><th>ISP</th><th>{{ t("traffic.why") }}</th><th class="right">{{ t("traffic.requests_window") }}</th><th></th></tr></thead>
     <tbody>
     {% for item in data["items"] %}

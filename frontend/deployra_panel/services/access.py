@@ -12,10 +12,16 @@ from typing import Any
 
 from ..db import now
 from ..i18n import t
+from ..permissions import Permission, has
 
 POWER, LOGS, CONSOLE, FILES, DEPLOY, ENV = "P", "L", "C", "F", "D", "E"
 ALL = (POWER, LOGS, CONSOLE, FILES, DEPLOY, ENV)
 APP_ONLY = {FILES, DEPLOY, ENV}  # przy samym kontenerze nie ma plików ani wdrożeń
+# uprawnienie panelu, które daje to samo co przypisanie: bez niego nie można go nikomu nadać (także sobie)
+NEEDS = {
+    POWER: Permission.ALLOW_MODIFY_DOCKERS, LOGS: Permission.ALLOW_SEEKING_CONTAINER, CONSOLE: Permission.ALLOW_CONTAINER_TERMINAL,
+    FILES: Permission.ALLOW_CONTAINER_FILES_WRITE, DEPLOY: Permission.ALLOW_DEPLOYMENT, ENV: Permission.ALLOW_DEPLOYMENT_MODIFICATIONS,
+}  # fmt: skip
 NAMES = {POWER: "power", LOGS: "logs", CONSOLE: "console", FILES: "files", DEPLOY: "deploy", ENV: "env"}
 SCOPED_PREFIXES = ("/servers", "/logout", "/language", "/login", "/static/", "/healthz", "/auth/forward", "/account", "/session/token")
 SCOPED_EXACT = {"/apps/docker-search"}  # podpowiedzi z publicznego Docker Huba w kreatorze; nic z panelu
@@ -91,6 +97,13 @@ def main_container(slug: str, spec: Any) -> str:
     service = spec.source.expose_service or next(iter(services), "app")
     custom = (services.get(service) or {}).get("container_name") if isinstance(services.get(service), dict) else None
     return str(custom or f"{slug}-{service}-1")
+
+
+def check_grantable(actor: dict[str, Any], perms: str) -> None:
+    """Przypisanie z konsolą albo plikami to dostęp do kontenera: może je dać tylko ktoś, kto sam go ma."""
+    missing = [t(f"servers.perm.{NAMES[p]}") for p in ALL if p in perms and not has(actor, NEEDS[p])]
+    if missing:
+        raise ValueError(t("servers.not_grantable", perms=", ".join(missing)))
 
 
 def add(panel: Any, user_id: int, kind: str, perms: str, app_id: int | None = None, node_id: int | None = None,

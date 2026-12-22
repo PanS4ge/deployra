@@ -36,7 +36,7 @@
       <div class="card-head">
         <h3 class="trunc"><i class="bi bi-file-earmark-code"></i> <span class="mono" x-text="filePath"></span></h3>
         <span class="spacer"></span>
-        {% if not server %}<a class="btn sm ghost" :href="'/nodes/{{ node.id }}/containers/{{ cid }}/editor?path=' + encodeURIComponent(filePath) + '{{ epa }}'" title="{{ t('editor.title') }}"><i class="bi bi-window-split"></i> {{ t("editor.title") }}</a>{% endif %}
+        {% if not server %}<a class="btn sm ghost" :href="{{ ('/nodes/' ~ node.id ~ '/containers/' ~ cid ~ '/editor?path=') | jsonattr }} + encodeURIComponent(filePath) + {{ epa | replace('?', '&') | jsonattr }}" title="{{ t('editor.title') }}"><i class="bi bi-window-split"></i> {{ t("editor.title") }}</a>{% endif %}
         <span class="badge" x-text="sizeText()"></span>
         <button type="button" class="btn icon sm ghost" @click="showEditor = false"><i class="bi bi-x-lg"></i></button>
       </div>

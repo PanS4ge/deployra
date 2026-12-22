@@ -57,7 +57,8 @@
       </template>
     </div>
   </div>
-  <div class="field"><label>{{ t("apps.listen_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="80" :disabled="kind !== 'image'" :required="kind === 'image'"><div class="hint">{{ t("apps.listen_port_hint") }}</div></div>
+  <div class="field"><label>{{ t("apps.listen_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="80" :disabled="kind !== 'image'{{ '' if guest_wizard else ' || bg' }}" :required="kind === 'image'{{ '' if guest_wizard else ' && !bg' }}"><div class="hint">{{ t("apps.listen_port_hint") }}</div></div>
+    {% if not guest_wizard %}<div class="field full"><label class="check"><input type="checkbox" name="background" value="1" x-model="bg" :disabled="kind !== 'image'"><span class="sw"></span><span>{{ t("convert.background") }}</span></label></div>{% endif %}
   <div class="field full"><label>{{ t("apps.start_command") }} <span class="muted small">({{ t("apps.optional") }})</span></label><input class="input mono" name="command" value="{{ src.command | shjoin if src and src.command else '' }}" placeholder="CMD" :disabled="kind !== 'image'"></div>
 </div>
 <div class="stack" x-show="kind === 'compose'">
@@ -65,7 +66,8 @@
 {{ src.compose if src and src.compose else '' }}</textarea></div>
   <div class="form-grid">
     <div class="field"><label>{{ t("apps.expose_service") }}</label><input class="input mono" name="expose_service" value="{{ src.expose_service if src and src.expose_service else '' }}" placeholder="{{ t('apps.first_in_file') }}"></div>
-    <div class="field"><label>{{ t("apps.service_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="80" :disabled="kind !== 'compose'" :required="kind === 'compose'"></div>
+    <div class="field"><label>{{ t("apps.service_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="80" :disabled="kind !== 'compose'{{ '' if guest_wizard else ' || bg' }}" :required="kind === 'compose'{{ '' if guest_wizard else ' && !bg' }}"></div>
+    {% if not guest_wizard %}<div class="field full"><label class="check"><input type="checkbox" name="background" value="1" x-model="bg" :disabled="kind !== 'compose'"><span class="sw"></span><span>{{ t("convert.background") }}</span></label></div>{% endif %}
   </div>
   <div class="hint small muted">{{ t("apps.compose_port_hint") }}</div>
   {% if upload_field and not guest_wizard %}{% set files_off = "kind !== 'compose'" %}{% include "partials/stack_files.html" %}{% endif %}

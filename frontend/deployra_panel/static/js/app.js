@@ -14,6 +14,28 @@
       remove(id) { this.items = this.items.filter((t) => t.id !== id); },
     });
 
+    // szybkie szukanie: strzałki wybierają, Enter otwiera
+    Alpine.data("palette", () => ({
+      open: false, active: 0,
+      items() { return [...this.$root.querySelectorAll(".palette-item")]; },
+      paint() { this.items().forEach((el, i) => { el.classList.toggle("on", i === this.active); if (i === this.active) el.scrollIntoView({ block: "nearest" }); }); },
+      show() {
+        this.open = true; this.active = 0;
+        this.$root.style.removeProperty("display");  // x-show pokazuje dopiero w następnej klatce, a pisać można od razu
+        this.$refs.q.focus(); this.$refs.q.select();
+        htmx.trigger(this.$refs.q, "palette-open");
+      },
+      hotkey(e) {
+        if (e.target.closest && e.target.closest(".xterm")) return;  // w terminalu Ctrl+K kasuje resztę linii
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); this.open ? this.open = false : this.show(); return; }
+        if (e.key === "Escape") { this.open = false; return; }
+        const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
+        if (e.key === "/" && !typing && !this.open && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.show(); }
+      },
+      move(step) { const n = this.items().length; if (n) { this.active = (this.active + step + n) % n; this.paint(); } },
+      go() { const el = this.items()[this.active]; if (el) el.click(); },
+    }));
+
     Alpine.store("confirm", {
       open: false, title: "", text: "", danger: false, math: null, answers: [], resolve: null,
       ask({ title, text, danger = false, math = false }) {
@@ -403,7 +425,22 @@
       if (active && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = active.offsetLeft - tabs.offsetLeft - 16;
     });
   };
-  const mobile = () => { labelTables(); showActiveTab(); };
+  // długie listy (table data-fold) na telefonie: najpierw kilka wierszy, reszta po dotknięciu
+  const FOLD = 6, unfolded = new Set();
+  const foldTables = () => {
+    if (!window.matchMedia("(max-width: 700px)").matches) return;
+    document.querySelectorAll("table[data-fold]").forEach((table) => {
+      const key = location.pathname + "#" + table.dataset.fold, rows = table.tBodies[0] ? table.tBodies[0].rows.length : 0;
+      if (table.classList.contains("folded") || unfolded.has(key) || rows <= FOLD + 2) return;
+      table.classList.add("folded");
+      const more = document.createElement("button");
+      more.type = "button"; more.className = "btn ghost fold-more";
+      more.textContent = I18N.show_all.replace("{count}", rows);
+      more.addEventListener("click", () => { unfolded.add(key); table.classList.remove("folded"); more.remove(); });
+      table.after(more);
+    });
+  };
+  const mobile = () => { labelTables(); foldTables(); showActiveTab(); };
   document.addEventListener("DOMContentLoaded", mobile);
   document.addEventListener("htmx:afterSettle", mobile);
 
