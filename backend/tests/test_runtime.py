@@ -3,7 +3,7 @@ import zipfile
 
 import pytest
 
-from deployra_common.runtimes import ENTRY_RE, RUNTIMES, module_of
+from deployra_common.runtimes import ENTRY_RE, PY_VENV, RUNTIMES, module_of
 from deployra_common.schemas import AppSpec
 
 
@@ -86,6 +86,25 @@ def test_entry_file_picks_the_launched_file(api, ctx):
     result = deploy(api, {"slug": "srv", "source": {"kind": "runtime", "runtime": "node-script", "entry": "server.js"}})
     assert result["job"]["status"] == "ok", result["lines"]
     assert app_container(ctx, "srv")["command"] == ["sh", "-c", "exec node server.js"]
+
+
+@pytest.mark.parametrize("runtime_id", sorted(r.id for r in RUNTIMES.values() if r.group == "Python"))
+def test_own_pip_install_goes_to_the_app_venv(api, ctx, runtime_id):
+    """`pip install x` w ustawieniach ma zostać w aplikacji, a nie zniknąć razem z kontenerem instalacji."""
+    result = deploy(api, {"slug": "bot", "source": {"kind": "runtime", "runtime": runtime_id, "install_command": "pip install requests"}})
+    assert result["job"]["status"] == "ok", result["lines"]
+    install = ctx.docker.api.oneoff_runs[0]
+    prepare, command = install["command"][-1].split("\n")
+    assert prepare == f"{PY_VENV} || exit 1" and command == "pip install requests"
+    for container in (install, app_container(ctx, "bot")):  # `pip` i `python` z venv idą przed systemowymi
+        assert container["env"]["PATH"].startswith("/app/.deployra/venv/bin:")
+    assert any(line.endswith("$ pip install requests") for line in result["lines"])
+
+
+def test_own_install_command_outside_python_is_untouched(api, ctx):
+    spec = {"slug": "bot", "source": {"kind": "runtime", "runtime": "node-script", "install_command": "npm install left-pad"}}
+    assert deploy(api, spec)["job"]["status"] == "ok"
+    assert ctx.docker.api.oneoff_runs[0]["command"] == ["sh", "-c", "npm install left-pad"]
 
 
 def test_worker_has_no_port_and_custom_command(api, ctx):

@@ -242,7 +242,7 @@ class FakeAPI:
             return
         if c["labels"].get("deployra.system") in ("install", "transfer"):  # jednorazowe kontenery kończą się od razu
             c["state"] = "exited"
-            self.oneoff_runs.append({"image": c["image"], "command": c["command"], "binds": (c["host_config"].get("binds") or {})})
+            self.oneoff_runs.append({"image": c["image"], "command": c["command"], "binds": (c["host_config"].get("binds") or {}), "env": c["env"]})
             if self.on_oneoff:
                 self.on_oneoff(c)
             elif c["labels"].get("deployra.system") == "transfer":

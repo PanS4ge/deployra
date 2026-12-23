@@ -131,6 +131,8 @@ def install(ctx: Any, job: Job, spec: AppSpec, client: Any, stage: Path | None =
     image = separate or runtime.run_image()
     if separate:
         ensure_image(client, job, runtime.build_image, refresh=spec.refresh_image)
+    # z kontenera instalacji zostaje tylko katalog aplikacji: bez venv własne `pip install x` trafiłoby do systemu i przepadło
+    script = f"{runtime.install_prepare} || exit 1\n{command}" if spec.source.install_command and runtime.install_prepare else command
     name = f"app-{spec.slug}-install"
     leftover = docker_svc.find_container(client, name)
     if leftover:
@@ -154,7 +156,7 @@ def install(ctx: Any, job: Job, spec: AppSpec, client: Any, stage: Path | None =
         )
         # instalacja dostaje wszystkie zmienne (build i both — jako zmienne budowania, runtime — jak dotąd)
         created[:] = [client.api.create_container(
-            image, command=["sh", "-c", command], name=name, environment=env_for(runtime, spec.container_port, spec.env),
+            image, command=["sh", "-c", script], name=name, environment=env_for(runtime, spec.container_port, spec.env),
             working_dir=runtime.mount, labels={docker_svc.SYSTEM_LABEL: "install", docker_svc.APP_LABEL: spec.slug}, host_config=host_config,
         )["Id"]]  # fmt: skip
         return created[0]

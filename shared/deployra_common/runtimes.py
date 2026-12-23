@@ -22,9 +22,10 @@ KEEP_DIRS = (".deployra", "data")  # zostają przy podmianie plików z ZIP-a
 ENTRY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})*")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+PY_VENV = "[ -x .deployra/venv/bin/python ] || python -m venv .deployra/venv"
 PY_INSTALL = (
     "if [ -f requirements.txt ]; then "
-    "[ -x .deployra/venv/bin/python ] || python -m venv .deployra/venv; "
+    f"{PY_VENV}; "
     ".deployra/venv/bin/pip install --disable-pip-version-check --no-cache-dir -r requirements.txt; fi"
 )
 NODE_INSTALL = (
@@ -57,6 +58,7 @@ class Runtime:
     start: str  # polecenie startowe (sh -c)
     port: int | None  # domyślny port HTTP; None = proces w tle (bot, worker, skrypt)
     install: str = ""  # instalacja zależności (sh -c) — w `build_image` albo `image`
+    install_prepare: str = ""  # przed własnym poleceniem instalacji użytkownika (np. venv, żeby `pip install` nie przepadł z kontenerem)
     install_needs: str = ""  # plik, bez którego nie ma czego instalować (nie pobieramy wtedy `build_image`)
     build_image: str = ""  # osobny obraz do kompilacji (Go, Rust); aplikacja działa w lżejszym `image`
     base: str = ""  # Dockerfile obrazu bazowego budowanego raz na węźle (np. rozszerzenia PHP)
@@ -115,7 +117,7 @@ RUNTIMES: dict[str, Runtime] = {
         ),
         Runtime(
             id="python-script", group="Python", name="Python", icon="filetype-py", image="python:3.13-slim",
-            install=PY_INSTALL, start="exec python main.py", port=None, env=PY_ENV, memory_mb=128,
+            install=PY_INSTALL, install_prepare=PY_VENV, start="exec python main.py", port=None, env=PY_ENV, memory_mb=128,
             entry="main.py", entry_start="exec python {entry}",
             starter={
                 "main.py": "import time\n\nwhile True:\n    print(\"alive\", time.strftime(\"%H:%M:%S\"), flush=True)\n    time.sleep(60)\n",
@@ -124,7 +126,7 @@ RUNTIMES: dict[str, Runtime] = {
         ),
         Runtime(
             id="python-flask", group="Python", name="Flask", icon="filetype-py", image="python:3.13-slim",
-            install=PY_INSTALL, start="exec gunicorn --bind 0.0.0.0:$PORT --workers ${WORKERS:-2} --access-logfile - app:app",
+            install=PY_INSTALL, install_prepare=PY_VENV, start="exec gunicorn --bind 0.0.0.0:$PORT --workers ${WORKERS:-2} --access-logfile - app:app",
             port=8000, env=PY_ENV, memory_mb=192,
             entry="app.py", entry_start="exec gunicorn --bind 0.0.0.0:$PORT --workers ${WORKERS:-2} --access-logfile - {module}:app",
             starter={
@@ -135,7 +137,7 @@ RUNTIMES: dict[str, Runtime] = {
         ),
         Runtime(
             id="python-fastapi", group="Python", name="FastAPI", icon="filetype-py", image="python:3.13-slim",
-            install=PY_INSTALL, start="exec uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'",
+            install=PY_INSTALL, install_prepare=PY_VENV, start="exec uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'",
             port=8000, env=PY_ENV, memory_mb=192,
             entry="main.py", entry_start="exec uvicorn {module}:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'",
             starter={
@@ -146,7 +148,7 @@ RUNTIMES: dict[str, Runtime] = {
         ),
         Runtime(
             id="python-django", group="Python", name="Django", icon="filetype-py", image="python:3.13-slim",
-            install=PY_INSTALL,
+            install=PY_INSTALL, install_prepare=PY_VENV,
             start=(
                 "mkdir -p data && python manage.py migrate --noinput"
                 " && set -- */wsgi.py && exec gunicorn --bind 0.0.0.0:$PORT --workers ${WORKERS:-2} --access-logfile - \"${1%/wsgi.py}.wsgi\""
