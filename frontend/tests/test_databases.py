@@ -74,7 +74,7 @@ def test_env_suggestion_reads_common_conventions():
     wp = databases.env_suggestion({"WORDPRESS_DB_HOST": "db.example.com:3307", "WORDPRESS_DB_USER": "wp", "WORDPRESS_DB_PASSWORD": "x",
                                    "WORDPRESS_DB_NAME": "blog"})  # fmt: skip
     assert wp == {"host": "db.example.com", "port": 3307, "username": "wp", "dbname": "blog", "password_key": "WORDPRESS_DB_PASSWORD",
-                  "url": False, "kind": "remote", "container": ""}  # fmt: skip
+                  "engine": "mysql", "url": False, "kind": "remote", "container": ""}  # fmt: skip
 
     laravel = databases.env_suggestion({"DB_CONNECTION": "mysql", "DB_HOST": "mysql", "DB_USERNAME": "app", "DB_PASS": "p", "DB_DATABASE": "shop"},
                                        aliases={"mysql": "shop-mysql-1"})  # fmt: skip
@@ -86,20 +86,45 @@ def test_env_suggestion_reads_common_conventions():
 
 
 def test_env_suggestion_skips_other_databases():
-    assert databases.env_suggestion({"DB_CONNECTION": "pgsql", "DB_HOST": "pg"}) is None
-    assert databases.env_suggestion({"DB_HOST": "pg", "DB_PORT": "5432"}) is None
-    assert databases.env_suggestion({"DATABASE_URL": "postgres://u:p@h/db"}) is None
+    assert databases.env_suggestion({"DB_CONNECTION": "sqlite", "DB_HOST": "x"}) is None
+    assert databases.env_suggestion({"DB_HOST": "redis", "DB_PORT": "6379"}) is None
+    assert databases.env_suggestion({"MONGODB_URI": "mongodb+srv://u:p@klaster.example.com/db"}) is None
     assert databases.env_suggestion({"PATH": "/usr/bin"}) is None
+
+
+@pytest.mark.parametrize("env, port", [
+    ({"DB_CONNECTION": "pgsql", "DB_HOST": "pg", "DB_USERNAME": "u", "DB_PASSWORD": "p"}, 5432), ({"DB_HOST": "pg", "DB_PORT": "5432", "DB_USER": "u", "DB_PASSWORD": "p"}, 5432),
+    ({"DATABASE_URL": "postgresql+asyncpg://u:p@pg:6432/sklep"}, 6432), ({"POSTGRES_HOST": "pg", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "p", "POSTGRES_DB": "sklep"}, 5432),
+])  # fmt: skip
+def test_env_suggestion_knows_postgres(env, port):
+    found = databases.env_suggestion(env)
+    assert (found["engine"], found["host"], found["port"], found["username"]) == ("postgres", "pg", port, "u")
+
+
+@pytest.mark.parametrize("env, port, key", [
+    ({"MONGODB_URI": "mongodb://u:p%2C1@mo:27018,drugi:27017,trzeci:27017/sklep?replicaSet=rs0"}, 27018, "MONGODB_URI"),
+    ({"DATABASE_URL": "mongodb://u:p,1@mo/sklep"}, 27017, "DATABASE_URL"), ({"MONGO_HOST": "mo", "MONGO_USER": "u", "MONGO_PASSWORD": "p,1", "MONGO_DB": "sklep"}, 27017, "MONGO_PASSWORD"),
+    ({"DB_CONNECTION": "mongodb", "DB_HOST": "mo", "DB_USERNAME": "u", "DB_PASSWORD": "p,1", "DB_DATABASE": "sklep"}, 27017, "DB_PASSWORD"),
+    ({"DB_HOST": "mo:27017", "DB_USER": "u", "DB_PASSWORD": "p,1", "DB_NAME": "sklep"}, 27017, "DB_PASSWORD"),
+])  # fmt: skip
+def test_env_suggestion_knows_mongodb(env, port, key):
+    found = databases.env_suggestion(env)
+    assert (found["engine"], found["host"], found["port"], found["username"], found["dbname"], found["password_key"]) == ("mongodb", "mo", port, "u", "sklep", key)
+    assert databases.env_password(env, key) == "p,1"
 
 
 @pytest.mark.parametrize(
     "image, expected",
-    [("mysql:8", True), ("mariadb:11.4", True), ("bitnami/mariadb:latest", True), ("mysql/mysql-server:8.0", True),
-     ("yobasystems/alpine-mariadb", True), ("prom/mysqld-exporter", False), ("phpmyadmin:5", False), ("mysql/mysql-router", False),
-     ("registry:5000/mariadb:11", True), ("nginx", False)],
+    [("mysql:8", "mysql"), ("mariadb:11.4", "mysql"), ("bitnami/mariadb:latest", "mysql"), ("mysql/mysql-server:8.0", "mysql"),
+     ("yobasystems/alpine-mariadb", "mysql"), ("prom/mysqld-exporter", None), ("phpmyadmin:5", None), ("mysql/mysql-router", None),
+     ("registry:5000/mariadb:11", "mysql"), ("nginx", None), ("postgres:17-alpine", "postgres"), ("bitnami/postgresql", "postgres"),
+     ("postgis/postgis:16-3.4", "postgres"), ("pgvector/pgvector:pg17", "postgres"), ("timescale/timescaledb-ha:pg17", "postgres"),
+     ("prometheuscommunity/postgres-exporter", None), ("dpage/pgadmin4", None),
+     ("mongo:8", "mongodb"), ("bitnami/mongodb:7.0", "mongodb"), ("mongodb/mongodb-community-server:7.0-ubi8", "mongodb"),
+     ("percona/percona-server-mongodb:7.0", "mongodb"), ("mongo-express:1", None), ("percona/mongodb_exporter", None)],
 )  # fmt: skip
-def test_mysql_images(image, expected):
-    assert databases.is_mysql_image(image) is expected
+def test_database_images(image, expected):
+    assert databases.engine_of(image) == expected
 
 
 # --- połączenia ---------------------------------------------------------------------------------------
@@ -166,6 +191,25 @@ def test_browser_shows_rows_and_escapes_values(admin, monkeypatch):
     path, body = fake.posts[0]
     assert path == "/api/db/view" and body == {"container": "wp-db", "ep": "local", "db": "wp", "table": "wp_posts", "mode": "rows", "page": 1,
                                                "per_page": 50, "order": "ID", "desc": True, "search": "Witaj"}  # fmt: skip
+
+
+def test_browser_speaks_mongodb(admin, monkeypatch):
+    panel = admin.app.state.panel
+    node_id = add_node(panel)
+    conn_id = databases.create(panel, {"name": "Mongo", "node_id": node_id, "container": "mongo", "endpoint": "local", "engine": "mongodb"})
+    view = {**VIEW, "overview": {**VIEW["overview"], "version": "MongoDB 8.0.4", "dialect": "mongodb"}}
+    view["structure"] = {"columns": [{"name": "_id", "type": "objectId", "null": False, "key": "PRI", "default": None, "extra": "", "comment": ""}], "indexes": [], "create": ""}
+    fake = FakeDbNode(view=view)
+    monkeypatch.setattr(panel, "node_client", lambda node: fake)
+    assert "5.2.0" in admin.get(f"/databases/c{conn_id}").text and not fake.posts  # starszy węzeł nie zna MongoDB
+    panel.db.update("nodes", node_id, info={"version": "5.2.0"})
+    page = admin.get(f"/databases/c{conn_id}?db=wp").text
+    assert "Kolekcja" in page and "Dokumenty" in page and "Konsola" in page and "Silnik" not in page and fake.posts[0][1]["engine"] == "mongodb"
+    assert "objectId" in admin.get(f"/databases/c{conn_id}?db=wp&table=wp_posts&tab=structure").text
+    console = admin.get(f"/databases/c{conn_id}?db=wp&table=wp_posts&tab=sql").text
+    assert "db.getCollection(&#34;wp_posts&#34;).find({}).limit(100)" in console and "SELECT" not in console
+    listed = admin.get("/databases").text
+    assert "MongoDB" in listed and "/databases/quick" in listed
 
 
 def test_browser_shows_node_errors_inline(admin, monkeypatch):

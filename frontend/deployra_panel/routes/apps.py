@@ -24,7 +24,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, migrate, ram_balance, relay, resources, scheduled_tasks, selfhst, sftp_access, stack_files, standby
+from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, git_deploy, migrate, power, quick_db, ram_balance, relay, resources, scheduled_tasks, selfhst, sftp_access, stack_files, standby
 from ..web import host_access_denied, redirect, render, templates, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -148,6 +148,9 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
     kind = str(form.get("kind") or (existing.source.kind if existing else "image"))
     get = lambda key, default="": str(form.get(key) or default).strip()  # noqa: E731
     domains = [d.lower() for d in _lines(get("domains").replace(",", "\n"))]
+    from_repo = kind == "git"
+    if from_repo and form.get("git_mode") == "runtime":  # Git bez Dockerfile: aplikacja ze środowiskiem, której pliki daje repozytorium
+        kind = "runtime"
     source: dict[str, Any] = {"kind": kind}
     if kind == "image":
         source["image"] = get("image")
@@ -159,16 +162,18 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
     elif kind == "compose":
         source["compose"] = str(form.get("compose") or "").replace("\r\n", "\n")
         source["expose_service"] = get("expose_service") or None
-    elif kind == "git":
+    if from_repo:
         source.update(
             git_url=get("git_url"), git_branch=get("git_branch", "main"), dockerfile=get("dockerfile", "Dockerfile"),
-            build_context=get("build_context", "."), git_static_dir=get("git_static_dir") or None,
+            build_context=get("build_context", "."), git_static_dir=(get("git_static_dir") or None) if kind == "git" else None,
         )  # fmt: skip
+        if form.get("git_mode") == "static" and not source["git_static_dir"]:
+            source["git_static_dir"] = "."
         token, key = get("git_token"), str(form.get("git_ssh_key") or "").strip()
         keep = existing.source if existing else None
         source["git_token"] = token or (keep.git_token if keep else None)
         source["git_ssh_key"] = key or (keep.git_ssh_key if keep else None)
-    elif kind == "runtime":
+    if kind == "runtime":
         source.update(runtime=get("runtime"), start_command=get("start_command") or None, install_command=get("install_command") or None,
                       entry=get("entry") or None)
     background = kind in ("image", "compose") and bool(form.get("background"))
@@ -338,7 +343,10 @@ async def other_containers(request: Request, panel: Panel = Depends(get_panel)):
 
 @router.get("/apps/new")
 def new_app(request: Request, template: str = "", kind: str = "", node: int = 0, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):
-    return _wizard(request, panel, panel.plugins.app_template(template) if template else None, template, node or None, kind)
+    prefill = panel.plugins.app_template(template) if template else None
+    if prefill and prefill["category"] == "games":  # gra ma własny formularz: pola serwera, zgoda na licencję i wolne porty
+        return redirect(request, f"/apps/marketplace/{prefill['key']}/install")
+    return _wizard(request, panel, prefill, template, node or None, kind)
 
 
 def _wizard(request: Request, panel: Panel, prefill: dict | None, template: str = "", node_id: int | None = None, kind: str = ""):
@@ -408,13 +416,19 @@ async def create_app(request: Request, panel: Panel = Depends(get_panel), user: 
         if spec.source.kind == "compose" and await _stack_exists(panel, node, spec):  # nie nadpisujemy cudzego pliku compose
             raise ValueError(t("convert.taken", node=node["name"], name=spec.slug))
         group_ids = env_groups.resolve_ids(panel, _group_ids(form, user, []))
-        upload = await _save_upload(panel, form.get("file")) if spec.source.kind in ("static", "runtime") else None
+        upload = await _save_upload(panel, form.get("file")) if spec.source.kind in ("static", "runtime") and not spec.source.git_url else None
         if upload:  # pliki trafiają na węzeł przed pierwszym wdrożeniem — zamiast plików startowych
             await _publish(panel, node, spec.slug, upload)
         if spec.source.kind == "compose":
             await stack_files.send(panel, node, spec.slug, stack_files.chosen(form), spec.source.compose or "", spec.endpoint)
         app_id = deploy.create_app_row(panel, name or slug, node["id"], spec, options)
         env_groups.set_attached(panel, app_id, group_ids)
+        quick_db.remember(panel, app_id, node["id"], spec, name=name or slug)
+        if git_deploy.has_repo(spec):
+            from .git import account_from
+
+            git_deploy.update(panel, app_id, account=account_from(panel, user, form), auto=bool(form.get("git_auto")), previews=False)
+            git_deploy.background(git_deploy.connect(panel, app_id))
     except (ValidationError, ValueError) as exc:
         return toast(_errors(exc), "err", status=400)
     if spec.env.get("DEPLOYRA_PAIR_CODE") == "auto":  # szablon Minecrafta: plugin sparuje się sam przy pierwszym starcie
@@ -469,10 +483,6 @@ def app_page(request: Request, job: str = "", app: dict = Depends(_app), panel: 
     cert = panel.db.get("certificates", app["cert_id"]) if app.get("cert_id") else None
     job_id = job or app.get("last_job") or ""
     live_job = panel.jobs.get(job_id) if job_id else None
-    hook_url = None
-    if spec.source.kind == "git":
-        domain = panel.db.setting("panel_domain") or request.url.hostname
-        hook_url = f"https://{domain}/hooks/git/{app['id']}"
     from ..services import uptime, vulns
     from deployra_common.container_profiles import detect_profile
 
@@ -482,8 +492,7 @@ def app_page(request: Request, job: str = "", app: dict = Depends(_app), panel: 
     app_profile = detect_profile(img, spec.env, [{"container": spec.container_port}] if spec.container_port else [])
     return render(
         request, "apps/detail.html", title=app["name"], app=app, spec=spec, options=options, node=node, site=site, cert=cert,
-        job=live_job, hook_url=hook_url,
-        hook_secret=panel.sealer.unseal(app.get("webhook_secret")) if has(request.state.user, Permission.ALLOW_DEPLOYMENT_MODIFICATIONS) else None,
+        job=live_job,
         monitor=monitor, monitor_stats=uptime.stats_for(panel, [("app", app["id"])]).get(("app", app["id"])),
         settings=panel.db.settings(), other_nodes=others, auto_capable=migrate.auto_capable(spec),
         acls=panel.db.fetchall("SELECT id, name FROM access_lists ORDER BY name"),
@@ -891,6 +900,8 @@ async def upload(request: Request, file: UploadFile, app: dict = Depends(_app), 
                  user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
     if app["kind"] not in ("static", "git", "runtime"):
         return toast(t("msg.upload_static_only"), "err", status=400)
+    if app["kind"] == "runtime" and git_deploy.has_repo(deploy.load(panel, app)[0]):  # następne wdrożenie i tak wzięłoby pliki z Gita
+        return toast(t("git.files_from_repo"), "err", status=400)
     try:
         tmp = await _save_upload(panel, file)
     except ValueError as exc:
@@ -988,6 +999,8 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
     try:
         spec, options = spec_from_form(form, app["slug"], old_spec)
         options["auto_move"] = bool(old_options.get("auto_move")) and migrate.auto_capable(spec)
+        if "clone_of" in old_options:  # klon bez domeny: gdy ją dostanie, przejmie zabezpieczenia strony oryginału
+            options["clone_of"] = old_options["clone_of"]
         if "vpn" in old_options:  # osobny przełącznik na stronie aplikacji
             options["vpn"] = old_options["vpn"]
             if app_vpn.enabled(options) and not app_vpn.supported(spec):
@@ -1009,8 +1022,17 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
         response = render(request, "partials/edit_confirm.html", changes=changes, running=bool(app.get("host_port")))
         response.headers.update({"HX-Retarget": "#edit-confirm", "HX-Reswap": "innerHTML"})
         return response
-    panel.db.update("apps", app["id"], name=str(form.get("name") or app["name"])[:60], spec=deploy.store(panel, spec, options),
+    panel.db.update("apps", app["id"], name=str(form.get("name") or app["name"])[:60], spec=deploy.store(panel, spec, options), kind=spec.source.kind,
                     domains=spec.domains, **deploy.strategy_columns(spec))  # fmt: skip
+    if git_deploy.has_repo(spec):
+        from .git import account_from
+
+        moved = (spec.source.git_url, spec.source.git_branch) != (old_spec.source.git_url, old_spec.source.git_branch)
+        account = account_from(panel, user, form, git_deploy.settings(app)["account"])
+        if moved or account != git_deploy.settings(app)["account"]:  # inne repozytorium: stary webhook znika, nowy powstaje
+            await git_deploy.disconnect(panel, {**app, "spec": deploy.store(panel, old_spec, old_options)})
+            git_deploy.update(panel, app["id"], account=account, sha=None)
+            await git_deploy.connect(panel, app["id"])
     if app.get("own_domain") and not app.get("play_address") and app["own_domain"] not in spec.domains:
         panel.db.update("apps", app["id"], own_domain=None, dns_check=None)  # administrator zmienił domenę — nie ma czego śledzić
     env_groups.set_attached(panel, app["id"], group_ids)  # zestawy wchodzą przy następnym wdrożeniu, bez automatycznego
@@ -1049,64 +1071,26 @@ def _changes(old: AppSpec, new: AppSpec) -> list[str]:
 
 
 @router.post("/apps/{app_id}/webhook/rotate")
-def rotate_webhook(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+async def rotate_webhook(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
                    user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
     panel.db.update("apps", app["id"], webhook_secret=panel.sealer.seal(secrets.token_urlsafe(24)))
+    git_deploy.background(git_deploy.connect(panel, app["id"]))  # webhook założony przez panel dostaje nowy sekret od razu
     return redirect(request, f"/apps/{app['id']}", t("msg.webhook_rotated"))
 
 
 @router.post("/apps/{app_id}/action/{action}")
 async def app_container_action(request: Request, action: str, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
                                user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):
-    if action not in ("start", "stop", "restart", "kill", "pause", "unpause"):
+    if action not in power.ACTIONS:
         return toast(t("msg.bad_data"), "err", status=400)
     node = panel.node(app["node_id"])
     if not node or node["status"] != "paired":
         return toast(t("msg.node_not_responding"), "err", status=400)
-    spec, _ = deploy.load(panel, app)
-    ep = spec.endpoint or "local"
-    client = panel.node_client(node)
-
-    from .docker import _p
-    from ..services.uptime import app_containers
-
     try:
-        items = await client.get(_p("/api/containers", ep))
-        mine = app_containers(items, app)
-        target_ids = [c["id"] for c in mine] if mine else [f"app-{app['slug']}"]
-        for cid in target_ids:
-            await client.post(_p(f"/api/containers/{cid}/action/{action}", ep))
-    except Exception as exc:
+        await power.run(panel, app, action)
+    except Exception as exc:  # noqa: BLE001 — błąd węzła albo Dockera pokazujemy w powiadomieniu
         return toast(getattr(exc, "detail", None) or str(exc), "err", status=502)
-
-    known = ("start", "stop", "restart", "kill", "pause", "unpause")
-    from ..services import alerts, uptime
-
-    monitor = uptime.monitor_for(panel, "app", app["id"])
-    if action == "start":
-        panel.db.update("apps", app["id"], status="running")
-        if monitor and monitor.get("status") == "paused":
-            panel.db.update("monitors", monitor["id"], status="unknown")
-    elif action in ("stop", "kill"):
-        panel.db.update("apps", app["id"], status="stopped")
-        if monitor:
-            panel.db.update("monitors", monitor["id"], status="paused", last_message=t("uptime.msg.stopped"))
-            active = alerts._active(panel).get(("monitor_down", "monitor", monitor["id"]))
-            if active:
-                await alerts.resolve(panel, active, t("uptime.msg.stopped"))
-    elif action == "pause":
-        panel.db.update("apps", app["id"], status="paused")
-        if monitor:
-            panel.db.update("monitors", monitor["id"], status="paused", last_message=t("uptime.msg.stopped"))
-            active = alerts._active(panel).get(("monitor_down", "monitor", monitor["id"]))
-            if active:
-                await alerts.resolve(panel, active, t("uptime.msg.stopped"))
-    elif action == "unpause":
-        panel.db.update("apps", app["id"], status="running")
-        if monitor and monitor.get("status") == "paused":
-            panel.db.update("monitors", monitor["id"], status="unknown")
-
-    return toast(t("msg.container_" + action) if action in known else action, extra={"app-changed": True, "containers-changed": True})
+    return toast(t("msg.container_" + action), extra={"app-changed": True, "containers-changed": True})
 
 
 # --- zadania cykliczne (cron w kontenerze aplikacji) ----------------------------------------------

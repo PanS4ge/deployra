@@ -1,6 +1,6 @@
 {% extends "settings/_layout.html" %}
 {% block settings %}
-<div x-data="{ edit: null }">
+<div x-data="{ edit: null, hidden: {{ hidden | tojson | forceescape }} }">
   {% if has(user, P.ALLOW_RISKY_SETTINGS) %}
   <div class="card" style="margin-bottom: 16px"><div class="card-body row between" style="gap: 10px">
     <span><i class="bi bi-shield-lock"></i> {{ t("account.require_label") }}</span>
@@ -15,6 +15,7 @@
         <img class="avatar" src="{{ gravatar(u.email, 64, panel.db.setting('gravatar_default', 'identicon')) }}" alt="" referrerpolicy="no-referrer">
         <div style="flex: 1; min-width: 0"><div class="name trunc">{{ u.name }} {{ u.surname }}</div><div class="small muted trunc">{{ u.email }}</div></div>
         {% if u.totp_secret %}<span class="badge ok" title="2FA"><i class="bi bi-shield-check"></i></span>{% endif %}
+        {% if u.must_change_password %}<span class="badge warn" title="{{ t('users.temp_password_hint') }}">{{ t("users.temp_password") }}</span>{% endif %}
         {% if u.quota %}<span class="badge info">{{ t("guest.badge") }}</span>{% elif u.scoped %}<span class="badge info">{{ t("servers.scoped_badge") }}</span>{% elif P.FULL_ACCESS in perms %}<span class="badge violet">{{ t("users.full_access") }}</span>{% endif %}
       </div>
       <div class="card-body row between">
@@ -42,8 +43,16 @@
         <div class="field"><label>{{ t("common.first_name") }}</label><input class="input" name="name" value="{{ u.name or '' }}"></div>
         <div class="field"><label>{{ t("common.last_name") }}</label><input class="input" name="surname" value="{{ u.surname or '' }}"></div>
         <div class="field"><label>{{ t("common.email") }}</label><input class="input" name="email" type="email" value="{{ u.email }}" autocomplete="{{ 'username' if u.id and u.id == user.id else 'off' }}" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required></div>
-        <div class="field"><label>{{ t("common.password") }}</label><input class="input" name="password" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" placeholder="{{ t('common.leave_empty_to_keep') if u.id else t('users.min_password') }}"></div>
-        {% if u.id and u.id == user.id %}<div class="field"><label>{{ t("users.current_password") }}</label><input class="input" name="current_password" type="password" autocomplete="current-password"></div>{% endif %}
+        {% set own = u.id and u.id == user.id %}
+        <div class="field" x-data="{ pw: '', made: '', change: {{ 'true' if u.must_change_password else 'false' }} }"><label>{{ t("common.password") }}</label>
+          <div class="row" style="gap: 6px; flex-wrap: nowrap">
+            <input class="input" name="password" x-model="pw" :type="made && pw === made ? 'text' : 'password'" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" placeholder="{{ t('common.leave_empty_to_keep') if u.id else t('users.min_password') }}" style="flex: 1; min-width: 0">
+            {% if not own %}<button type="button" class="btn sm ghost" title="{{ t('access.generate') }}" aria-label="{{ t('access.generate') }}" @click="made = pw = randomPassword(); change = true"><i class="bi bi-magic"></i> {{ t("users.random") }}</button>
+            <button type="button" class="btn sm ghost" title="{{ t('common.copy') }}" aria-label="{{ t('common.copy') }}" x-show="made && pw === made" x-cloak :data-copy="made"><i class="bi bi-clipboard"></i></button>{% endif %}
+          </div>
+          {% if not own %}<div class="hint" x-show="made && pw === made" x-cloak>{{ t("users.copy_password") }}</div>
+          <label class="check small" style="margin-top: 8px"><input type="checkbox" name="must_change_password" value="1" x-model="change"><span class="sw"></span><span>{{ t("users.must_change_next") if u.id else t("users.must_change") }}</span></label>{% endif %}</div>
+        {% if own %}<div class="field"><label>{{ t("users.current_password") }}</label><input class="input" name="current_password" type="password" autocomplete="current-password"></div>{% endif %}
         {% set q = u.quota or {} %}
         <div class="field full" x-data="{ mode: '{{ '2' if u.quota else ('1' if u.scoped else '0') }}' }" @change="$dispatch('account-mode', mode)">
           <label>{{ t("servers.mode") }}</label>
@@ -63,9 +72,25 @@
               <div class="field" style="flex: 1 1 180px" x-data="{ free: {{ 'false' if q.cpus else 'true' }} }"><label>{{ t("guest.q_cpus") }}</label>
                 <input class="input" type="number" name="quota_cpus" min="0" step="any" value="{{ q.cpus or 1 }}" :disabled="free" x-show="!free">
                 <label class="check small" style="margin-top: 6px"><input type="checkbox" value="1" x-model="free"><span class="sw"></span><span>{{ t("guest.no_limit") }}</span></label></div>
+              <div class="field" style="flex: 1 1 180px" x-data="{ free: {{ 'false' if q.disk_mb else 'true' }} }"><label>{{ t("diskcare.q_disk") }}</label>
+                <input class="input" type="number" name="quota_disk" min="0.1" step="any" value="{{ (q.disk_mb / 1024) | round(2) if q.disk_mb else 10 }}" :disabled="free" x-show="!free">
+                <label class="check small" style="margin-top: 6px"><input type="checkbox" value="1" x-model="free"><span class="sw"></span><span>{{ t("guest.no_limit") }}</span></label>
+                <label class="check small" style="margin-top: 6px" x-show="!free"><input type="checkbox" name="quota_disk_stop" value="1" {{ "checked" if q.get("disk_stop", True) }}><span class="sw"></span><span>{{ t("diskcare.q_stop") }}</span></label></div>
             </div>
-            <div class="stack" style="gap: 6px"><span>{{ t("guest.q_domains") }}</span>
-              {% for d in zones %}<label class="check small"><input type="checkbox" name="quota_domain" value="{{ d }}" {{ "checked" if d in (q.domains or []) }}><span class="sw"></span><span class="mono">{{ d }}</span></label>{% endfor %}
+            <div class="stack" style="gap: 6px" x-data="{ all: false }"><span>{{ t("guest.q_domains") }}</span>
+              {% for d in zones %}{% set on = d in (q.domains or []) %}
+              <div class="row" style="gap: 6px; flex-wrap: nowrap" x-data="{ on: {{ 'true' if on else 'false' }}, name: {{ d | tojson | forceescape }} }" x-show="on || all || !hidden.includes(name)">
+                <label class="check small" style="min-width: 0"><input type="checkbox" name="quota_domain" value="{{ d }}" x-model="on" {{ "checked" if on }}><span class="sw"></span><span class="mono" style="overflow-wrap: anywhere">{{ d }}</span></label>
+                {% if has(user, P.ALLOW_MODIFYING_USERS) %}{# hx-params: przycisk stoi w formularzu, a hasło z niego nie ma tu czego szukać #}
+                <button type="button" class="btn icon sm ghost" x-show="!hidden.includes(name)" :style="{ visibility: on ? 'hidden' : '' }" title="{{ t('guest.hide_domain') }}" aria-label="{{ t('guest.hide_domain') }}: {{ d }}"
+                        hx-post="/settings/users/domains" hx-params="domain,hide" hx-vals='{"domain": "{{ d }}", "hide": "1"}' hx-swap="none"
+                        @htmx:after-request="if ($event.detail.successful) hidden = [...hidden, name]"><i class="bi bi-eye-slash"></i></button>
+                <button type="button" class="btn icon sm ghost" x-show="hidden.includes(name)" title="{{ t('guest.unhide_domain') }}" aria-label="{{ t('guest.unhide_domain') }}: {{ d }}"
+                        hx-post="/settings/users/domains" hx-params="domain,hide" hx-vals='{"domain": "{{ d }}", "hide": ""}' hx-swap="none"
+                        @htmx:after-request="if ($event.detail.successful) hidden = hidden.filter(d => d !== name)"><i class="bi bi-eye"></i></button>{% endif %}
+              </div>{% endfor %}
+              <button type="button" class="btn sm ghost" style="align-self: flex-start; padding-left: 0" x-show="hidden.length" @click="all = !all" :aria-expanded="all">
+                <i class="bi" :class="all ? 'bi-chevron-up' : 'bi-chevron-down'"></i> <span>{{ t("guest.hidden_domains") }} (<span x-text="hidden.length">{{ hidden | length }}</span>)</span></button>
               <input class="input mono" name="quota_domains" value="{{ (q.domains or []) | reject('in', zones) | join(', ') }}" placeholder="{{ t('guest.q_domains_other') }}">
               <label class="check small"><input type="checkbox" name="quota_own_domain" value="1" {{ "checked" if q.get("own_domain", True) }}><span class="sw"></span><span>{{ t("own.q_allow") }}</span></label></div>
             <div class="stack" style="gap: 6px"><span>{{ t("guest.q_nodes") }}</span>

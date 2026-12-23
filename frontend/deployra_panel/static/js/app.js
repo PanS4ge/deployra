@@ -175,6 +175,53 @@
     });
   });
 
+  // ---------- Źródło „Git” w kreatorze i ustawieniach aplikacji ----------
+  document.addEventListener("alpine:init", () => {
+    Alpine.data("gitSource", (o) => ({
+      account: String(o.account ?? ""), appId: o.app || "", url: o.url, branch: o.branch, dir: o.dir, sdir: o.sdir,
+      rt: o.runtime, gentry: o.entry, gstart: o.start, ginstall: o.install,
+      repos: [], branches: [], q: "", open: false, loading: false, busy: false, note: "", bad: false,
+      async loadRepos(q) {
+        if (!this.account) { this.repos = []; return; }
+        this.loading = true;
+        const res = await fetch(`/git/repos?${new URLSearchParams({account: this.account, q})}`).catch(() => null);
+        const data = res ? await res.json().catch(() => null) : null;
+        this.loading = false;
+        this.repos = Array.isArray(data) ? data : [];
+        if (!Array.isArray(data)) window.toast(data?.error || I18N.offline, "err");
+      },
+      choose(repo) {
+        Object.assign(this, {url: repo.url, branch: repo.branch, q: repo.name, open: false});
+        this.inspect();
+      },
+      useRuntime(id) {
+        const info = this.rts[id] || {};
+        Object.assign(this, {rt: id, gentry: "", gstart: "", ginstall: "", cport: info.port || ""});
+        if ("mem" in this) this.mem = info.memory || this.mem;
+      },
+      async inspect() {
+        const field = (name) => this.$root.closest("form").querySelector(`[name="${name}"]`)?.value || "";
+        const body = new URLSearchParams({git_url: this.url, git_branch: this.branch, build_context: this.dir || ".", git_account: this.account, app_id: this.appId,
+          node_id: field("node_id"), git_token: field("git_token"), git_ssh_key: field("git_ssh_key")});
+        Object.assign(this, {busy: true, note: "", bad: false});
+        const res = await fetch("/git/inspect", {method: "POST", body, headers: {"X-CSRF-Token": document.querySelector("meta[name=csrf-token]").content}}).catch(() => null);
+        const data = res ? await res.json().catch(() => null) : null;
+        this.busy = false;
+        if (!res?.ok || !data) { Object.assign(this, {bad: true, note: data?.error || I18N.offline}); return; }
+        Object.assign(this, {branch: data.branch, branches: data.branches});
+        const found = data.found;
+        if (!found) { this.note = I18N.git_unknown; return; }
+        this.gmode = found.mode;
+        if (found.mode === "runtime") {
+          this.useRuntime(found.runtime);
+          Object.assign(this, {gentry: found.entry || "", gstart: found.start_command || "", ginstall: found.install_command || "", cport: found.port || ""});
+        } else if (found.mode === "static") { this.sdir = found.static_dir; } else if (found.port) { this.cport = found.port; }
+        const what = found.mode === "runtime" ? this.rts[found.runtime].name : found.mode === "static" ? I18N.git_static : "Dockerfile";
+        this.note = I18N.git_found.replace("{what}", what).replace("{file}", found.found);
+      },
+    }));
+  });
+
   // ---------- Lista wyboru w stylu Deployry (makro `pick`) ----------
   document.addEventListener("alpine:init", () => {
     Alpine.data("pick", (initial) => ({
@@ -216,7 +263,7 @@
         uptime: (a, b) => ((a.uptime < 0) - (b.uptime < 0)) || (a.uptime - b.uptime) || byName(a, b),  // najsłabsze najpierw
       };
       // kontenery spoza aplikacji (wszystkie węzły): ładowane przy pierwszym włączeniu przełącznika
-      const OTHER_STATE = { running: ["running"], stopped: STOPPED, error: ["dead", "restarting"] };
+      const OTHER_STATE = { running: ["running"], stopped: STOPPED, error: ["dead", "restarting"], sleeping: [] };
       return {
         q: "", status: load("apps.status", ""), sort: load("apps.sort", "name"), ranks: {}, matches: {},
         others: load("apps.others", "") === "1", othersLoaded: false,
@@ -391,6 +438,27 @@
     while (box.childElementCount > MAX_LINES) box.firstElementChild.remove();
     if (follow.get(box) !== false) box.scrollTop = box.scrollHeight;
   });
+
+  // ---------- Edycja wartości w bazie: Enter zapisuje, Shift + Enter (a na telefonie sam Enter) to nowa linia ----------
+  window.enterSaves = (e) => {
+    if (e.shiftKey || e.isComposing || window.matchMedia("(pointer: coarse)").matches) return;
+    e.preventDefault();
+    e.target.form.requestSubmit();
+  };
+  document.addEventListener("htmx:afterRequest", (e) => {  // usunięty wiersz znika bez odświeżania strony, więc licznik poprawiamy tutaj
+    const count = document.getElementById("db-count");
+    if (!count || !e.detail.successful || !e.detail.requestConfig?.path.endsWith("/row/delete")) return;
+    const { first, text } = count.dataset, last = --count.dataset.last, total = --count.dataset.total;
+    const spaced = String(total).replace(/\B(?=(\d{3})+$)/g, " ");
+    count.textContent = last < first ? "" : text.replace("#1", first).replace("#2", last).replace("#3", spaced);
+  });
+
+  // ---------- Losowe hasło ----------
+  // Bez znaków, które łatwo pomylić przy przepisywaniu (0/O, 1/l/I).
+  window.randomPassword = (length = 18) => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    return Array.from(crypto.getRandomValues(new Uint32Array(length)), (v) => chars[v % chars.length]).join("");
+  };
 
   // ---------- Kopiowanie ----------
   document.addEventListener("click", (e) => {

@@ -40,6 +40,9 @@ FIELD_LIMITS = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
 CONTAINER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DUMP_NAME = re.compile(r"^s(\d+)_(\d{8}-\d{6})\.(sql|archive)\.gz$")
 RUNNING: dict[int, asyncio.Task] = {}  # harmonogram → trwający zrzut (jeden naraz na harmonogram)
+CHECKING: dict[int, asyncio.Task] = {}  # harmonogram → trwający test kopii
+CHECK_SINCE = (5, 2, 0)  # węzeł umie próbnie przywrócić kopię
+CHECK_EVERY, CHECK_AGAIN = 7 * 86400 - 3600, 20 * 3600  # po udanym teście co tydzień, po nieudanym przy następnej kopii
 LAST_FIRED: dict[int, int] = {}  # harmonogram → minuta (epoka // 60), w której już ruszył
 
 
@@ -189,7 +192,7 @@ def get(panel: Any, sid: int) -> dict[str, Any]:
     return row
 
 
-def create(panel: Any, node_id: int, container: str, cron: str, retention: Any, enabled: bool = True) -> int:
+def create(panel: Any, node_id: int, container: str, cron: str, retention: Any, enabled: bool = True, verify: bool = False) -> int:
     container = (container or "").strip()
     if not CONTAINER_NAME.match(container):
         raise ValueError(t("backup.db_err_container"))
@@ -205,14 +208,15 @@ def create(panel: Any, node_id: int, container: str, cron: str, retention: Any, 
         cron=cron,
         retention=keep,
         enabled=1 if enabled else 0,
+        verify=1 if verify else 0,
         created_at=now(),
     )
 
 
-def update(panel: Any, sid: int, cron: str, retention: Any, enabled: bool) -> None:
+def update(panel: Any, sid: int, cron: str, retention: Any, enabled: bool, verify: bool = False) -> None:
     get(panel, sid)
     cron, keep = _check(cron, retention)
-    panel.db.update("db_backup_schedules", sid, cron=cron, retention=keep, enabled=1 if enabled else 0)
+    panel.db.update("db_backup_schedules", sid, cron=cron, retention=keep, enabled=1 if enabled else 0, verify=1 if verify else 0)
 
 
 def delete(panel: Any, sid: int) -> None:
@@ -265,6 +269,9 @@ async def run(panel: Any, sid: int) -> bool:
         if not node:
             raise ValueError(t("backup.db_err_node"))
         client = panel.node_client(node)
+        from . import sleep
+
+        await sleep.wake_for_container(panel, node, name)
         profile = await _profile(client, name)
         if profile.get("category") != "database":
             raise ValueError(t("backup.db_err_not_database"))
@@ -280,6 +287,8 @@ async def run(panel: Any, sid: int) -> bool:
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"Kopia bazy {name}: retencja nieudana: {error_text(exc)}")
         _record(panel, sid, last_run=time.time(), last_status="ok", last_message="", last_filename=file_name, last_size=len(content))
+        if sched.get("verify") and time.time() - (sched.get("test_at") or 0) > (CHECK_EVERY if sched.get("test_status") == "ok" else CHECK_AGAIN):
+            start_check(panel, sid)
         return True
     except Exception as exc:  # noqa: BLE001 — błąd jednego zrzutu nie zatrzymuje harmonogramu
         message = error_text(exc)
@@ -318,6 +327,10 @@ async def restore(panel: Any, sid: int, name: str) -> str:
     node = panel.db.fetchone("SELECT * FROM nodes WHERE id = ?", [sched["node_id"]])
     if not node:
         raise ValueError(t("backup.db_err_node"))
+    from .deploy import node_since
+
+    if (node.get("info") or {}).get("version") and not node_since(node, CHECK_SINCE):  # starszy węzeł odrzuca przywracanie jako nieznaną akcję
+        raise ValueError(t("guest.old_node", version=".".join(map(str, CHECK_SINCE))))
     data = await asyncio.to_thread(backup_storage.get_driver(panel).get, f"{sched['folder']}/{name}")
     client = panel.node_client(node)
     res = await client.request(
@@ -331,6 +344,67 @@ async def restore(panel: Any, sid: int, name: str) -> str:
     if body.get("exit_code", 0) != 0:
         raise ValueError(t("backup.db_restore_failed", code=body.get("exit_code"), output=(body.get("output") or "")[-300:]))
     return sched["container"]
+
+
+async def check(panel: Any, sid: int, name: str | None = None) -> str:
+    """Test kopii: węzeł wczytuje ją do tymczasowej bazy obok i liczy tabele. Zwraca wynik: ok, error albo skipped."""
+    from .deploy import node_since
+
+    title = str(sid)
+    try:
+        sched = get(panel, sid)
+        title = sched["container"]
+        node = panel.db.fetchone("SELECT * FROM nodes WHERE id = ?", [sched["node_id"]])
+        if not node:
+            raise ValueError(t("backup.db_err_node"))
+        if not node_since(node, CHECK_SINCE):  # to nie wina kopii, więc bez alertu
+            status, message = "skipped", t("guest.old_node", version=".".join(map(str, CHECK_SINCE)))
+            _record(panel, sid, test_at=time.time(), test_status=status, test_message=message)
+            return status
+        driver = backup_storage.get_driver(panel)
+        if name is None:
+            dumps = await asyncio.to_thread(lambda: dumps_of(driver.list_files(sched["folder"]), sid))
+            if not dumps:
+                raise ValueError(t("backup.db_no_files"))
+            name = dumps[0]["name"]
+        elif not valid_dump_name(sid, name):
+            raise ValueError(t("backup.db_err_file"))
+        data = await asyncio.to_thread(driver.get, f"{sched['folder']}/{name}")
+        res = await panel.node_client(node).request("POST", f"/api/containers/{title}/action/restore-test?ep=local", content=data,
+                                                    headers={"Content-Type": "application/gzip"}, timeout=1800)  # fmt: skip
+        body = res.json()
+        if body.get("skipped"):
+            status, message = "skipped", body.get("output") or ""
+        elif body.get("exit_code"):
+            status, message = "error", t("backup.db_restore_failed", code=body["exit_code"], output=(body.get("output") or "")[-300:])
+        elif body.get("tables") == 0:
+            status, message = "error", t("backup.db_test_empty")
+        else:
+            status = "ok"
+            message = t("backup.db_test_tables", count=body["tables"], seconds=body.get("seconds") or 0) if body.get("tables") is not None else ""
+    except Exception as exc:  # noqa: BLE001 — wynik trafia na stronę kopii i do alertów
+        status, message = "error", error_text(exc)
+    try:
+        _record(panel, sid, test_at=time.time(), test_status=status, test_message=message)
+    except Exception:  # noqa: BLE001 — harmonogram mógł zostać usunięty w trakcie
+        pass
+    if status == "error":
+        logger.warning(f"Test kopii bazy {title}: {message}")
+        panel.notify(t("backup.db_test_failed", name=title, error=message), "err")
+        await alerts.event(panel, "db_backup_failed", Message(t("backup.db_test_failed_title", name=title), message, "err"))
+    return status
+
+
+def is_checking(sid: int) -> bool:
+    task = CHECKING.get(sid)
+    return task is not None and not task.done() and not task.get_loop().is_closed()
+
+
+def start_check(panel: Any, sid: int, name: str | None = None) -> bool:
+    if is_checking(sid):
+        return False
+    CHECKING[sid] = asyncio.create_task(check(panel, sid, name))
+    return True
 
 
 async def tick(panel: Any, when: datetime | None = None) -> list[int]:

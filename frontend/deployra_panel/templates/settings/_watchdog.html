@@ -1,0 +1,44 @@
+{# Karta „Gdy padnie sam panel” (services/watchdog.py) #}
+<div class="card" id="watchdog">
+  <div class="card-head"><h3><i class="bi bi-heartbreak"></i> {{ t("watchdog.title") }}</h3><span class="spacer"></span>
+    {% if watch.enabled %}<span class="badge ok">{{ t("common.enabled") }}</span>{% endif %}</div>
+  <form class="card-body stack" hx-post="/settings/alerts/watchdog" hx-swap="none" hx-disabled-elt="find button.primary">
+    <div class="small">{{ t("watchdog.text") }}</div>
+    {% if watch.rows %}
+    <label class="check"><input type="checkbox" name="enabled" value="1" {{ "checked" if watch.enabled }}><span class="sw"></span><span>{{ t("watchdog.enable") }}</span></label>
+    <div class="row" style="gap: 8px"><span class="small">{{ t("watchdog.after") }}</span>
+      <select class="select" style="width: auto" name="minutes" aria-label="{{ t('watchdog.after') }}">{% for m in watch.options %}<option value="{{ m }}" {{ "selected" if watch.minutes == m }}>{{ m }} min</option>{% endfor %}</select></div>
+    <div class="field"><label>{{ t("watchdog.channels") }}</label>
+      <div class="row" style="gap: 10px; flex-wrap: wrap">
+        <label class="check small"><input type="checkbox" name="channels" value="push" {{ "checked" if "push" in watch.channels }}><span class="sw"></span><span>{{ t("push.short") }}</span></label>
+        {% for ch in channels %}
+        <label class="check small" {% if ch.kind in watch.unsupported %}title="{{ t('watchdog.no_mail') }}"{% endif %}><input type="checkbox" name="channels" value="{{ ch.id }}" {{ "checked" if ch.id in watch.channels }} {{ "disabled" if ch.kind in watch.unsupported }}><span class="sw"></span><span>{{ ch.name }}</span></label>
+        {% endfor %}
+      </div>
+      <div class="hint">{{ t("watchdog.channels_hint") }}{% if channels | selectattr("kind", "in", watch.unsupported) | list %} {{ t("watchdog.no_mail") }}{% endif %}</div>
+    </div>
+    {% if watch.rows | length > 1 %}
+    <div class="field"><label>{{ t("watchdog.gateways") }}</label>
+      <div class="row" style="gap: 10px; flex-wrap: wrap">
+        {% for gw in watch.rows %}<label class="check small"><input type="checkbox" name="gateways" value="{{ gw.id }}" {{ "checked" if not watch.gateways or gw.id in watch.gateways }}><span class="sw"></span><span>{{ gw.name }}</span></label>{% endfor %}
+      </div>
+      <div class="hint">{{ t("watchdog.gateways_hint") }}</div>
+    </div>
+    {% endif %}
+    {% if watch.enabled %}{% for gw in watch.rows if not watch.gateways or gw.id in watch.gateways %}
+    {% if gw.state == "old" %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ t("watchdog.old", gateway=gw.name, version=watch.version) }}</div></div>
+    {% elif gw.state == "offline" %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="small">{{ t("watchdog.offline", gateway=gw.name) }}</div></div>
+    {% elif gw.state == "ok" %}<div class="small muted"><i class="bi bi-check2" style="color: var(--ok-t)"></i> {{ t("watchdog.watching", gateway=gw.name, when=gw.at | ago) }}{% for name, error in (gw.errors or {}).items() %}<div style="color: var(--err-t)">{{ name }}: {{ error }}</div>{% endfor %}</div>{% endif %}
+    {% endfor %}{% endif %}
+    {% else %}<div class="callout info"><i class="bi bi-info-circle"></i><div class="small">{{ t("watchdog.no_gateway") }}</div></div>{% endif %}
+    <div class="field"><label>{{ t("watchdog.heartbeat") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
+      <input class="input mono" name="heartbeat" value="{{ watch.heartbeat }}" autocomplete="off" spellcheck="false" maxlength="1000" placeholder="https://hc-ping.com/…">
+      <div class="hint">{{ t("watchdog.heartbeat_hint") }}</div>
+      {% if watch.heartbeat and watch.ping.at %}<div class="small {{ 'muted' if not watch.ping.error }}" {% if watch.ping.error %}style="color: var(--err-t)"{% endif %}>{{ watch.ping.error or t("notify.last_ok") }} · {{ watch.ping.at | ago }}</div>{% endif %}
+    </div>
+    <div class="row" style="justify-content: flex-end; gap: 8px; flex-wrap: wrap">
+      {% if watch.enabled or watch.heartbeat %}<button type="button" class="btn" hx-post="/settings/alerts/watchdog/test" hx-swap="none"><span class="spin"></span><i class="bi bi-send"></i> {{ t("notify.test") }}</button>{% endif %}
+      <button class="btn primary"><i class="bi bi-check2"></i> {{ t("common.save") }}</button>
+    </div>
+  </form>
+</div>

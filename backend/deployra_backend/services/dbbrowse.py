@@ -1,9 +1,12 @@
-"""Przeglądarka baz MySQL/MariaDB (jak phpMyAdmin): kontener bazy na węźle albo zewnętrzny serwer.
+"""Przeglądarka baz MySQL/MariaDB, PostgreSQL i MongoDB (jak phpMyAdmin): kontener bazy na węźle albo zewnętrzny serwer.
 
 Łączy się węzeł, nie panel — to on ma sieć aplikacji. Kontener bazy: po adresie IP w sieci Dockera (backend
 działa w `network_mode: host`) albo przez opublikowany port; dane logowania ze zmiennych kontenera
-(MYSQL_ROOT_PASSWORD, MARIADB_USER…, także warianty `_FILE`), o ile panel nie podał własnych. Zewnętrzny
-serwer: host:port jak w aplikacji, opcjonalnie z SSL.
+(MYSQL_ROOT_PASSWORD, MARIADB_USER, POSTGRES_USER…, także warianty `_FILE`), o ile panel nie podał własnych.
+Zewnętrzny serwer: host:port jak w aplikacji, opcjonalnie z SSL.
+
+PostgreSQL (`PgBrowser`) widzi w jednym połączeniu tylko jedną bazę, więc łączymy się od razu z tą, którą ktoś ogląda.
+Tabele spoza schematu `public` mają nazwę `schemat.tabela`. MongoDB obsługuje `mongobrowse.py`.
 
 Komórki wyników idą jako JSON: tekst, liczba albo None; binaria jako `{"bin": rozmiar, "hex": początek}`,
 długie teksty jako `{"text": początek, "len": długość}`. W trybie atrapy Dockera (dev) zamiast serwera
@@ -33,6 +36,10 @@ MAX_ROWS = 1000
 MAX_PER_PAGE = 200
 EXACT_COUNT_LIMIT = 200_000  # większe tabele bez filtra: liczba wierszy z information_schema (szacunek)
 DRAIN_LIMIT = 200_000  # konsola: tyle wierszy ponad pokazane liczymy; dalej wynik jest przerywany
+EDIT_LIMIT = 1_000_000  # znaków w jednej komórce zmienianej z podglądu tabeli
+PORTS = {"mysql": 3306, "postgres": 5432, "mongodb": 27017}
+# zły login, brak uprawnień albo bazy — inny adres tego samego kontenera nic nie zmieni
+REFUSED = {1044, 1045, 1049, "28P01", "28000", "3D000", "42501", 13, 18}  # 13 i 18: MongoDB
 _PLACEHOLDER = re.compile(r"%(s|%)")
 
 
@@ -50,6 +57,7 @@ class Target:
     password: str | None = None
     database: str | None = None
     ssl: str = ""  # "" | "require" (szyfrowanie bez weryfikacji) | "verify" (certyfikat i nazwa hosta)
+    engine: str = ""  # "mysql" | "postgres" | "mongodb"; "" = rozpoznanie po kontenerze, a dla hosta MySQL
 
 
 def ident(name: str) -> str:
@@ -73,6 +81,14 @@ def _printable(text: str) -> bool:
     return all(ch.isprintable() or ch in "\t\n\r" for ch in text)
 
 
+def _duration(value: dt.timedelta) -> str:
+    """Kolumna TIME tak, jak zapisuje ją MySQL (`-838:59:59.5`); str() z Pythona dałby „1 day, 2:00:00”."""
+    micros = abs(value) // dt.timedelta(microseconds=1)
+    seconds, micros = divmod(micros, 1_000_000)
+    text = f"{'-' if value < dt.timedelta(0) else ''}{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+    return f"{text}.{micros:06d}".rstrip("0") if micros else text
+
+
 def cell(value: Any, limit: int) -> Any:
     if value is None or isinstance(value, bool):
         return value
@@ -90,13 +106,22 @@ def cell(value: Any, limit: int) -> Any:
             return {"bin": len(raw), "hex": raw[:16].hex()}
     elif isinstance(value, (set, frozenset)):  # kolumna SET
         text = ",".join(sorted(value))
-    elif isinstance(value, (Decimal, dt.date, dt.time, dt.timedelta)):
+    elif isinstance(value, dt.timedelta):
+        text = _duration(value)
+    elif isinstance(value, (Decimal, dt.date, dt.time)):
         text = str(value)
     else:
         text = str(value)
     if limit and len(text) > limit:
         return {"text": text[:limit], "len": len(text)}
     return text
+
+
+def key_cell(value: Any) -> Any:
+    """Pełna wartość klucza głównego do wskazania wiersza (bajty szesnastkowo); None, gdy wiersza nie da się nią wskazać."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"hex": bytes(value).hex()}
+    return cell(value, 0)
 
 
 # --- dane logowania i adres kontenera bazy -------------------------------------------------------
@@ -115,8 +140,25 @@ def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in ("1", "yes", "true", "on")
 
 
-def container_login(env: dict[str, str], read_file: Any = None) -> tuple[str, str]:
-    """(użytkownik, hasło) z konwencji obrazów mysql, mariadb i bitnami — root, gdy jego hasło jest znane."""
+POSTGRES_IMAGE = re.compile(r"(^|[/-])(postgres|postgresql|postgis|pgvector|timescaledb)(-|$)")
+MONGO_IMAGE = re.compile(r"(^|[/-])(mongo|mongodb)(-(community|enterprise)-server)?$")
+
+
+def container_engine(info: dict) -> str:
+    """Rodzaj serwera w kontenerze: po obrazie, a dla własnych obrazów po zmiennych."""
+    image = str((info.get("Config") or {}).get("Image") or "").split("@", 1)[0].lower()
+    repo = image.rsplit(":", 1)[0] if ":" in image.rsplit("/", 1)[-1] else image
+    if POSTGRES_IMAGE.search(repo):
+        return "postgres"
+    env = _env(info)
+    if MONGO_IMAGE.search(repo) or any(key.startswith(("MONGO_INITDB_", "MONGODB_ROOT_")) for key in env):
+        return "mongodb"
+    mysql = any(key.startswith(("MYSQL_", "MARIADB_")) for key in env)
+    return "postgres" if not mysql and any(key.startswith(("POSTGRES_", "POSTGRESQL_")) for key in env) else "mysql"
+
+
+def container_login(env: dict[str, str], read_file: Any = None, engine: str = "mysql") -> tuple[str, str]:
+    """(użytkownik, hasło) z konwencji obrazów mysql, mariadb, postgres, mongo i bitnami — root, gdy jego hasło jest znane."""
 
     def value(*keys: str) -> str | None:
         for key in keys:
@@ -129,6 +171,14 @@ def container_login(env: dict[str, str], read_file: Any = None) -> tuple[str, st
                     return secret.strip()
         return None
 
+    if engine == "mongodb":  # bez tych zmiennych serwer nie pyta o logowanie
+        password = value("MONGO_INITDB_ROOT_PASSWORD", "MONGODB_ROOT_PASSWORD") or ""
+        return value("MONGO_INITDB_ROOT_USERNAME", "MONGODB_ROOT_USER") or ("root" if password else ""), password
+    if engine == "postgres":
+        admin = value("POSTGRESQL_POSTGRES_PASSWORD")  # bitnami: osobne hasło administratora
+        if admin:
+            return "postgres", admin
+        return value("POSTGRES_USER", "POSTGRESQL_USERNAME") or "postgres", value("POSTGRES_PASSWORD", "POSTGRESQL_PASSWORD") or ""
     root = value("MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD")
     if root:
         return "root", root
@@ -140,17 +190,22 @@ def container_login(env: dict[str, str], read_file: Any = None) -> tuple[str, st
     return "root", ""
 
 
-def container_database(env: dict[str, str]) -> str | None:
+def container_database(env: dict[str, str], engine: str = "mysql") -> str | None:
+    if engine == "postgres":
+        return env.get("POSTGRES_DB") or env.get("POSTGRESQL_DATABASE") or env.get("POSTGRES_USER") or None
+    if engine == "mongodb":
+        return env.get("MONGO_INITDB_DATABASE") or env.get("MONGODB_DATABASE") or None
     return env.get("MYSQL_DATABASE") or env.get("MARIADB_DATABASE") or None
 
 
-def container_addresses(info: dict, endpoint_ip: str | None = None) -> list[tuple[str, int]]:
+def container_addresses(info: dict, endpoint_ip: str | None = None, engine: str = "mysql") -> list[tuple[str, int]]:
     """Adresy, pod którymi backend może dosięgnąć bazy w kontenerze, w kolejności prób."""
     env = _env(info)
     try:
-        port = int(env.get("MYSQL_TCP_PORT") or env.get("MARIADB_PORT_NUMBER") or env.get("MYSQL_PORT_NUMBER") or 3306)
+        keys = {"postgres": ("PGPORT", "POSTGRESQL_PORT_NUMBER"), "mongodb": ("MONGODB_PORT_NUMBER",)}
+        port = int(next((env[key] for key in keys.get(engine, ("MYSQL_TCP_PORT", "MARIADB_PORT_NUMBER", "MYSQL_PORT_NUMBER")) if env.get(key)), PORTS[engine]))
     except ValueError:
-        port = 3306
+        port = PORTS[engine]
     settings = info.get("NetworkSettings") or {}
     internal: list[tuple[str, int]] = []
     if (info.get("HostConfig") or {}).get("NetworkMode") == "host":
@@ -214,16 +269,42 @@ def _connect(host: str, port: int, user: str, password: str, database: str | Non
     )  # fmt: skip
 
 
+def _connect_pg(host: str, port: int, user: str, password: str, database: str | None, ssl_mode: str, timeout: int, connect_timeout: int) -> Any:
+    from . import pgwire
+
+    conn = pgwire.Connection(host, port, user, password, database or user, _ssl_context(ssl_mode), timeout, connect_timeout)
+    cur = conn.cursor()
+    cur.execute(f"SET statement_timeout = {max(1, timeout - 2) * 1000}")  # przerwane zapytanie nie zostaje na serwerze
+    cur.close()
+    return conn
+
+
+def _connect_mongo(host: str, port: int, user: str, password: str, databases: tuple[str | None, ...], ssl_mode: str, timeout: int, connect_timeout: int) -> Any:
+    from . import mongowire
+
+    sources = tuple(dict.fromkeys(name for name in ("admin", *databases) if name))  # konto bywa zapisane w swojej bazie, nie w `admin`
+    return mongowire.Connection(host, port, user, password, sources, _ssl_context(ssl_mode), timeout, connect_timeout)
+
+
+def _browser_class(engine: str) -> type[Browser]:
+    if engine == "mongodb":
+        from .mongobrowse import MongoBrowser
+
+        return MongoBrowser
+    return PgBrowser if engine == "postgres" else Browser
+
+
 @contextmanager
-def open_session(ctx: Any, target: Target, database: str | None = None, timeout: int = 30, multi: bool = False) -> Iterator[Browser]:
-    """Sesja przeglądarki dla celu (kontener albo zewnętrzny serwer); połączenie zamykane po wyjściu."""
+def open_session(ctx: Any, target: Target, database: str | None = None, timeout: int = 30, multi: bool = False,
+                 viewed: str | None = None) -> Iterator[Browser]:  # fmt: skip
+    """Sesja przeglądarki dla celu (kontener albo zewnętrzny serwer); połączenie zamykane po wyjściu. `viewed`: oglądana baza."""
     if getattr(ctx.config, "fake_docker", False):
         with demo_session() as session:
             yield session
         return
-    database = database or target.database
+    database, engine, default_db = database or target.database, target.engine or "mysql", None
     if target.container:
-        candidates, user, password, default_db = _container_target(ctx, target)
+        candidates, user, password, default_db, engine = _container_target(ctx, target)
         database = database or default_db
         connect_timeout = CANDIDATE_TIMEOUT if len(candidates) > 1 else CONNECT_TIMEOUT
     elif target.host:
@@ -231,22 +312,29 @@ def open_session(ctx: Any, target: Target, database: str | None = None, timeout:
         connect_timeout = CONNECT_TIMEOUT
     else:
         raise DbError(tr("node.db.no_target"))
-    conn, last = None, None
+    conn, last, postgres = None, None, engine == "postgres"
+    if postgres:
+        database = viewed or database or user or "postgres"
     for host, port in candidates:
         try:
-            conn = _connect(host, port, user, password, database, target.ssl, timeout, connect_timeout, multi)
+            if engine == "mongodb":
+                conn = _connect_mongo(host, port, user, password, (target.database, default_db), target.ssl, timeout, connect_timeout)
+            elif postgres:
+                conn = _connect_pg(host, port, user, password, database, target.ssl, timeout, connect_timeout)
+            else:
+                conn = _connect(host, port, user, password, database, target.ssl, timeout, connect_timeout, multi)
             break
         except Exception as exc:  # noqa: BLE001 — następny adres kontenera; zostaje ostatni błąd
             last = exc
             args = getattr(exc, "args", ())
-            if args and args[0] in (1044, 1045, 1049):  # zły login/baza — inne adresy nic nie zmienią
+            if getattr(exc, "code", None) in REFUSED or (args and args[0] in REFUSED):
                 break
     if conn is None:
         if last is None:
             raise DbError(tr("node.db.no_address", name=target.container or ""))
         raise _mysql_error(last)
     try:
-        yield Browser(conn, default_db=database or "")
+        yield _browser_class(engine)(conn, default_db=database or "")
     finally:
         try:
             conn.close()
@@ -254,7 +342,7 @@ def open_session(ctx: Any, target: Target, database: str | None = None, timeout:
             pass
 
 
-def _container_target(ctx: Any, target: Target) -> tuple[list[tuple[str, int]], str, str, str | None]:
+def _container_target(ctx: Any, target: Target) -> tuple[list[tuple[str, int]], str, str, str | None, str]:
     from . import docker_svc
 
     client = ctx.docker_for(target.ep)
@@ -264,7 +352,7 @@ def _container_target(ctx: Any, target: Target) -> tuple[list[tuple[str, int]], 
         raise DbError(tr("node.db.no_container", name=target.container)) from exc
     if not (info.get("State") or {}).get("Running"):
         raise DbError(tr("node.db.not_running", name=target.container))
-    env = _env(info)
+    env, engine = _env(info), target.engine or container_engine(info)
 
     def read_file(path: str) -> str | None:
         code, output = docker_svc._exec(client, info["Id"], ["cat", path])
@@ -273,14 +361,14 @@ def _container_target(ctx: Any, target: Target) -> tuple[list[tuple[str, int]], 
     if target.user:
         user, password = target.user, target.password or ""
     else:
-        user, password = container_login(env, read_file)
+        user, password = container_login(env, read_file, engine)
     endpoint_ip = None
     if target.ep and target.ep != "local":
         try:
             endpoint_ip = ctx.endpoints.get(target.ep).ip
         except Exception:  # noqa: BLE001 — bez adresu CT zostają adresy z sieci Dockera
             endpoint_ip = None
-    return container_addresses(info, endpoint_ip), user, password, container_database(env)
+    return container_addresses(info, endpoint_ip, engine), user, password, container_database(env, engine), engine
 
 
 # --- operacje ----------------------------------------------------------------------------------------
@@ -312,6 +400,12 @@ class Browser:
 
     def ref(self, db: str, table: str) -> str:
         return f"{ident(db)}.{ident(table)}"
+
+    quote = staticmethod(ident)
+
+    def contains(self, column: str) -> str:
+        """Warunek „kolumna zawiera tekst” (wzorzec z `like_pattern`)."""
+        return f"CAST({self.quote(column)} AS CHAR) LIKE %s ESCAPE '!'"
 
     def server(self) -> dict[str, Any]:
         version, user = self._all("SELECT VERSION(), CURRENT_USER()")[0]
@@ -389,7 +483,7 @@ class Browser:
         where, args = "", []
         if search:
             targets = [column] if column in names else names
-            where = " WHERE " + " OR ".join(f"CAST({ident(c)} AS CHAR) LIKE %s ESCAPE '!'" for c in targets)
+            where = " WHERE " + " OR ".join(self.contains(c) for c in targets)
             args = [like_pattern(search)] * len(targets)
         approx = False
         estimate = None if search else self._estimate(db, table)
@@ -397,14 +491,163 @@ class Browser:
             total, approx = estimate, True
         else:
             total = int(self._all(f"SELECT COUNT(*) FROM {self.ref(db, table)}{where}", args)[0][0])
-        order_sql = f" ORDER BY {ident(order)} {'DESC' if desc else 'ASC'}" if order in names else ""
+        order_sql = f" ORDER BY {self.quote(order)} {'DESC' if desc else 'ASC'}" if order in names else ""
         offset = (page - 1) * per_page
-        data = self._all(f"SELECT * FROM {self.ref(db, table)}{where}{order_sql} LIMIT {per_page} OFFSET {offset}", args)
+        fields = ", ".join(self.quote(name) for name in names)  # nie `*`: ta pomija kolumny niewidoczne i wartości trafiłyby pod złe nazwy
+        data = self._all(f"SELECT {fields} FROM {self.ref(db, table)}{where}{order_sql} LIMIT {per_page} OFFSET {offset}", args)
         primary = [c["name"] for c in columns if c["key"] == "PRI"]
         return {
             "columns": columns, "rows": [[cell(v, cell_limit) for v in row] for row in data], "total": total, "approx": approx,
-            "page": page, "per_page": per_page, "primary": primary,
+            "page": page, "per_page": per_page, "primary": primary, "keys": self._keys(names, primary, data),
         }  # fmt: skip
+
+    # --- zmiana pojedynczych wierszy: wartości zawsze jako parametry, nazwy tylko z katalogu serwera ---
+
+    locking = " FOR UPDATE"
+    empty_row = "() VALUES ()"
+    begin = (  # tryb ścisły: serwer ma odrzucić za długą albo złą wartość, a nie po cichu ją przyciąć
+        "SET SESSION sql_mode = CONCAT(@@sql_mode, ',STRICT_ALL_TABLES'), innodb_lock_wait_timeout = 10", "BEGIN",
+    )  # fmt: skip
+
+    @staticmethod
+    def _keys(names: list[str], primary: list[str], data: list[tuple]) -> list[dict[str, Any] | None]:
+        """Klucz główny każdego wiersza w całości (komórki w podglądzie bywają ucięte)."""
+        where = [names.index(name) for name in primary]
+        return [{names[i]: key_cell(row[i]) for i in where} if where and all(row[i] is not None for i in where) else None for row in data]
+
+    def _run(self, sql: str, args: tuple | list = ()) -> int:
+        """Instrukcja bez wyniku; zwraca liczbę zmienionych wierszy."""
+        try:
+            cur = self.conn.cursor()
+            try:
+                cur.execute(sql, tuple(args))
+                return cur.rowcount
+            finally:
+                cur.close()
+        except Exception as exc:  # noqa: BLE001
+            raise self._error(exc) from exc
+
+    @contextmanager
+    def _change(self) -> Iterator[None]:
+        for sql in self.begin:
+            self._run(sql)
+        try:
+            yield
+        except BaseException:
+            try:
+                self._run("ROLLBACK")
+            except DbError:  # zerwane połączenie i tak cofa zmianę
+                pass
+            raise
+        self._run("COMMIT")
+
+    def _editable(self, db: str, table: str) -> list[dict[str, Any]]:
+        """Kolumny tabeli, którą wolno zmieniać; tabela musi być na tej samej liście, którą widzi użytkownik (bez katalogów serwera)."""
+        if self.dialect not in ("mysql", "postgres", "sqlite"):
+            raise DbError(tr("node.db.edit_unsupported"))
+        if db.lower() in SYSTEM_DATABASES | {"template0", "template1"}:
+            raise DbError(tr("node.db.edit_system"))
+        found = next((item for item in self.tables(db) if item["name"] == table), None)
+        if not found:
+            raise DbError(tr("node.db.no_table", name=table))
+        if found["view"]:
+            raise DbError(tr("node.db.edit_view"))
+        return self.columns(db, table)
+
+    def _where(self, columns: list[dict[str, Any]], key: dict[str, Any]) -> tuple[str, list[Any]]:
+        primary = [c["name"] for c in columns if c["key"] == "PRI"]
+        if not primary:
+            raise DbError(tr("node.db.no_key"))
+        if set(key) != set(primary):
+            raise DbError(tr("node.db.bad_key"))
+        args = []
+        for name in primary:
+            value = key[name]
+            if isinstance(value, dict):
+                try:
+                    value = bytes.fromhex(value["hex"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise DbError(tr("node.db.bad_key")) from exc
+            elif not isinstance(value, (str, int, float)):  # także None
+                raise DbError(tr("node.db.bad_key"))
+            args.append(value)
+        return " AND ".join(f"{self.quote(name)} = %s" for name in primary), args
+
+    @staticmethod
+    def _column(columns: list[dict[str, Any]], name: str) -> dict[str, Any]:
+        found = next((c for c in columns if c["name"] == name), None)
+        if not found:
+            raise DbError(tr("node.db.no_column", name=name))
+        return found
+
+    def _current(self, ref: str, column: str, where: str, args: list[Any], lock: bool) -> Any:
+        """Wartość z dokładnie jednego wiersza."""
+        found = self._all(f"SELECT {self.quote(column)} FROM {ref} WHERE {where}{self.locking if lock else ''}", args)
+        if len(found) != 1:
+            raise DbError(tr("node.db.many_rows") if found else tr("node.db.row_gone"))
+        return found[0][0]
+
+    @staticmethod
+    def _binary(column: dict[str, Any], value: Any) -> bool:
+        return column["type"].lower() == "bytea" or isinstance(cell(value, 0), dict) or \
+            isinstance(value, str) and any(ord(ch) < 32 and ch not in "\t\n\r" for ch in value)  # fmt: skip
+
+    def row_get(self, db: str, table: str, key: dict[str, Any], column: str) -> dict[str, Any]:
+        """Pełna wartość jednej komórki do edycji; podgląd tabeli pokazuje długie wartości ucięte."""
+        columns = self._editable(db, table)
+        where, args = self._where(columns, key)
+        info = self._column(columns, column)
+        value = self._current(self.ref(db, table), column, where, args, lock=False)
+        if value is not None and self._binary(info, value):
+            return {"column": info, "value": None, "binary": True, "length": len(value)}
+        text = cell(value, 0)
+        if isinstance(text, bool):
+            text = "true" if text else "false"
+        text = None if text is None else str(text)
+        if text is not None and len(text) > EDIT_LIMIT:
+            return {"column": info, "value": None, "too_long": True, "length": len(text)}
+        return {"column": info, "value": text, "length": len(text or "")}
+
+    def row_update(self, db: str, table: str, key: dict[str, Any], column: str, value: str | None) -> dict[str, Any]:
+        columns = self._editable(db, table)
+        where, args = self._where(columns, key)
+        info, ref = self._column(columns, column), self.ref(db, table)
+        if value is None and not info["null"]:
+            raise DbError(tr("node.db.no_null", name=column))
+        with self._change():
+            current = self._current(ref, column, where, args, lock=True)
+            if self._binary(info, current):
+                raise DbError(tr("node.db.edit_binary"))
+            changed = self._run(f"UPDATE {ref} SET {self.quote(column)} = %s WHERE {where}", [value, *args])
+            if changed != 1 and not (changed == 0 and self.dialect == "mysql"):  # MySQL nie liczy wiersza, w którym nic się nie zmieniło
+                raise DbError(tr("node.db.many_rows"))
+            if column in key:  # wiersz ma już inny klucz, panel odświeży całą tabelę
+                return {"reload": True}
+            return {"value": cell(self._current(ref, column, where, args, lock=False), 300)}
+
+    def row_insert(self, db: str, table: str, values: dict[str, str | None]) -> dict[str, Any]:
+        """Nowy wiersz; kolumny bez wartości dostają domyślną z serwera."""
+        columns, ref = self._editable(db, table), self.ref(db, table)
+        for name, value in values.items():
+            if value is None and not self._column(columns, name)["null"]:
+                raise DbError(tr("node.db.no_null", name=name))
+            if value is not None and self._binary(self._column(columns, name), value):
+                raise DbError(tr("node.db.edit_binary"))
+        fields = f"({', '.join(self.quote(n) for n in values)}) VALUES ({', '.join(['%s'] * len(values))})" if values else self.empty_row
+        with self._change():
+            if self._run(f"INSERT INTO {ref} {fields}", list(values.values())) != 1:
+                raise DbError(tr("node.db.many_rows"))
+        return {"inserted": 1}
+
+    def row_delete(self, db: str, table: str, key: dict[str, Any]) -> dict[str, Any]:
+        columns = self._editable(db, table)
+        where, args = self._where(columns, key)
+        ref = self.ref(db, table)
+        with self._change():
+            self._current(ref, next(iter(key)), where, args, lock=True)
+            if self._run(f"DELETE FROM {ref} WHERE {where}", args) != 1:
+                raise DbError(tr("node.db.many_rows"))
+        return {"deleted": 1}
 
     # konsola SQL: tekst użytkownika bez formatowania parametrów, wiele instrukcji naraz
     def query(self, sql: str, max_rows: int = 500, cell_limit: int = 2000) -> dict[str, Any]:
@@ -453,6 +696,111 @@ class Browser:
             "columns": [str(d[0]) for d in cur.description], "rows": [[cell(v, cell_limit) for v in row] for row in fetched[:max_rows]],
             "affected": None, "truncated": len(fetched) > max_rows, "total": total,
         }  # fmt: skip
+
+
+class PgBrowser(Browser):
+    """Te same operacje w PostgreSQL: katalog z pg_catalog, jedna baza na połączenie."""
+
+    dialect = "postgres"
+    empty_row = "DEFAULT VALUES"
+    begin = ("BEGIN", "SET LOCAL lock_timeout = '10s'")
+
+    @staticmethod
+    def quote(name: str) -> str:
+        return '"' + str(name).replace('"', '""').replace("%", "%%") + '"'
+
+    def contains(self, column: str) -> str:
+        return f"CAST({self.quote(column)} AS TEXT) ILIKE %s ESCAPE '!'"
+
+    def _error(self, exc: Exception) -> DbError:
+        return exc if isinstance(exc, DbError) else DbError(str(exc) or type(exc).__name__)
+
+    def _find(self, table: str) -> tuple[int, str, str, str]:
+        """(oid, schemat, nazwa, rodzaj) tabeli podanej tak, jak pokazuje ją lista."""
+        rows = self._all(
+            "SELECT c.oid, n.nspname, c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ((n.nspname = 'public' AND c.relname = %s) OR n.nspname || '.' || c.relname = %s) "
+            "ORDER BY n.nspname <> 'public' LIMIT 1",
+            [table, table],
+        )
+        if not rows:
+            raise DbError(tr("node.db.no_table", name=table))
+        return rows[0]
+
+    def ref(self, db: str, table: str) -> str:
+        _, schema, name, _ = self._find(table)
+        return f"{self.quote(schema)}.{self.quote(name)}"
+
+    def server(self) -> dict[str, Any]:
+        version, user = self._all("SELECT current_setting('server_version'), current_user")[0]
+        return {"version": f"PostgreSQL {version}", "user": user, "dialect": self.dialect}
+
+    def databases(self) -> list[dict[str, Any]]:
+        """Liczbę tabel znamy tylko dla bazy, z którą jesteśmy połączeni."""
+        rows = self._all(
+            "SELECT datname, CASE WHEN has_database_privilege(datname, 'CONNECT') THEN pg_database_size(oid) ELSE 0 END, datname = current_database() "
+            "FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY datname"
+        )
+        here = len(self.tables(self.default_db))
+        return [{"name": name, "tables": here if current else None, "size": int(size or 0), "system": name == "postgres" and not current and len(rows) > 1}
+                for name, size, current in rows]  # fmt: skip
+
+    def tables(self, db: str) -> list[dict[str, Any]]:
+        rows = self._all(
+            "SELECT n.nspname, c.relname, c.relkind::text, c.reltuples::bigint, pg_total_relation_size(c.oid), obj_description(c.oid, 'pg_class') "
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+            "AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' ORDER BY n.nspname <> 'public', n.nspname, c.relname"
+        )
+        return [
+            {"name": name if schema == "public" else f"{schema}.{name}", "view": kind in "vm", "engine": "", "rows": None if kind == "v" or count < 0 else count,
+             "size": int(size or 0), "collation": "", "comment": comment or ""}
+            for schema, name, kind, count, size, comment in rows
+        ]  # fmt: skip
+
+    def columns(self, db: str, table: str) -> list[dict[str, Any]]:
+        oid = self._find(table)[0]
+        rows = self._all(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid), a.attidentity::text, "
+            "col_description(a.attrelid, a.attnum::int), "
+            "(SELECT string_agg(CASE WHEN i.indisprimary THEN 'P' WHEN i.indisunique AND i.indnatts = 1 THEN 'U' ELSE 'M' END, '') "
+            "FROM pg_index i WHERE i.indrelid = a.attrelid AND a.attnum = ANY (i.indkey::int2[])) "
+            "FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum "
+            "WHERE a.attrelid = %s AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+            [oid],
+        )
+        return [
+            {"name": name, "type": kind, "null": not required, "default": default, "extra": "identity" if identity else "", "comment": comment or "",
+             "key": "PRI" if "P" in (keys or "") else "UNI" if "U" in (keys or "") else "MUL" if keys else ""}
+            for name, kind, required, default, identity, comment, keys in rows
+        ]  # fmt: skip
+
+    def indexes(self, db: str, table: str) -> list[dict[str, Any]]:
+        rows = self._all(
+            "SELECT c.relname, x.indisprimary, x.indisunique, m.amname, pg_get_indexdef(x.indexrelid, k, true) FROM pg_index x "
+            "JOIN pg_class c ON c.oid = x.indexrelid JOIN pg_am m ON m.oid = c.relam CROSS JOIN LATERAL generate_series(1, x.indnatts::int) AS k "
+            "WHERE x.indrelid = %s ORDER BY NOT x.indisprimary, c.relname, k",
+            [self._find(table)[0]],
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for name, primary, unique, kind, column in rows:
+            item = out.setdefault(name, {"name": "PRIMARY" if primary else name, "unique": unique, "type": kind.upper(), "columns": []})
+            item["columns"].append(column)
+        return list(out.values())
+
+    def create_sql(self, db: str, table: str) -> str:
+        """PostgreSQL nie ma SHOW CREATE TABLE; definicję oddaje tylko dla widoków."""
+        oid, _, _, kind = self._find(table)
+        return self._all("SELECT pg_get_viewdef(%s::oid, true)", [oid])[0][0] or "" if kind in "vm" else ""
+
+    def _estimate(self, db: str, table: str) -> int | None:
+        count = self._all("SELECT reltuples::bigint FROM pg_class WHERE oid = %s", [self._find(table)[0]])[0][0]
+        return count if count >= 0 else None
+
+    def query(self, sql: str, max_rows: int = 500, cell_limit: int = 2000) -> dict[str, Any]:
+        out = super().query(sql, max_rows, cell_limit)
+        if out["error"] and out["results"] and not re.search(r"\bcommit\b", sql, re.IGNORECASE):  # cały tekst to jedna transakcja
+            out["error"] += " " + tr("node.db.rolled_back")
+        return out
 
 
 # --- demonstracja (tryb atrapy Dockera) ----------------------------------------------------------
@@ -527,6 +875,9 @@ class DemoBrowser(Browser):
     """Te same operacje na SQLite: dwie „bazy” jako dołączone schematy, katalog z sqlite_master i PRAGMA."""
 
     dialect = "sqlite"
+    locking = ""
+    empty_row = "DEFAULT VALUES"
+    begin = ("BEGIN",)
 
     def server(self) -> dict[str, Any]:
         return {"version": f"SQLite {sqlite3.sqlite_version} (demo)", "user": "demo@localhost", "dialect": self.dialect}

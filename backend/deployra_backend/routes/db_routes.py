@@ -1,10 +1,10 @@
-"""Przeglądarka baz MySQL/MariaDB: panel podaje cel (kontener na węźle albo host), węzeł łączy się i zwraca dane."""
+"""Przeglądarka baz MySQL/MariaDB i PostgreSQL: panel podaje cel (kontener na węźle albo host), węzeł łączy się i zwraca dane."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -27,6 +27,7 @@ class DbTarget(BaseModel):
     password: str | None = Field(default=None, max_length=1024)
     database: str | None = Field(default=None, max_length=128)
     ssl: str = Field(default="", pattern=r"^(|require|verify)$")
+    engine: str = Field(default="", pattern=r"^(|mysql|postgres|mongodb)$")
 
     def target(self) -> dbbrowse.Target:
         return dbbrowse.Target(**self.model_dump(include=set(DbTarget.model_fields)))
@@ -67,10 +68,33 @@ class QueryRequest(DbTarget):
     max_rows: int = Field(default=500, ge=1, le=dbbrowse.MAX_ROWS)
 
 
+Text = Annotated[str, Field(max_length=dbbrowse.EDIT_LIMIT)]
+Column = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class RowRequest(TableRequest):
+    """Wiersz wskazany pełnym kluczem głównym: {kolumna: wartość albo {"hex": …}}."""
+
+    key: dict[Column, Any] = Field(min_length=1, max_length=64)
+
+
+class CellRequest(RowRequest):
+    column: Column
+
+
+class UpdateRequest(CellRequest):
+    value: Text | None = None
+    null: bool = False  # NULL podany wprost: brak wartości nie może skasować danych
+
+
+class InsertRequest(TableRequest):
+    values: dict[Column, Text | None] = Field(max_length=2000)
+
+
 @contextmanager
 def _session(ctx: Context, body: DbTarget, **kwargs: Any) -> Iterator[dbbrowse.Browser]:
     try:
-        with dbbrowse.open_session(ctx, body.target(), **kwargs) as session:
+        with dbbrowse.open_session(ctx, body.target(), viewed=getattr(body, "db", None), **kwargs) as session:
             yield session
     except dbbrowse.DbError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -118,6 +142,32 @@ def view(body: ViewRequest, ctx: Context = Depends(get_ctx)) -> dict:
             except dbbrowse.DbError as exc:
                 out["error"] = str(exc)
         return out
+
+
+@router.post("/row/get")
+def row_get(body: CellRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    with _session(ctx, body) as session:
+        return session.row_get(body.db, body.table, body.key, body.column)
+
+
+@router.post("/row/update")
+def row_update(body: UpdateRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    if (body.value is None) != body.null:
+        raise HTTPException(422, "value or null")
+    with _session(ctx, body) as session:
+        return session.row_update(body.db, body.table, body.key, body.column, body.value)
+
+
+@router.post("/row/insert")
+def row_insert(body: InsertRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    with _session(ctx, body) as session:
+        return session.row_insert(body.db, body.table, body.values)
+
+
+@router.post("/row/delete")
+def row_delete(body: RowRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    with _session(ctx, body) as session:
+        return session.row_delete(body.db, body.table, body.key)
 
 
 @router.post("/query")

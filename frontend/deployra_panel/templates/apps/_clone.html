@@ -1,0 +1,70 @@
+{% from "_macros.html" import meter with context %}
+{#- Okno „Klonuj”: wczytywane do #clone-box na stronie aplikacji -#}
+{% set usable = namespace(first=none) %}
+{% for tg in tiles %}{% if usable.first is none and tg.fit not in ("no", "offline") and not (tg.fit == "here" and view.here_only) %}{% set usable.first = tg.node.id %}{% endif %}{% endfor %}
+{% set stop_ok = has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) and view.spec.source.kind != "static" %}
+<div class="modal-backdrop" x-data="{ pick: '{{ usable.first or '' }}', data: {{ 'true' if view.mode != 'none' else 'false' }}, close() { this.$root.remove() } }" @keydown.escape.window="close()">
+  <form class="card modal" hx-post="/apps/{{ app.id }}/clone" hx-swap="none" @click.outside="close()">
+    <div class="card-head"><h3 class="trunc"><i class="bi bi-copy"></i> {{ t("clone.title", app=app.name) }}</h3><span class="spacer"></span>
+      <button type="button" class="btn icon sm ghost" @click="close()" title="{{ t('common.close') }}" aria-label="{{ t('common.close') }}"><i class="bi bi-x-lg"></i></button></div>
+    {% if view.blocked %}
+    <div class="card-body stack">
+      <div class="callout err"><i class="bi bi-slash-circle"></i><div class="stack" style="gap: 6px"><b>{{ t("clone.blocked") }}</b>{% for p in view.blocked %}<div class="small">{{ p }}</div>{% endfor %}</div></div>
+      <div class="row" style="justify-content: flex-end"><button type="button" class="btn ghost" @click="close()">{{ t("common.close") }}</button></div>
+    </div>
+    {% else %}
+    <div class="card-body stack">
+      <div class="small muted">{{ t("clone.intro") }}{% if owner %} {{ t("clone.owner", email=owner.email) }}{% endif %}</div>
+      <div class="field"><label for="clone-name">{{ t("common.name") }}</label>
+        <input class="input" id="clone-name" name="name" maxlength="60" required value="{{ t('clone.default_name', name=app.name[:48]) }}"></div>
+      {% if tiles | length > 1 or view.here_only %}
+      <div class="field"><label>{{ t("apps.node") }}</label>
+        <div class="node-pick">
+          {% for tg in tiles %}{% set off = tg.fit in ("no", "offline") or (tg.fit == "here" and view.here_only) %}
+          <label class="node-tile {{ 'off' if off }}" :class="pick == '{{ tg.node.id }}' && 'on'">
+            <input type="radio" name="node_id" value="{{ tg.node.id }}" x-model="pick" {{ "disabled" if off }}>
+            <span class="row between" style="gap: 6px"><b class="trunc">{{ tg.node.name }}</b>
+              {% if tg.fit == "here" %}<span class="badge">{{ t("move.here") }}</span>{% elif tg.fit == "no" %}<span class="badge err">{{ t("move.no_room") }}</span>{% elif tg.fit == "tight" %}<span class="badge warn">{{ t("move.tight") }}</span>{% endif %}</span>
+            {% if tg.free is not none %}<span class="small dim">RAM · {{ t("move.free_of", free=(tg.free / 1024) | round(1), total=((tg.total or 0) / 1024) | round(1)) }}</span>{{ meter(tg.ram) }}{% endif %}
+            {% if tg.disk_free is not none %}<span class="small muted">{{ t("res.disk") }} {{ t("move.free_gb", gb=(tg.disk_free / 1024) | round(1)) }}</span>{% endif %}
+            {% if tg.node.id in view.old and view.mode != "none" %}<span class="small" style="color: var(--warn)">{{ t("clone.node_old", version=version) }}</span>{% endif %}
+          </label>
+          {% endfor %}
+        </div>
+        {% for p in view.here_only %}<div class="hint">{{ t("clone.here_only", reason=p) }}</div>{% endfor %}
+      </div>
+      {% elif tiles %}<input type="hidden" name="node_id" value="{{ tiles[0].node.id }}">{% endif %}
+      {% if view.address %}
+      <div class="field"><label for="clone-domain">{{ t("clone.domain_game") if view.game else t("clone.domain") }}</label>
+        <input class="input mono" id="clone-domain" name="domain" placeholder="{{ app.slug }}-2.{{ base_domain or 'example.com' }}" autocapitalize="off" autocomplete="off" spellcheck="false">
+        <div class="hint">{{ t("clone.domain_game_hint") if view.game else t("clone.domain_hint") }}</div></div>
+      {% endif %}
+      {% if view.mode == "none" %}<div class="small muted"><i class="bi bi-info-circle"></i> {{ t("clone.no_data") }}</div>
+      {% elif view.spec.source.kind != "static" %}
+      <div class="stack" style="gap: 4px">
+        <label class="check"><input type="checkbox" name="data" value="1" x-model="data"><span class="sw"></span><span>{{ t("clone.with_data") }}{% if view.size %} <span class="badge">{{ view.size | bytes }}</span>{% endif %}</span></label>
+        <div class="hint">{{ t("clone.files_always") if view.mode == "files" else (t("clone.needs_files") if view.files else t("clone.with_data_hint")) }}</div>
+      </div>
+      {% if stop_ok %}
+      <div class="stack" style="gap: 4px" x-show="data">
+        <label class="check"><input type="checkbox" name="stop" value="1" checked><span class="sw"></span><span>{{ t("clone.stop") }}</span></label>
+        <div class="hint">{{ t("clone.stop_hint") }}</div>
+      </div>
+      {% endif %}
+      {% endif %}
+      <div class="stack" style="gap: 4px">
+        <label class="check"><input type="checkbox" name="start" value="1" {{ "checked" if not view.vpn_file }}><span class="sw"></span><span>{{ t("clone.start_now") }}</span></label>
+        {% if view.has_env %}<div class="hint">{{ t("clone.start_hint") }}</div>{% endif %}
+      </div>
+      {% if view.notes %}
+      <div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="stack small" style="gap: 6px">{% for n in view.notes %}<div>{{ n }}</div>{% endfor %}</div></div>
+      {% endif %}
+      <div class="small muted">{{ t("clone.skipped") }}</div>
+      <div class="row" style="justify-content: flex-end; gap: 8px">
+        <button type="button" class="btn ghost" @click="close()">{{ t("common.cancel") }}</button>
+        <button class="btn primary" {% if tiles | length > 1 or view.here_only %}:disabled="!pick"{% endif %}><span class="spin"></span><i class="bi bi-copy"></i> {{ t("clone.submit") }}</button>
+      </div>
+    </div>
+    {% endif %}
+  </form>
+</div>

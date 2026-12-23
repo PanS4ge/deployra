@@ -12,6 +12,7 @@
       <td>
         <div class="row" style="justify-content: flex-end; gap: 6px">
           <a class="btn sm ghost" href="/settings/backup/db/{{ sid }}/download/{{ d.name }}" hx-boost="false"><i class="bi bi-download"></i> {{ t("backup.db_download") }}</a>
+          <button type="button" class="btn sm ghost" hx-post="/settings/backup/db/{{ sid }}/check" hx-vals='{"name": "{{ d.name }}"}' hx-swap="none"><i class="bi bi-patch-check"></i> {{ t("backup.db_test") }}</button>
           <form hx-post="/settings/backup/db/{{ sid }}/restore" hx-swap="none" hx-confirm="{{ t('backup.db_restore_confirm', container=container) }}" data-danger>
             <input type="hidden" name="name" value="{{ d.name }}">
             <button class="btn sm danger ghost"><i class="bi bi-arrow-counterclockwise"></i> {{ t("backup.db_restore") }}</button>

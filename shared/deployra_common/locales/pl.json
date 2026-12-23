@@ -71,7 +71,10 @@
       "waiting_sync": "Deployra-WG czeka na synchronizację z panelem Deployry.",
       "wg_off": "WireGuard wyłączony (DEPLOYRA_WG=off) — tryb deweloperski",
       "ext_up": "Zewnętrzny WireGuard {name} działa: {routes}",
-      "ext_failed": "Zewnętrzny WireGuard {name}: {error}"
+      "ext_failed": "Zewnętrzny WireGuard {name}: {error}",
+      "watchdog_down": "Panel nie odzywa się od {minutes} min. Wysyłam powiadomienia.",
+      "watchdog_up": "Panel znowu się odzywa",
+      "watchdog_send_failed": "Powiadomienie o panelu ({name}): {error}"
     },
     "nginx_pending": "nginx nie odpowiada (kontener nie działa?) — konfiguracja zostanie użyta przy starcie",
     "no_lego": "brak programu lego w obrazie bramki",
@@ -105,6 +108,26 @@
     "banned": {
       "title": "Dostęp zablokowany",
       "text": "Twój adres IP został zablokowany przez administratora tej strony."
+    },
+    "sleep": {
+      "title": "Aplikacja śpi",
+      "text": "Dawno nikogo tu nie było, więc aplikacja się zdrzemnęła. Właśnie ją budzę, a strona otworzy się sama za chwilę."
+    },
+    "down": {
+      "title": "Zaraz wracamy",
+      "text": "Ta strona chwilowo nie odpowiada. Nic nie musisz robić, odświeży się sama, gdy tylko wróci."
+    },
+    "maintenance": {
+      "title": "Przerwa techniczna",
+      "text": "Coś tu ulepszamy. Wróć za jakiś czas, strona odświeży się sama, gdy skończymy."
+    },
+    "limited": {
+      "title": "Za dużo zapytań",
+      "text": "Z Twojego adresu przyszło zbyt wiele zapytań naraz. Odczekaj kilka sekund i odśwież stronę."
+    },
+    "country": {
+      "title": "Strona niedostępna",
+      "text": "Właściciel nie udostępnia tej strony w Twoim kraju."
     }
   },
   "node": {
@@ -201,7 +224,11 @@
       "no_commit": "nie udało się odczytać commita",
       "no_dockerfile": "brak pliku {file} w repozytorium",
       "path_escape": "ścieżka {path} wychodzi poza repozytorium",
-      "build_args": "argumenty budowania (wartości ukryte): {names}"
+      "build_args": "argumenty budowania (wartości ukryte): {names}",
+      "no_folder": "w repozytorium nie ma katalogu {folder}",
+      "empty_repo": "repozytorium jest puste",
+      "timeout": "serwer Gita nie odpowiedział na czas",
+      "unreachable": "Nie udało się odczytać repozytorium ({error}). Sprawdź adres, a przy prywatnym także token albo klucz."
     },
     "job": {
       "adopt": "Przejęcie kontenera jako {name}",
@@ -303,7 +330,10 @@
       "unpacking_files": "Rozpakowuję pliki aplikacji",
       "unpacking_volume": "Rozpakowuję wolumen {name}",
       "volume_overwrite": "Wolumen {name} już istnieje — zastępuję jego zawartość",
-      "wrong_app": "Paczka należy do innej aplikacji ({slug})"
+      "wrong_app": "Paczka należy do innej aplikacji ({slug})",
+      "unlisted": "Wolumen {name} nie jest zapisany w ustawieniach aplikacji, więc kopia go nie dostanie. Żeby go kopiować, dopisz go w edycji aplikacji i wdróż ją ponownie",
+      "volume_left": "Pomijam wolumen {name}: nie jest opisany w pliku compose",
+      "volume_taken": "Wolumen {name} już istnieje. Wybierz inną nazwę dla kopii"
     },
     "unknown_action": "nieznana akcja: {action}",
     "unpack_failed": "nie udało się rozpakować archiwum: {error}",
@@ -340,7 +370,32 @@
       "no_address": "Kontener {name} nie ma adresu w sieci Dockera ani opublikowanego portu bazy",
       "no_container": "Nie ma kontenera {name}",
       "not_running": "Kontener {name} nie działa",
-      "no_table": "Nie ma tabeli {name}"
+      "no_table": "Nie ma tabeli {name}",
+      "rolled_back": "PostgreSQL wykonuje cały tekst jako jedną transakcję, więc wcześniejsze instrukcje też cofnął.",
+      "dump_failed": "Zrzut bazy się nie udał (kod {code}): {output}",
+      "test_unsupported": "Tej bazy nie umiem sprawdzić ({kind})",
+      "test_secret_files": "Hasło tej bazy leży w pliku (zmienna z _FILE), więc tymczasowa kopia nie wystartuje",
+      "test_busy": "Na tym węźle trwa inny test kopii",
+      "test_no_memory": "Za mało wolnej pamięci na test: potrzeba {need} MB, wolne {free} MB",
+      "test_not_started": "Tymczasowa baza nie wystartowała: {logs}",
+      "edit_unsupported": "W tej bazie nie da się zmieniać danych z podglądu",
+      "edit_system": "To baza samego serwera, danych w niej nie zmienia się ręcznie",
+      "edit_view": "To widok, a nie tabela. Zmień dane w tabeli, z której korzysta",
+      "edit_binary": "Danych binarnych nie da się tu zmienić",
+      "no_key": "Tabela nie ma klucza głównego, więc nie da się wskazać jednego wiersza. Użyj zakładki SQL",
+      "bad_key": "Nie udało się wskazać wiersza. Odśwież stronę",
+      "row_gone": "Tego wiersza już nie ma. Odśwież stronę",
+      "many_rows": "Zmiana objęłaby inną liczbę wierszy niż jeden, więc ją cofnięto. Użyj zakładki SQL",
+      "no_column": "Nie ma kolumny {name}",
+      "no_null": "Kolumna {name} nie przyjmuje NULL",
+      "no_collection": "Nie ma kolekcji {name}",
+      "mongo_share": "w {percent}% dokumentów",
+      "mongo_syntax": "Nie rozumiem polecenia w linii {line}, przy „{near}”. Pisz jak w mongosh, np. db.kolekcja.find({pole: 1}). Zmienne, pętle i funkcje JavaScriptu nie działają.",
+      "mongo_unknown": "Konsola nie zna metody „{name}”. Każde polecenie serwera wykona db.runCommand({…}).",
+      "mongo_args": "Metoda „{name}” ma złą liczbę argumentów",
+      "mongo_document": "Tu musi być dokument {…}, a jest: {value}",
+      "mongo_operators": "Zmiana wymaga operatora, np. {$set: {pole: 1}}. Cały dokument podmienia replaceOne.",
+      "mongo_replace": "replaceOne przyjmuje cały dokument, bez operatorów jak $set"
     },
     "inplace": {
       "start": "Aktualizacja w miejscu: {name} — {old} → {new}",
@@ -440,6 +495,9 @@
     },
     "stackify": {
       "local_image": "Obraz usługi {name} ({image}) zbudowano na tym serwerze, więc nie da się go pobrać na innym. Przed przenosinami zbuduj go z repozytorium."
+    },
+    "disk": {
+      "no_cache_prune": "nie udało się wyczyścić cache budowania"
     }
   },
   "srv": {
@@ -502,7 +560,8 @@
       "bad_env_quote": "niezamknięty cudzysłów w pliku .env przy: {line}",
       "bad_env_scope": "nieznany zakres zmiennej: {scope}",
       "bad_url": "nieprawidłowy adres panelu",
-      "bad_health_path": "ścieżka sprawdzania zdrowia musi zaczynać się od / (np. /up)"
+      "bad_health_path": "ścieżka sprawdzania zdrowia musi zaczynać się od / (np. /up)",
+      "bad_country": "nieprawidłowy kod kraju: {code}"
     },
     "upd": {
       "bad_version": "nieprawidłowy numer wersji: {value}",

@@ -28,7 +28,8 @@ from deployra_common.schemas import AppSource, AppSpec, VolumeMount
 
 from ..db import now
 from ..i18n import t
-from . import access, deploy, dns, docker_run, node_ingress, node_join, resources
+from ..plugins import read_fields
+from . import access, deploy, disk_care, dns, docker_run, node_ingress, node_join, resources, suffixes
 
 STACK_KINDS = ("template", "image", "docker", "compose")
 KINDS = (*STACK_KINDS, "static", "runtime", "git")
@@ -50,15 +51,28 @@ DATA_PATH = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
 
 
 def known_domains(panel: Any) -> list[str]:
-    """Domeny, które panel już obsługuje: domena aplikacji, certyfikaty wildcard i domeny nadrzędne host proxy."""
+    """Domeny administratora: domena aplikacji, certyfikaty wildcard i domeny nadrzędne host proxy.
+
+    Bez domen przyniesionych przez użytkowników, stron w archiwum i końcówek, których nikt nie ma na własność (glogow.pl, com.pl).
+    """
+    from .own_domain import foreign_sites
+
+    foreign = foreign_sites(panel)
     found = {str(panel.db.setting("base_domain") or "").lower()}
     for row in panel.db.fetchall("SELECT domains FROM certificates"):
         found |= {d[2:] for d in row["domains"] or [] if d.startswith("*.")}
-    for row in panel.db.fetchall("SELECT domains FROM sites"):
-        for domain in row["domains"] or []:
-            parts = domain.removeprefix("*.").split(".")
-            found.add(".".join(parts[1:]) if len(parts) > 2 else ".".join(parts))
-    return sorted(d for d in found if DOMAIN.match(d))
+    for row in panel.db.fetchall("SELECT id, domains FROM sites WHERE archived = 0"):
+        if row["id"] not in foreign:
+            found |= {suffixes.parent(d.lower().removeprefix("*.")) for d in row["domains"] or []}
+    return sorted(d for d in found if DOMAIN.match(d) and not suffixes.is_suffix(d))
+
+
+def hide_domain(panel: Any, domain: str, hide: bool) -> None:
+    """Domena, która nie należy do administratora, znika z listy do rozdania. Kont, które już ją mają, to nie zmienia."""
+    hidden = set(panel.db.setting("hidden_domains") or [])
+    if hide and domain not in known_domains(panel):
+        raise ValueError(t("guest.bad_domain", domain=domain or "—"))
+    panel.db.set_setting("hidden_domains", sorted(hidden | {domain} if hide else hidden - {domain}))
 
 
 def quota_from_form(panel: Any, form: Any) -> dict[str, Any]:
@@ -75,6 +89,7 @@ def quota_from_form(panel: Any, form: Any) -> dict[str, Any]:
     nodes = [int(n) for n in form.getlist("quota_node") if str(n).isdigit() and panel.node(int(n))]
     return {"servers": None if form.get("quota_servers_free") else int(number("quota_servers", 1, 1, MAX_SERVERS)),
             "memory_mb": None if form.get("quota_memory_free") else int(number("quota_memory", 2048, MIN_MB, 1048576)),
+            "disk_mb": int(number("quota_disk", 0, 0, 1048576) * 1024) or None, "disk_stop": bool(form.get("quota_disk_stop")),
             "cpus": number("quota_cpus", 0, 0, 256) or None, "domains": sorted(domains), "own_domain": bool(form.get("quota_own_domain")), "nodes": nodes,
             "pick_node": bool(form.get("quota_pick_node"))}  # fmt: skip
 
@@ -110,10 +125,11 @@ def offers(panel: Any) -> list[dict[str, Any]]:
     out = []
     minecraft = panel.plugins.app_template("apps-catalog:minecraft")
     if minecraft:
-        out.append({"key": minecraft["key"], "name": minecraft["name"], "description": minecraft["description"], "icon": minecraft["icon"], "game": True, "db": False})
+        out.append({"key": minecraft["key"], "name": minecraft["name"], "description": minecraft["description"], "icon": minecraft["icon"], "game": True, "db": False,
+                    "fields": minecraft["fields"]})  # fmt: skip
     for tpl in panel.plugins.app_templates():
         out.append({"key": tpl["key"], "name": tpl["name"], "description": tpl["description"], "icon": tpl["icon"], "game": tpl["category"] == "games",
-                    "db": tpl["category"] == "database"})  # fmt: skip
+                    "db": tpl["category"] == "database", "fields": (panel.plugins.app_template(tpl["key"]) or {}).get("fields") or []})  # fmt: skip
     return out
 
 
@@ -342,13 +358,18 @@ def _number(form: Any, *keys: str) -> int:
     return int(value) if value.isdigit() else 0
 
 
-def _stack_source(panel: Any, form: Any, kind: str, key: str) -> dict[str, Any]:
+def _stack_source(panel: Any, form: Any, kind: str, key: str, limit_mb: int | None = None) -> dict[str, Any]:
     """Obraz, docker run, compose albo szablon → dane stacka: {source, env, container_port, game, trusted}."""
     if kind == "template":
         offer = next((o for o in offers(panel) if o["key"] == key), None)
         prefill = panel.plugins.app_template(key) if offer else None
         if not prefill:
             raise ValueError(t("msg.no_template"))
+        env, scopes = envfile.parse(prefill.get("env") or "")
+        need = prefill.get("memory_mb") or 0
+        if offer["game"] and limit_mb and limit_mb < need and "MEMORY" not in env:  # gra bez pamięci tylko by się restartowała
+            raise ValueError(t("guest.game_ram", name=prefill["name"], need=need, ram=limit_mb))
+        prefill["env"] = envfile.dump({**env, **read_fields(prefill, form)}, scopes)
         return {**from_template(prefill), "game": offer["game"], "trusted": True}
     if kind == "image":
         if not (image := _text(form, "image")):
@@ -375,6 +396,10 @@ def _app_source(form: Any, kind: str) -> AppSource:
     url = _text(form, "git_url")
     if not url.startswith("https://") and not _text(form, "git_ssh_key"):
         raise ValueError(t("guest.git_https"))
+    if _text(form, "git_mode") == "runtime":
+        return AppSource(**{**_app_source(form, "runtime").model_dump(), "git_url": url, "git_branch": _text(form, "git_branch", "main"),
+                            "build_context": _text(form, "build_context", "."), "git_token": _text(form, "git_token") or None,
+                            "git_ssh_key": _text(form, "git_ssh_key") or None})  # fmt: skip
     return AppSource(kind="git", git_url=url, git_branch=_text(form, "git_branch", "main"), dockerfile=_text(form, "dockerfile", "Dockerfile"),
                      build_context=_text(form, "build_context", "."), git_static_dir=_text(form, "git_static_dir") or None,
                      git_token=_text(form, "git_token") or None, git_ssh_key=_text(form, "git_ssh_key") or None)  # fmt: skip
@@ -417,7 +442,7 @@ async def create(panel: Any, user: dict[str, Any], form: Any, panel_url: str, up
     domain, own = pick_address(panel, quota, form)
     internal = _text(form, "addr") == "internal"
     worker = False
-    stack = _stack_source(panel, form, kind, key) if kind in STACK_KINDS else None
+    stack = _stack_source(panel, form, kind, key, quota.get("memory_mb")) if kind in STACK_KINDS else None
     own_env, own_scopes = envfile.parse(_text(form, "env"))
     check_env(own_env)
     if stack:
@@ -435,6 +460,7 @@ async def create(panel: Any, user: dict[str, Any], form: Any, panel_url: str, up
             env["MEMORY"] = f"{max(512, int(quota['memory_mb'] * 0.75))}M"
     else:
         game, source, env, scopes = False, _app_source(form, kind), own_env, own_scopes
+        kind = source.kind  # Git bez Dockerfile to aplikacja ze środowiskiem
         port = _number(form, "container_port", "port")
         worker = kind == "runtime" and not port and not RUNTIMES[source.runtime or ""].port
         if worker:  # bot albo skrypt nie ma czego wystawiać
@@ -444,11 +470,13 @@ async def create(panel: Any, user: dict[str, Any], form: Any, panel_url: str, up
     if not domain and not internal and not game and not worker:  # strony idą przez reverse proxy, żeby nie zjadać portów
         raise ValueError(t("guest.needs_domain"))
 
+    disk_care.check_room(panel, user)
     async with LOCK:
         if not can_create(panel, user):
             raise ValueError(t("guest.limit", count=quota["servers"]))
+        repo = not stack and kind == "runtime" and bool(source.git_url)
         node = await choose_node(panel, quota, quota.get("memory_mb") or resources.DEFAULT_NEED, _number(form, "node_id"), game,
-                                 deploy.INTERNAL_SINCE if internal else deploy.ISOLATED_SINCE if kind in ("runtime", "git") else None)  # fmt: skip
+                                 deploy.GIT_RUNTIME_SINCE if repo else deploy.INTERNAL_SINCE if internal else deploy.ISOLATED_SINCE if kind in ("runtime", "git") else None)  # fmt: skip
         if own and game and not public_host(node):
             raise ValueError(t("own.game_no_ip"))
         slug = _slug(panel, name, user["id"])
@@ -467,7 +495,7 @@ async def create(panel: Any, user: dict[str, Any], form: Any, panel_url: str, up
                            volumes=_data_volume(form, user["id"], slug) if kind == "git" and not source.git_static_dir else [])  # fmt: skip
             if open_ports is not None and spec.container_port and not web and not internal and not source.git_static_dir:
                 spec.host_port = _open_port(open_ports, busy)
-        if upload and kind in ("static", "runtime"):  # pliki trafiają na węzeł przed pierwszym wdrożeniem
+        if upload and kind in ("static", "runtime") and not repo:  # pliki trafiają na węzeł przed pierwszym wdrożeniem
             await panel.node_client(node).upload_file(f"/api/apps/{slug}/upload", upload)
         options = {"https": True, "force_ssl": True, "dns": bool(panel.db.setting("cloudflare_token")) and not own}
         app_id = deploy.create_app_row(panel, name, node["id"], spec, options)
@@ -503,11 +531,13 @@ def change_source(panel: Any, app: dict[str, Any], form: Any) -> None:
     spec, options = deploy.load(panel, app)
     data = spec.model_dump()
     port = _number(form, "container_port")
-    if app["kind"] == "git":
-        fresh = _app_source(form if _text(form, "git_ssh_key") or not spec.source.git_ssh_key else {**form, "git_ssh_key": spec.source.git_ssh_key}, "git")
+    if spec.source.git_url:
+        given = {**form, "git_mode": spec.source.kind if spec.source.kind == "runtime" else "", "runtime": spec.source.runtime or ""}
+        fresh = _app_source(given if _text(form, "git_ssh_key") or not spec.source.git_ssh_key else {**given, "git_ssh_key": spec.source.git_ssh_key}, "git")
         fresh.git_token = fresh.git_token or spec.source.git_token
         if bool(fresh.git_static_dir) != bool(spec.source.git_static_dir):  # strona i kontener to inne uprawnienia i adres
             fresh.git_static_dir = spec.source.git_static_dir
+        port = port if spec.container_port else 0
     else:
         fresh = _app_source({**form, "runtime": spec.source.runtime}, "runtime")
         port = port if spec.container_port else 0

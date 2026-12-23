@@ -61,6 +61,13 @@
       <div class="row" style="justify-content: flex-end"><button class="btn">{{ t("common.save") }}</button></div>
     </form>
   </div>
+  {% if has(user, P.ALLOW_MODIFY_DOCKERS) %}
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-receipt"></i> {{ t("costs.title") }}</h3></div>
+    <div class="card-body row between" style="gap: 10px; flex-wrap: wrap"><span class="small" style="flex: 1 1 200px">{{ t("costs.text") }}</span>
+      <a class="btn" href="/nodes/costs#node-{{ node.id }}">{{ t("costs.set_up") }}</a></div>
+  </div>
+  {% endif %}
   <div class="card" id="ram">
     <div class="card-head"><h3><i class="bi bi-distribute-vertical"></i> {{ t("ram.title") }}</h3><span class="spacer"></span>
       {% if node.ram_balance %}<span class="badge ok">{{ t("ram.on") }}</span>{% endif %}</div>

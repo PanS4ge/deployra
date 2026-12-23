@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
+from typing import Any
 
+from deployra_common.detect import detect
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
 
 from .compose import run_streaming
+
+
+REMOTE_TIMEOUT = 90
 
 
 def _auth_env(token: str | None) -> dict[str, str]:
@@ -60,6 +67,55 @@ def checkout(job: Job, builds_dir: Path, data_dir: Path, slug: str, url: str, br
         raise JobFailed(tr("node.git.no_commit"))
     job.log(f"Commit {sha[:12]}")
     return repo, sha
+
+
+def remote_heads(data_dir: Path, builds_dir: Path, url: str, token: str | None, ssh_key: str | None) -> dict[str, Any]:
+    """Domyślna gałąź i commity wszystkich gałęzi, bez pobierania plików. Sprawdza też, czy węzeł ma dostęp do repozytorium."""
+    with tempfile.TemporaryDirectory(dir=_made(builds_dir), prefix=".git-") as tmp:
+        out = _quiet(["ls-remote", "--symref", url, "HEAD", "refs/heads/*"], None, {**_auth_env(token), **_ssh_env(Path(tmp), data_dir, ssh_key)})
+    default, branches = None, {}
+    for line in out.splitlines():
+        left, _, ref = line.partition("\t")
+        if left.startswith("ref: refs/heads/") and ref == "HEAD":
+            default = left.removeprefix("ref: refs/heads/")
+        elif ref.startswith("refs/heads/") and len(branches) < 1000:
+            branches[ref.removeprefix("refs/heads/")] = left
+    return {"default": default or next(iter(branches), None), "branches": branches}
+
+
+def inspect(data_dir: Path, builds_dir: Path, source: Any) -> dict[str, Any]:
+    """Co jest w repozytorium i jak to uruchomić (`deployra_common.detect`). Klon trafia do katalogu tymczasowego."""
+    heads = remote_heads(data_dir, builds_dir, source.git_url, source.git_token, source.git_ssh_key)
+    branch = source.git_branch if source.git_branch in heads["branches"] else heads["default"]
+    if not branch:
+        raise JobFailed(tr("node.git.empty_repo"))
+    with tempfile.TemporaryDirectory(dir=_made(builds_dir), prefix=".git-", ignore_cleanup_errors=True) as tmp:
+        repo = Path(tmp) / "repo"
+        _quiet(["clone", "--quiet", "--depth", "1", "--branch", branch, source.git_url, str(repo)], None,
+               {"GIT_LFS_SKIP_SMUDGE": "1", **_auth_env(source.git_token), **_ssh_env(Path(tmp), data_dir, source.git_ssh_key)})  # fmt: skip
+        folder = inside(repo, source.build_context)
+        if not folder.is_dir():
+            raise JobFailed(tr("node.git.no_folder", folder=source.build_context))
+        return {"branch": branch, "branches": sorted(heads["branches"]), "found": detect(folder)}
+
+
+def _made(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _quiet(args: list[str], cwd: Path | None, env: dict[str, str]) -> str:
+    """Git bez zadania i logu; błąd z ostatnią linią komunikatu gita (token jest w zmiennych, więc się w nim nie pojawi)."""
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **env}, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=REMOTE_TIMEOUT, check=False)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        raise JobFailed(tr("node.git.timeout")) from None
+    if done.returncode:
+        lines = [line for line in done.stderr.strip().splitlines() if line.strip()] or ["git"]
+        reason = next((line for line in lines if line.startswith(("fatal:", "remote:", "ERROR:"))), lines[-1])
+        raise JobFailed(tr("node.git.unreachable", error=re.sub(r"(https?://)[^/@\s]+@", r"\1", reason)[:300]))
+    return done.stdout
 
 
 def _safe_url(url: str) -> str:

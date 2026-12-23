@@ -2,6 +2,16 @@
 {% from "_macros.html" import empty, meter, status_badge %}
 {% block actions %}{% if can_create %}<a class="btn primary" href="/servers/new"><i class="bi bi-plus-lg"></i> {{ t("guest.new") }}</a>{% endif %}{% endblock %}
 {% block content %}
+{% if disk %}
+<div class="card" id="disk-limit">
+  <div class="card-body stack" style="gap: 8px">
+    <div class="row between" style="gap: 8px; flex-wrap: wrap"><span><i class="bi bi-device-hdd"></i> {{ t("diskcare.yours", used=disk.used | bytes, limit=disk.limit | bytes) }}</span>
+      <button class="btn sm ghost" hx-post="/servers/disk" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-clockwise"></i> {{ t("diskcare.recount") }}</button></div>
+    {{ meter(disk.percent) }}
+    {% if disk.percent >= 100 %}<div class="small" style="color: var(--err)">{{ t("diskcare.over") }}</div>{% endif %}
+  </div>
+</div>
+{% endif %}
 {% if rows %}
 <div class="grid grid-auto">
   {% for r in rows %}{% set u = r.usage or {} %}

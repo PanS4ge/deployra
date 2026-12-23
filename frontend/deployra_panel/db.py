@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 JSON_COLUMNS = {"domains", "target", "redirect", "locations", "users", "clients", "lan_subnets", "info", "login_users", "external_wg", "vulns", "items",
                 "ignored_ids", "ssh", "backup_codes", "details", "default_dns",
-                "default_allowed_ips", "client_dns", "client_allowed_ips", "origin", "pinned", "quota", "dns_check", "app_ids"}  # fmt: skip
+                "default_allowed_ips", "client_dns", "client_allowed_ips", "origin", "pinned", "quota", "dns_check", "app_ids", "sleep", "slept", "guard", "maintenance", "git", "preview", "cleanup", "cleanup_last", "net_mark", "billing"}  # fmt: skip
 
 
 def now() -> str:

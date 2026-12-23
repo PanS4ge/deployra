@@ -29,7 +29,7 @@ def resolve_target(panel: Any, target: dict | None, nodes: dict[int, dict]) -> U
     return Upstream(scheme=target.get("scheme", "http"), host=host, port=int(target["port"]), path=target.get("path") or "")
 
 
-def site_model(panel: Any, row: dict, nodes: dict[int, dict]) -> Site | None:
+def site_model(panel: Any, row: dict, nodes: dict[int, dict], asleep: bool = False) -> Site | None:
     try:
         upstream = resolve_target(panel, row.get("target"), nodes) if row["kind"] == "proxy" else None
         if row["kind"] == "proxy" and upstream is None:
@@ -66,6 +66,9 @@ def site_model(panel: Any, row: dict, nodes: dict[int, dict]) -> Site | None:
             advanced=row.get("advanced") or "",
             max_body_mb=row.get("max_body_mb") or 100,
             enabled=bool(row["enabled"]),
+            asleep=asleep and row["kind"] == "proxy",
+            guard=row.get("guard") or None,
+            maintenance=row.get("maintenance") or None,
         )
     except (ValidationError, ValueError, KeyError, TypeError) as exc:
         logger.warning(f"Host #{row.get('id')} pominięty: {exc}")
@@ -88,7 +91,10 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
             return True
 
         site_rows = [s for s in site_rows if site_belongs_to_gw(s)]
-    sites = [s for s in (site_model(panel, row, nodes) for row in site_rows) if s]
+    from . import sleep
+
+    asleep = sleep.asleep_sites(panel, site_rows)
+    sites = [s for s in (site_model(panel, row, nodes, row["id"] in asleep) for row in site_rows) if s]
     streams = []
     for row in db.all("streams"):
         host = row["upstream_host"]

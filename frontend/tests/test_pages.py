@@ -1,7 +1,7 @@
 import pytest
 
 PAGES = [
-    "/", "/apps", "/apps/new", "/nodes", "/nodes/add", "/uptime", "/proxy/hosts", "/proxy/redirects", "/proxy/dead",
+    "/", "/apps", "/apps/new", "/nodes", "/nodes/costs", "/nodes/add", "/uptime", "/proxy/hosts", "/proxy/redirects", "/proxy/dead",
     "/proxy/streams", "/proxy/access", "/proxy/access/new", "/proxy/hosts/new", "/proxy/hosts/new?kind=redirect",
     "/proxy/hosts/new?kind=dead", "/certs", "/tunnel", "/import/npm", "/jobs", "/settings", "/settings/dns",
     "/settings/users", "/settings/backup", "/settings/risky", "/settings/env-groups", "/notifications", "/analytics/spark?domains=a.example.com",

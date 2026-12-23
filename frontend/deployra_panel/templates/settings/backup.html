@@ -194,6 +194,7 @@
           </div>
           <div class="row" style="gap: 6px">
             <button type="button" class="btn sm" hx-post="/settings/backup/db/{{ s.id }}/run" hx-swap="none"><i class="bi bi-play-fill"></i> {{ t("backup.db_run") }}</button>
+            <button type="button" class="btn sm ghost" hx-post="/settings/backup/db/{{ s.id }}/check" hx-swap="none" title="{{ t('backup.db_test_hint') }}"><i class="bi bi-patch-check"></i> {{ t("backup.db_test") }}</button>
             <button type="button" class="btn sm ghost" hx-get="/settings/backup/db/{{ s.id }}/files" hx-target="#db-files-{{ s.id }}" hx-swap="innerHTML"><i class="bi bi-files"></i> {{ t("backup.db_files") }}</button>
             <button type="button" class="btn sm danger ghost" hx-post="/settings/backup/db/{{ s.id }}/delete" hx-confirm="{{ t('backup.db_delete_confirm') }}" hx-swap="none"><i class="bi bi-trash"></i> {{ t("backup.db_delete") }}</button>
           </div>
@@ -202,6 +203,14 @@
           {{ t("backup.db_last") }}: {% if s.last_run %}{{ s.last_run|dt }}{% else %}{{ t("backup.db_never") }}{% endif %}
           {% if s.last_status == "ok" %} · <span class="badge ok"><i class="bi bi-check-circle"></i> {{ t("backup.status_ok") }}</span>{% if s.last_size %} · {{ s.last_size|bytes }}{% endif %}
           {% elif s.last_status == "error" %} · <span class="badge err"><i class="bi bi-exclamation-circle"></i> {{ t("backup.status_err") }}</span> <span>{{ s.last_message }}</span>{% endif %}
+        </div>
+        <div class="small dim">
+          {{ t("backup.db_test_last") }}: {% if s.id in db_checking %}<span class="badge"><span class="spin"></span> {{ t("backup.db_running") }}</span>
+          {% elif s.test_at %}{{ s.test_at|dt }} ·
+          {% if s.test_status == "ok" %}<span class="badge ok"><i class="bi bi-check-circle"></i> {{ t("backup.db_test_ok") }}</span>
+          {% elif s.test_status == "skipped" %}<span class="badge warn">{{ t("backup.db_test_skipped") }}</span>
+          {% else %}<span class="badge err"><i class="bi bi-exclamation-circle"></i> {{ t("backup.db_test_bad") }}</span>{% endif %} <span>{{ s.test_message or "" }}</span>
+          {% else %}{{ t("backup.db_never") }}{% endif %}
         </div>
         <form class="row" method="post" action="/settings/backup/db/{{ s.id }}" style="gap: 8px; flex-wrap: wrap; align-items: flex-end">
           <div>
@@ -215,6 +224,10 @@
           <label class="checkbox-label" style="padding-bottom: 8px">
             <input type="checkbox" name="enabled" value="1" {% if s.enabled %}checked{% endif %}>
             <span>{{ t("backup.db_enabled") }}</span>
+          </label>
+          <label class="checkbox-label" style="padding-bottom: 8px" title="{{ t('backup.db_test_hint') }}">
+            <input type="checkbox" name="verify" value="1" {% if s.verify %}checked{% endif %}>
+            <span>{{ t("backup.db_verify") }}</span>
           </label>
           <button type="submit" class="btn sm"><i class="bi bi-check-lg"></i> {{ t("backup.db_save") }}</button>
         </form>

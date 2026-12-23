@@ -57,6 +57,7 @@ class Runtime:
     start: str  # polecenie startowe (sh -c)
     port: int | None  # domyślny port HTTP; None = proces w tle (bot, worker, skrypt)
     install: str = ""  # instalacja zależności (sh -c) — w `build_image` albo `image`
+    install_needs: str = ""  # plik, bez którego nie ma czego instalować (nie pobieramy wtedy `build_image`)
     build_image: str = ""  # osobny obraz do kompilacji (Go, Rust); aplikacja działa w lżejszym `image`
     base: str = ""  # Dockerfile obrazu bazowego budowanego raz na węźle (np. rozszerzenia PHP)
     mount: str = "/app"
@@ -106,6 +107,8 @@ RUNTIMES: dict[str, Runtime] = {
                 "RUN docker-php-ext-install -j\"$(nproc)\" mysqli pdo_mysql >/dev/null && a2enmod rewrite headers >/dev/null\n"
             ),
             start=APACHE_PORT + "chown -R www-data:www-data /var/www/html 2>/dev/null; exec apache2-foreground",
+            install="composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --ignore-platform-reqs",
+            build_image="composer:2", install_needs="composer.json",
             port=80, mount="/var/www/html", memory_mb=256, live=True,
             starter={"index.php": "<?php $v = PHP_VERSION; ?>\n<!doctype html>\n<meta charset=\"utf-8\">\n<title>PHP <?= $v ?></title>\n"
                                   f"{HELLO_HTML}\n<p>PHP <?= $v ?></p>\n"},

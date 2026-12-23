@@ -1,6 +1,8 @@
 """Ustawienia aplikacji: formularz otwarty i zapisany bez zmian daje dokładnie tę samą specyfikację (1:1)."""
 
+import json
 import re
+from html import unescape
 from html.parser import HTMLParser
 
 import pytest
@@ -15,12 +17,14 @@ class EditForm(HTMLParser):
 
     def __init__(self, html: str):
         super().__init__(convert_charrefs=True)
-        top = re.search(r"kind: '(\w+)', runtime: '([^']*)', rport: '([^']*)',\s*mem: '([^']*)'", html)
-        self.ctx = dict(zip(("kind", "runtime", "rport", "mem"), top.groups()))
+        top = re.search(r"kind: '(\w+)', gmode: '(\w+)', runtime: '([^']*)', rport: '([^']*)',\s*mem: '([^']*)'", html)
+        self.ctx = dict(zip(("kind", "gmode", "runtime", "rport", "mem"), top.groups()))
+        self.ctx["cport"] = self.ctx["rport"]
         entry = re.search(r"mem: '[^']*', entry: (?:&#34;|\")([^&\"]*)", html)  # plik startowy (`x-model="entry"`)
         self.ctx["entry"] = entry.group(1) if entry else ""
-        found = re.search(r"gstatic: (true|false)", html)
-        self.ctx["gstatic"] = bool(found and found.group(1) == "true")
+        git = json.loads(unescape(re.search(r'x-data="gitSource\((.*?)\)"', html).group(1)))  # pola sekcji „Git” (komponent w app.js)
+        self.ctx.update(account=str(git["account"] or ""), url=git["url"], branch=git["branch"], dir=git["dir"], sdir=git["sdir"], rt=git["runtime"],
+                        gentry=git["entry"], gstart=git["start"], ginstall=git["install"], q="")  # fmt: skip
         self.ctx["bg"] = "bg: true" in html
         self.inside, self.textarea, self.data = False, None, {}
         self.feed(html)
@@ -49,6 +53,8 @@ class EditForm(HTMLParser):
                 self._add(attrs, str(self.ctx[attrs[":value"]]))
             else:
                 self._add(attrs, attrs.get("value") or "")
+        elif tag == "select" and attrs.get("x-model") in self.ctx:
+            self._add(attrs, str(self.ctx[attrs["x-model"]]))
         elif tag == "textarea":
             self.textarea = [attrs, ""]
 
@@ -76,6 +82,9 @@ SPECS = {
     "budowany": ({"source": {"kind": "git", "git_url": "https://github.com/ktos/repo.git", "git_branch": "dev", "git_token": "tajny",
                              "dockerfile": "docker/Dockerfile", "build_context": "app"}, "container_port": 3000}, {}),
     "strona-git": ({"source": {"kind": "git", "git_url": "git@github.com:ktos/www.git", "git_static_dir": "public"}}, {}),
+    "z-gita": ({"source": {"kind": "runtime", "runtime": "python-flask", "git_url": "https://github.com/ktos/sklep.git", "git_branch": "dev", "git_token": "tajny",
+                           "build_context": "serwer", "entry": "main.py", "install_command": "pip install -r wymagania.txt"}, "container_port": 5000}, {}),
+    "bot-z-gita": ({"source": {"kind": "runtime", "runtime": "python-script", "git_url": "git@github.com:ktos/bot.git", "start_command": "python bot.py"}}, {}),
     "flask": ({"source": {"kind": "runtime", "runtime": "python-flask", "start_command": "gunicorn -b 0.0.0.0:8000 app:app"},
                "memory_mb": 192, "domains": ["f.example.com"]}, {"https": True}),
     "bot": ({"source": {"kind": "runtime", "runtime": "python-script"}}, {}),

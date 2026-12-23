@@ -71,8 +71,10 @@ def node_or_404(request: Request, node_id: int, panel: Panel = Depends(get_panel
 
 
 async def ws_session(websocket: WebSocket, panel: Panel) -> dict[str, Any] | None:
-    """Sesja z ciasteczka albo None, także gdy administrator wymaga 2FA, a konto go nie włączyło."""
+    """Sesja z ciasteczka albo None, także gdy konto ma hasło tymczasowe albo nie włączyło 2FA wymaganego przez administratora."""
     session = await run_in_threadpool(panel.sessions.load, websocket.cookies.get(SESSION_COOKIE))
+    if session and session.get("must_change_password"):
+        return None
     if session and not session.get("totp_secret") and await run_in_threadpool(panel.db.setting, "require_2fa"):
         return None
     return session

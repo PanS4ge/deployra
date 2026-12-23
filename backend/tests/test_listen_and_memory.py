@@ -68,6 +68,31 @@ def test_meminfo_file_wins(tmp_path):
     assert mem["total"] == 2048000 * 1024 and mem["used"] == 1024000 * 1024 and mem["source"] == "meminfo"
 
 
+def test_lxcfs_shows_only_the_node_container(tmp_path, monkeypatch):
+    """W LXC (Proxmox, mikr.us) lxcfs podaje węzłowi jego własny limit 192 MB i własne zużycie zamiast pamięci serwera."""
+    mounts = tmp_path / "mountinfo"
+    line = "812 790 0:62 /proc/meminfo {} ro,nosuid,nodev,relatime - {} rw,user_id=0,group_id=0,allow_other\n"
+    mounts.write_text("790 700 0:55 / / rw - overlay overlay rw\n" + line.format("/host/proc/meminfo", "fuse.lxcfs lxcfs"))
+    assert vitals.on_lxcfs("/host/proc/meminfo", mounts) and not vitals.on_lxcfs("/proc/meminfo", mounts)
+    mounts.write_text(line.format("/host/proc/meminfo", "proc proc"))
+    assert not vitals.on_lxcfs("/host/proc/meminfo", mounts) and not vitals.on_lxcfs("/host/proc/meminfo", tmp_path / "brak")
+
+    f = tmp_path / "meminfo"
+
+    def read(total_mb, docker_total, lxcfs, used=lambda: 313 << 20):
+        f.write_text(f"MemTotal: {total_mb * 1024} kB\nMemAvailable: {(total_mb - 52) * 1024} kB\n")
+        monkeypatch.setattr(vitals, "on_lxcfs", lambda path: lxcfs)
+        mem = vitals.HostMemory(meminfo_paths=(str(f),), docker_total=lambda: docker_total, containers_used=used).read()
+        return mem["total"] >> 20, mem["used"] and mem["used"] >> 20, mem["source"]
+
+    assert read(192, 3 << 30, True) == (3072, 313, "docker")  # limit kontenera węzła
+    assert read(192, 3 << 30, False) == (3072, 313, "docker")  # lxcfs nierozpoznany, ale Docker widzi co innego
+    assert read(1024, 1 << 30, True) == (1024, 313, "docker")  # bez limitu: ilość się zgadza, zużycie było samego węzła
+    assert read(192, 3 << 30, True, used=lambda: None) == (3072, None, "docker")
+    assert read(4096, 4 << 30, False) == (4096, 52, "meminfo")  # zwykły serwer
+    assert read(192, None, True) == (192, 52, "meminfo")  # Docker nie odpowiada
+
+
 def test_docker_view_replaces_physical_host(monkeypatch):
     big = SimpleNamespace(total=128 << 30, available=40 << 30, percent=70.0)
     monkeypatch.setattr(vitals.psutil, "virtual_memory", lambda: big)

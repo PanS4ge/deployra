@@ -568,8 +568,48 @@ def v46(dialect: str) -> list[str]:
     ]
 
 
+def v47(dialect: str) -> list[str]:
+    """Usypianie aplikacji, ochrona i przerwa techniczna hosta, konta Git i podgląd pull requestów, rodzaj bazy i jedna baza dla kilku aplikacji,
+    test kopii baz, sprzątanie dysku i limit dysku kont, transfer i opłaty węzłów."""
+    k = _types(dialect)
+    i, s, x, n, r, tail = k["id"], k["str"], k["text"], k["int"], k["real"], k["tail"]
+    return [
+        f"ALTER TABLE apps ADD COLUMN sleep {x}",  # {"mode": "", "on", "off"; "minutes": własny czas albo null}
+        f"ALTER TABLE apps ADD COLUMN slept {x}",  # {"at": kiedy zasnęła, "mem": ile RAM-u zwolniła}
+        f"ALTER TABLE apps ADD COLUMN last_visit_at {r}",
+        f"ALTER TABLE sites ADD COLUMN guard {x}",  # SiteGuard: kraje i limit zapytań
+        f"ALTER TABLE sites ADD COLUMN maintenance {x}",  # SiteMaintenance; NULL = strona działa normalnie
+        f"""CREATE TABLE git_accounts (
+            id {i}, name {s} NOT NULL, provider {s} NOT NULL, base_url {x} NOT NULL, token {x} NOT NULL, login {s}, created_at {s}
+        ){tail}""",
+        f"ALTER TABLE apps ADD COLUMN git {x}",  # automatyczne wdrażanie, opis pól w services/git_deploy.py
+        f"ALTER TABLE apps ADD COLUMN preview_of {n}",  # podgląd pull requesta: id aplikacji głównej
+        f"ALTER TABLE apps ADD COLUMN preview {x}",  # {number, title, branch, sha, url}
+        f"ALTER TABLE db_connections ADD COLUMN engine {s} NOT NULL DEFAULT 'mysql'",
+        f"ALTER TABLE db_backup_schedules ADD COLUMN verify {n} NOT NULL DEFAULT 0",  # próbne przywracanie raz w tygodniu
+        f"ALTER TABLE db_backup_schedules ADD COLUMN test_at {r}",
+        f"ALTER TABLE db_backup_schedules ADD COLUMN test_status {s}",  # ok, error, skipped
+        f"ALTER TABLE db_backup_schedules ADD COLUMN test_message {x}",
+        f"ALTER TABLE nodes ADD COLUMN cleanup {x}",  # {auto, threshold, days}; NULL = domyślne (services/disk_care.py)
+        f"ALTER TABLE nodes ADD COLUMN cleanup_last {x}",  # {at, deep_at, freed, images, errors}
+        f"ALTER TABLE apps ADD COLUMN disk_bytes {r}",  # INT w MySQL kończy się na 2 GB
+        f"ALTER TABLE apps ADD COLUMN disk_at {r}",
+        f"CREATE TABLE db_connection_apps (connection_id {n} NOT NULL, app_id {n} NOT NULL, PRIMARY KEY (connection_id, app_id)){tail}",
+        "INSERT INTO db_connection_apps (connection_id, app_id) SELECT id, app_id FROM db_connections WHERE app_id IS NOT NULL",
+        f"CREATE TABLE node_traffic (node_id {n} NOT NULL, day {s} NOT NULL, rx {r} NOT NULL DEFAULT 0, tx {r} NOT NULL DEFAULT 0, PRIMARY KEY (node_id, day)){tail}",
+        f"ALTER TABLE nodes ADD COLUMN net_mark {x}",  # ostatni stan liczników sieci: {rx, tx, boot}
+        f"ALTER TABLE nodes ADD COLUMN billing {x}",  # limit transferu, dzień rozliczenia, termin i koszt odnowienia
+    ]
+
+
+def v48(dialect: str) -> list[str]:
+    """Hasło tymczasowe: konto musi ustawić własne przy najbliższym logowaniu."""
+    return [f"ALTER TABLE users ADD COLUMN must_change_password {_types(dialect)['int']} NOT NULL DEFAULT 0"]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
     (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38), (39, v39), (40, v40), (41, v41), (42, v42), (43, v43), (44, v44), (45, v45), (46, v46),
+    (47, v47), (48, v48),
 ]

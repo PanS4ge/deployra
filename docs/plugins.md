@@ -72,7 +72,12 @@ To install it, zip the directory (`events-log/plugin.json` in the archive is fin
 - `icon` is a [Bootstrap Icons](https://icons.getbootstrap.com/) name.
 - `kind: "compose"` together with `compose` (YAML) and `expose_service` creates a compose app. The `env` values go to the stack's `.env`,
   so the YAML can use `${DB_PASSWORD}` (see Redis in [`plugins_builtin/apps-catalog`](../frontend/deployra_panel/plugins_builtin/apps-catalog/plugin.json)).
-- Every `${RANDOM}` in `env` and `compose` becomes a new random secret each time the wizard opens.
+- Every `${RANDOM}` in `env` and `compose` becomes a new random secret each time the wizard opens. `${RANDOM_SHORT}` is a 12-character password
+  that is easy to retype (e.g. in a game), `${RANDOM_LOGIN}` a random login.
+- `fields` shows chosen `env` variables as ordinary form fields: `key`, `label`, `hint`, `link`, `required`, `min_length`. With `"consent": "TRUE"`
+  it is a checkbox (e.g. a license); the app can't be installed without ticking it.
+- `"category": "games"` with `compose` is a game: it doesn't go through the reverse proxy, it gets its own node ports (TCP and UDP) from the file, and a busy
+  port is swapped for a free one. `container_port` is the port players connect to.
 - A template only fills in the wizard: the user still picks the node and domain and can change everything before deploying.
 
 ## Code

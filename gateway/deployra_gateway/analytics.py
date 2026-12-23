@@ -256,9 +256,10 @@ class Analytics:
 class SyslogReceiver(asyncio.DatagramProtocol):
     """Odbiera linie `<pri>… deployra: {json}` od nginx (statystyki odwiedzin + ruch per IP)."""
 
-    def __init__(self, analytics: Analytics, ipwatch: Any = None) -> None:
+    def __init__(self, analytics: Analytics, ipwatch: Any = None, activity: Any = None) -> None:
         self.analytics = analytics
         self.ipwatch = ipwatch
+        self.activity = activity
 
     def datagram_received(self, data: bytes, addr: Any) -> None:
         text = data.decode("utf-8", errors="replace")
@@ -267,6 +268,8 @@ class SyslogReceiver(asyncio.DatagramProtocol):
             return
         try:
             record = json.loads(text[start:])
+            if self.activity is not None and self.activity.ingest(record):
+                return
             self.analytics.ingest(record)
             if self.ipwatch is not None:
                 self.ipwatch.ingest(record)
@@ -274,9 +277,9 @@ class SyslogReceiver(asyncio.DatagramProtocol):
             pass
 
 
-async def run(analytics: Analytics, host: str, port: int, flush_every: float = 60.0, ipwatch: Any = None) -> None:
+async def run(analytics: Analytics, host: str, port: int, flush_every: float = 60.0, ipwatch: Any = None, activity: Any = None) -> None:
     loop = asyncio.get_running_loop()
-    transport, _ = await loop.create_datagram_endpoint(lambda: SyslogReceiver(analytics, ipwatch), local_addr=(host, port))
+    transport, _ = await loop.create_datagram_endpoint(lambda: SyslogReceiver(analytics, ipwatch, activity), local_addr=(host, port))
     logger.info(tr("gw.log.analytics_listening", address=f"{host}:{port}"))
 
     def flush() -> None:

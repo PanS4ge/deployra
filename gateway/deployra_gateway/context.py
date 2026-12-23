@@ -64,6 +64,7 @@ class Context:
         self.gate = Gate()
         self.updates = UpdateAgent(config.update_dir)
         self.last_apply: dict[str, Any] | None = None
+        from .activity import Activity
         from .analytics import Analytics
         from .cloudflared import Cloudflared
 
@@ -72,11 +73,15 @@ class Context:
         from .ipwatch import IpWatch
 
         self.analytics = Analytics(config.data_dir, bytes.fromhex(self.state.get("analytics_secret")))
+        self.activity = Activity()
         self.cloudflared = Cloudflared(self.state, config.cloudflared_bin)
         self.ipwatch = IpWatch(config.data_dir, config.ip_retention_days)
         self.geoip = GeoIP(config.data_dir, config.geoip)
         self.bans = Bans(self.state, protected=[config.wg_subnet])
         self.banwall = BanWall(config.ban_firewall)
+        from .watchdog import Watchdog
+
+        self.watchdog = Watchdog(config.data_dir / "watchdog.json", lambda: bool(self.state.panel_secret))
 
     # --- synchronizacja z panelem -------------------------------------------------
 
@@ -92,6 +97,7 @@ class Context:
     def reset_pairing(self) -> str:
         code = pairing.new_code()
         self.state.update(panel_secret=None, pairing_code=code)
+        self.watchdog.clear()  # poprzedni panel nie ma już czego tu pilnować
         return code
 
     def pair_panel(self, body: dict) -> dict:
@@ -226,15 +232,28 @@ class Context:
         if proxy is None:
             stored = self.state.get("proxy_state")
             proxy = ProxyState.model_validate(stored) if stored else ProxyState()
+        self._listen_for_wake(proxy)  # przed przeładowaniem: pierwsze wejście może przyjść zaraz po nim
         files = nginx_driver.render(
-            proxy, lambda cid: certs.is_ready(self.config.certs_dir, cid), self.config.ipv6, bans=self.bans.nets(), http3=self.http3_capable()
-        )
+            proxy, lambda cid: certs.is_ready(self.config.certs_dir, cid), self.config.ipv6, bans=self.bans.nets(), http3=self.http3_capable(),
+            networks=self.geoip.networks,
+        )  # fmt: skip
         result = self.nginx.apply(files)
         if result.status != "rejected":
             self.state.update(proxy_state=proxy.model_dump(mode="json"))
+        else:
+            self._listen_for_wake(ProxyState.model_validate(self.state.get("proxy_state") or {}))
         self.last_apply = {"ok": result.ok, "status": result.status, "message": result.message, "at": time.time()}
         return result
 
+
+    def _listen_for_wake(self, proxy: ProxyState) -> None:
+        self.activity.set_asleep(d for site in proxy.sites if site.enabled and site.asleep for d in site.domains)
+
+    def country_rules_waiting(self) -> bool:
+        """Któryś host ma blokadę krajów, a lista sieci pochodzi ze starej bazy albo jeszcze jej nie ma."""
+        sites = (self.state.get("proxy_state") or {}).get("sites") or []
+        wanted = any((site.get("guard") or {}).get("countries") for site in sites)
+        return wanted and self.geoip.enabled and self.geoip.path("country").is_file() and not self.geoip.networks_ready()
 
     def apply_bans(self) -> ApplyResult:
         """Bany zmienione: nowy plik geo dla nginx + zestawy ipset."""

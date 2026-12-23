@@ -1,2 +1,3 @@
-{% if r.status %}<span class="badge {{ 'ok' if r.status < 400 else ('warn' if r.status < 500 else 'err') }}" title="{{ r.ms }} ms"><i class="bi bi-{{ 'check2' if r.ok else 'x-lg' }}"></i> {{ r.status }} · {{ r.ms }} ms</span>
+{% if r.asleep %}<span class="badge info" title="{{ t('sleep.badge_hint') }}"><i class="bi bi-moon-stars"></i> {{ t("status.sleeping") }}</span>
+{%- elif r.status %}<span class="badge {{ 'ok' if r.status < 400 else ('warn' if r.status < 500 else 'err') }}" title="{{ r.ms }} ms"><i class="bi bi-{{ 'check2' if r.ok else 'x-lg' }}"></i> {{ r.status }} · {{ r.ms }} ms</span>
 {%- else %}<span class="badge err health-down" title="{{ r.error }}"><i class="bi bi-x-lg"></i> {{ t("proxy.health_down") }}</span>{% endif %}

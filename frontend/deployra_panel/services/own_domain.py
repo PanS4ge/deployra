@@ -17,25 +17,12 @@ from loguru import logger
 from ..i18n import t
 from . import certs, dns, guest
 from .site_doctor import gateway_ips, is_cloudflare, resolve
+from .suffixes import zone
 
-# końcówki, pod którymi każdy może mieć własną domenę — „firma.com.pl” to cała domena, a nie subdomena „com.pl”
-_SECOND_LEVEL = {"com", "net", "org", "edu", "gov", "co", "info", "biz", "waw", "ac", "art", "shop"}
-_SHARED = {"duckdns.org", "ddns.net", "no-ip.org", "eu.org", "mikr.us"}
 _LOCAL = re.compile(r"(^|\.)(local|lan|home|internal|localhost|test|arpa)$")
 FRESH = 12  # s — tyle czasu ostatni wynik wystarcza stronie, która odświeża się sama
 WAITING, WORKING = 120, 3600  # s między sprawdzeniami: zanim domena ruszy i gdy już działa
 MISSES = 3
-
-
-def zone(domain: str) -> str:
-    """Część, którą się kupuje: sklep.firma.com.pl → firma.com.pl."""
-    parts = domain.split(".")
-    for size in (2, 1):
-        suffix = ".".join(parts[-size:])
-        shared = suffix in _SHARED or (size == 2 and parts[-2] in _SECOND_LEVEL and len(parts[-1]) == 2)
-        if len(parts) > size and (shared or size == 1):
-            return ".".join(parts[-size - 1:])
-    return domain
 
 
 def _taken(panel: Any, app_id: int | None) -> set[str]:
@@ -50,9 +37,14 @@ def _taken(panel: Any, app_id: int | None) -> set[str]:
     return {d for d in used | {r["domain"] for r in panel.db.fetchall("SELECT domain, site_id FROM dns_records") if r["site_id"] != -(app_id or 0) and r["site_id"] != own_site} if d}
 
 
+def foreign_sites(panel: Any) -> set[int]:
+    """Host proxy pod domenami, które przynieśli użytkownicy kont na węzeł — to nie są domeny administratora."""
+    return {a["site_id"] for a in panel.db.fetchall("SELECT site_id FROM apps WHERE own_domain IS NOT NULL") if a["site_id"]}
+
+
 def _admin_zones(panel: Any) -> set[str]:
     """Strefy administratora: cudze konto nie weźmie w nich nazwy sposobem „mam własną domenę” (zwłaszcza przy DNS-ie z gwiazdką)."""
-    foreign = {a["site_id"] for a in panel.db.fetchall("SELECT site_id FROM apps WHERE own_domain IS NOT NULL") if a["site_id"]}
+    foreign = foreign_sites(panel)
     names = {str(panel.db.setting(k) or "").lower() for k in ("base_domain", "panel_domain")}
     for site in panel.db.fetchall("SELECT id, domains FROM sites"):
         if site["id"] not in foreign:

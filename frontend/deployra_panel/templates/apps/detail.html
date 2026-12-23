@@ -19,13 +19,16 @@
 {% if has(user, P.ALLOW_DATABASES) %}<a class="btn ghost" href="/apps/{{ app.id }}/database"><i class="bi bi-database"></i> {{ t("db.app_button") }}</a>{% endif %}
 {% if mc_server %}<a class="btn ghost" href="/minecraft/{{ mc_server.id }}"><i class="bi bi-controller"></i> Minecraft</a>{% endif %}
 {% if has(user, P.ALLOW_DEPLOYMENT) %}<button class="btn primary" hx-post="/apps/{{ app.id }}/deploy" hx-swap="none"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("apps.redeploy") }}</button>{% endif %}
+{% if has(user, P.ALLOW_DEPLOYMENT) and not app.preview_of %}<button class="btn ghost" hx-get="/apps/{{ app.id }}/clone" hx-target="#clone-box" hx-swap="innerHTML"><span class="spin"></span><i class="bi bi-copy"></i> {{ t("clone.button") }}</button>{% endif %}
 {% if has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}<a class="btn" href="/apps/{{ app.id }}/edit"><i class="bi bi-sliders"></i> {{ t("nav.settings") }}</a>{% endif %}
 {% endblock %}
 {% block content %}
+<div id="clone-box"></div>
 <div class="grid grid-4">
   <div class="card stat">
     <div class="label"><i class="bi bi-globe2"></i> {{ t("common.address") }}</div>
-    {% for d in app.domains or [] %}<a class="mono trunc" href="{{ 'https' if cert else 'http' }}://{{ d }}" target="_blank" rel="noopener">{{ d }} <i class="bi bi-box-arrow-up-right small"></i></a>{% else %}<span class="muted">{{ t("apps.background_short") if spec.background else t("apps.tunnel_only") }}</span>{% endfor %}
+    {% if app.play_address %}{{ copy_pill(app.play_address) }}{% endif %}
+    {% for d in app.domains or [] %}<a class="mono trunc" href="{{ 'https' if cert else 'http' }}://{{ d }}" target="_blank" rel="noopener">{{ d }} <i class="bi bi-box-arrow-up-right small"></i></a>{% else %}{% if app.play_address %}<div class="small muted">{{ t("guest.play_hint") }}</div>{% else %}<span class="muted">{{ t("apps.background_short") if spec.background else t("apps.tunnel_only") }}</span>{% endif %}{% endfor %}
   </div>
   <div class="card stat">
     <div class="label"><i class="bi bi-hdd-network"></i> {{ t("apps.node") }}</div>
@@ -46,6 +49,24 @@
   </div>
 </div>
 
+{% if app.status == "sleeping" %}
+<div class="callout">
+  <i class="bi bi-moon-stars"></i>
+  <div class="row between" style="flex: 1; gap: 10px; flex-wrap: wrap">
+    <div><b>{{ t("sleep.asleep_title") }}</b> {{ t("sleep.asleep_text") }}{% if app.slept and app.slept.mem %} {{ t("sleep.saved", mem=app.slept.mem | bytes) }}{% endif %}</div>
+    {% if has(user, P.ALLOW_MODIFY_DOCKERS) %}<button class="btn sm primary" hx-post="/apps/{{ app.id }}/sleep/wake" hx-swap="none"><span class="spin"></span><i class="bi bi-sunrise"></i> {{ t("sleep.wake_now") }}</button>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% if site and site.maintenance %}
+<div class="callout warn">
+  <i class="bi bi-cone-striped"></i>
+  <div class="row between" style="flex: 1; gap: 10px; flex-wrap: wrap">
+    <div><b>{{ t("guard.pause") }}.</b> {{ t("guard.pause_now") }}</div>
+    {% if has(user, P.ALLOW_PROXY) %}<button class="btn sm primary" hx-post="/proxy/hosts/{{ site.id }}/maintenance?off=1" hx-swap="none"><span class="spin"></span><i class="bi bi-play"></i> {{ t("guard.pause_end") }}</button>{% endif %}
+  </div>
+</div>
+{% endif %}
 {% if app.own_domain %}<div hx-get="/apps/{{ app.id }}/own-domain" hx-trigger="load" hx-swap="outerHTML" hx-disinherit="*"></div>{% endif %}
 {% if spec.endpoint == "local" %}
 <div class="card" hx-get="/apps/{{ app.id }}/resources" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">
@@ -132,7 +153,8 @@
   <div class="card">
     <div class="card-head"><h3><i class="bi bi-file-earmark-zip"></i> {{ t("apps.site_files") }}</h3></div>
     <div class="card-body stack">
-      {% if spec.source.kind in ("static", "runtime") %}
+      {% if spec.source.git_url %}<div class="small muted"><i class="bi bi-git"></i> {{ t("git.files_from_repo") }}</div>
+      {% elif spec.source.kind in ("static", "runtime") %}
       <form class="row" hx-post="/apps/{{ app.id }}/upload" hx-encoding="multipart/form-data" hx-swap="none">
         <input class="input" type="file" name="file" accept=".zip" required style="flex: 1">
         <button class="btn primary"><span class="spin"></span><i class="bi bi-upload"></i> {{ t("apps.publish_zip") }}</button>
@@ -154,16 +176,8 @@
   </div>
   {% endif %}
 
-  {% if hook_url %}
-  <div class="card">
-    <div class="card-head"><h3><i class="bi bi-git"></i> Webhook (push → deploy)</h3></div>
-    <div class="card-body stack small">
-      <div class="field"><label>Payload URL</label>{{ copy_pill(hook_url) }}</div>
-      {% if hook_secret %}<div class="field"><label>Secret</label>{{ copy_pill(hook_secret) }}</div>{% endif %}
-      <div class="dim">{{ t("apps.webhook_hint", branch=spec.source.git_branch) }}</div>
-      {% if has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}<button class="btn sm ghost" hx-post="/apps/{{ app.id }}/webhook/rotate" hx-swap="none" hx-confirm="{{ t('apps.rotate_confirm') }}"><i class="bi bi-arrow-repeat"></i> {{ t("apps.rotate") }}</button>{% endif %}
-    </div>
-  </div>
+  {% if spec.source.git_url and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+  <div class="card" id="app-git" hx-get="/apps/{{ app.id }}/git" hx-trigger="load, git-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
   {% endif %}
 
   <div class="card">
@@ -255,6 +269,9 @@
     </div>
   </div>
 
+  {% if app.domains and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+  <div class="card" id="app-sleep" hx-get="/apps/{{ app.id }}/sleep" hx-trigger="load, sleep-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
+  {% endif %}
   {% if spec.endpoint == "local" and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
   <div class="card" id="app-standby" hx-get="/apps/{{ app.id }}/standby" hx-trigger="load, standby-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
   {% set movable = other_nodes | selectattr("fit", "in", ["ok", "tight", "unknown"]) | list %}

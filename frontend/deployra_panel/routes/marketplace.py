@@ -1,4 +1,4 @@
-"""Katalog aplikacji (App Store / Marketplace) — instalacja 1 kliknięciem z wolumenami i automatycznym proxy SSL."""
+"""Hangar, czyli katalog aplikacji — instalacja 1 kliknięciem z wolumenami i automatycznym proxy SSL."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import deploy, resources, selfhst
+from ..plugins import read_fields
+from ..services import clone, clone_compose, deploy, guest, node_join, own_domain, resources, selfhst
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -94,6 +95,8 @@ def marketplace_install_view(
 
     nodes = panel.db.fetchall("SELECT * FROM nodes WHERE status = 'paired' ORDER BY name")
     settings = panel.db.settings()
+    env, scopes = envfile.parse(prefill.get("env") or "")
+    shown = {f["key"] for f in prefill["fields"]}  # te zmienne mają własne pola
 
     return render(
         request,
@@ -101,11 +104,43 @@ def marketplace_install_view(
         title=t("marketplace.configure_install", name=prefill["name"]),
         template=prefill,
         template_key=template_key,
+        category=next((t(label) for key, label, _ in CATEGORIES if key == prefill["category"]), prefill["category"]),
         nodes=nodes,
         picks=resources.suggest(nodes, prefill.get("memory_mb")),
         base_domain=settings.get("base_domain", ""),
         has_gateway=bool(panel.gateway()),
+        env=envfile.dump({k: v for k, v in env.items() if k not in shown}, scopes),
+        game=_is_game(prefill),
+        ports=clone_compose.shown_ports(prefill["source"]["compose"]) if _is_game(prefill) else [],
     )
+
+
+def _is_game(template: dict) -> bool:
+    return template["category"] == "games" and template["kind"] == "compose"
+
+
+async def _install_game(panel: Panel, template: dict, name: str, slug: str, node: dict, env: dict[str, str], scopes: dict[str, str],
+                        domain: str) -> tuple[int, AppSpec, dict, int, list[int]]:  # fmt: skip
+    """Gra nie przejdzie przez reverse proxy: dostaje swoje porty na węźle, a zajęte zamienia na wolne (TCP i UDP razem)."""
+    if domain and (not guest.DOMAIN.match(domain) or domain in own_domain._taken(panel, None)):
+        raise ValueError(t("guest.bad_domain", domain=domain))
+    source, wanted = template["source"], template["container_port"]
+    async with guest.LOCK:  # sprawdzenie portów i zapis aplikacji muszą iść razem
+        text, service, host_port, play = guest.build(source["compose"], {}, wanted, source.get("expose_service") or None, await clone.busy_ports(panel, node), True,
+                                                     node_join.free_for_apps(node))  # fmt: skip
+        options = {"https": False, "force_ssl": False, "dns": False}
+        spec = AppSpec(slug=slug, source=AppSource(kind="compose", compose=text, expose_service=service), container_port=wanted, host_port=host_port, env=env,
+                       env_scopes=scopes, memory_mb=template.get("memory_mb"), zero_downtime=False)  # fmt: skip
+        app_id = deploy.create_app_row(panel, name, node["id"], spec, options)
+    fresh = (clone_compose.host_ports(text, {}) | {host_port}) - clone_compose.host_ports(source["compose"], {})
+    return app_id, spec, options, play, sorted(fresh)
+
+
+async def _start_game(panel: Panel, job, app_id: int, play: int, domain: str, moved: list[int], minecraft: bool) -> dict:
+    if moved:
+        job.log(t("marketplace.ports_moved", ports=", ".join(map(str, moved))))
+    await guest.set_play_address(panel, job, app_id, play, domain or None, minecraft)
+    return await deploy.run(panel, job, app_id)
 
 
 @router.post("/apps/marketplace/{template_key:path}/install")
@@ -153,6 +188,10 @@ async def marketplace_install_submit(
         env, scopes = envfile.parse(env_text)
     except ValueError:
         env, scopes = {}, {}
+    try:
+        env.update(read_fields(prefill, form))
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
 
     # Wolumeny
     volumes_text = str(form.get("volumes") or prefill.get("volumes", ""))
@@ -175,19 +214,23 @@ async def marketplace_install_submit(
             image=src_data.get("image", ""),
         )
 
+    play, moved = 0, []
     try:
-        spec = AppSpec(
-            slug=slug,
-            source=source,
-            container_port=prefill.get("container_port"),
-            env=env,
-            env_scopes=scopes,
-            volumes=volumes,
-            memory_mb=prefill.get("memory_mb"),
-            domains=domains,
-            zero_downtime=False,
-        )
-        app_id = deploy.create_app_row(panel, name, node["id"], spec, options)
+        if _is_game(prefill):
+            app_id, spec, options, play, moved = await _install_game(panel, prefill, name, slug, node, env, scopes, domains[0] if domains else "")
+        else:
+            spec = AppSpec(
+                slug=slug,
+                source=source,
+                container_port=prefill.get("container_port"),
+                env=env,
+                env_scopes=scopes,
+                volumes=volumes,
+                memory_mb=prefill.get("memory_mb"),
+                domains=domains,
+                zero_downtime=False,
+            )
+            app_id = deploy.create_app_row(panel, name, node["id"], spec, options)
     except (ValidationError, ValueError) as exc:
         err_msg = str(exc)
         if isinstance(exc, ValidationError):
@@ -203,7 +246,9 @@ async def marketplace_install_submit(
         spec.env.update(DEPLOYRA_PAIR_CODE=code, DEPLOYRA_PANEL_URL=panel_url(request, panel))
         panel.db.update("apps", app_id, spec=deploy.store(panel, spec, options))
 
-    job = panel.jobs.start("deploy", f"Deploy {slug}", lambda j: deploy.run(panel, j, app_id))
+    minecraft_port = prefill.get("container_port") == 25565
+    job = panel.jobs.start("deploy", f"Deploy {slug}", lambda j: _start_game(panel, j, app_id, play, domains[0] if domains else "", moved, minecraft_port) if play
+                           else deploy.run(panel, j, app_id))  # fmt: skip
     panel.db.update("apps", app_id, last_job=job.id)
     panel.notify(t("msg.notify_deploying", user=user["email"], slug=slug, node=node["name"]))
 

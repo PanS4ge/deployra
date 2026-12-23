@@ -26,7 +26,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, node_or_404, require, require_any
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import ram_balance, relay, resources, sftp_access, stack_files
+from ..services import disk_care, ram_balance, relay, resources, sftp_access, stack_files
 from ..web import host_access_denied, redirect, render, templates, toast, toast_headers
 from .jobs import line_html
 
@@ -114,6 +114,8 @@ async def container_action(request: Request, cid: str, action: str, node: dict =
                            user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
     await _client(panel, node).post(_p(f"/api/containers/{cid}/action/{action}", ep))
     known = ("start", "stop", "restart", "kill", "pause", "unpause")
+    from ..services import sleep
+
     if action in ("stop", "kill", "pause"):
         from ..services import alerts, uptime
 
@@ -127,6 +129,7 @@ async def container_action(request: Request, cid: str, action: str, node: dict =
 
         for app in panel.db.fetchall("SELECT * FROM apps WHERE node_id = ?", [node["id"]]):
             if cid in (app["slug"], f"app-{app['slug']}") or cid == app.get("name"):
+                await sleep.container_action(panel, app, action)
                 panel.db.update("apps", app["id"], status="stopped" if action in ("stop", "kill") else "paused")
                 monitor = uptime.monitor_for(panel, "app", app["id"])
                 if monitor:
@@ -143,6 +146,7 @@ async def container_action(request: Request, cid: str, action: str, node: dict =
                 panel.db.update("monitors", row["id"], status="unknown")
         for app in panel.db.fetchall("SELECT * FROM apps WHERE node_id = ?", [node["id"]]):
             if cid in (app["slug"], f"app-{app['slug']}") or cid == app.get("name"):
+                await sleep.container_action(panel, app, action)
                 panel.db.update("apps", app["id"], status="running")
                 monitor = uptime.monitor_for(panel, "app", app["id"])
                 if monitor and monitor.get("status") == "paused":
@@ -394,7 +398,8 @@ async def stats_stream(cid: str, node: dict = Depends(node_or_404), ep: str = De
 @router.get("/nodes/{node_id}/images")
 async def images(request: Request, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel)):
     items = await _client(panel, node).get(_p("/api/images", ep))
-    return render(request, "nodes/images.html", title=f"{node['name']} · {t('nodes.tab_images').lower()}", node=node, tab="images", items=items)
+    return render(request, "nodes/images.html", title=f"{node['name']} · {t('nodes.tab_images').lower()}", node=node, tab="images", items=items,
+                  care=disk_care.settings(node), cleans=disk_care.node_since(node, disk_care.SINCE), used=(resources.recent(node["id"]).get("host") or {}).get("disk"))  # fmt: skip
 
 
 @router.post("/nodes/{node_id}/images/pull")

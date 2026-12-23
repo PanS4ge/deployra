@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import node_room, node_best, copy_pill with context %}
+{% from "apps/_template_fields.html" import template_fields with context %}
 {% block crumbs %}<div class="crumbs"><a href="/servers">{{ t("servers.my_servers") }}</a> /</div>{% endblock %}
 {% block content %}
 {# Ten sam kreator, co u administratora, ale tylko z tym, na co pozwala przydział konta. #}
@@ -9,7 +10,7 @@
 <form class="stack" hx-post="/servers/new" hx-swap="none" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]" novalidate
       @input="if ($event.target.name === 'container_port') cport = $event.target.value; if ($event.target.name === 'image') image = $event.target.value"
       x-data="{
-        step: 1, kind: 'image', runtime: 'php', rport: '', entry: '', cport: '', mem: '', template: '', node: 0, name: '', image: '', addr: '', game: false,
+        step: 1, kind: 'image', gmode: 'dockerfile', runtime: 'php', rport: '', entry: '', cport: '', mem: '', template: '', node: 0, name: '', image: '', addr: '', game: false,
         rts: {{ RUNTIME_META() | tojson | forceescape }},
         dbs: {{ (offers | selectattr('db') | map(attribute='key') | list) | tojson | forceescape }},
         first: {{ ('sub' if quota.domains else ('own' if may_own else '')) | tojson | forceescape }},
@@ -24,7 +25,7 @@
         pick(id) { this.kind = 'runtime'; this.runtime = id; this.rport = this.rts[id].port || ''; this.entry = ''; },
         offer(id) { this.kind = 'template'; this.template = id; if (!this.name) this.name = this.names[id] || ''; },
         get isGame() { return this.kind === 'template' ? this.games.includes(this.template) : (['image', 'docker', 'compose'].includes(this.kind) && this.game); },
-        get worker() { return this.kind === 'runtime' && !this.rport; },
+        get worker() { return (this.kind === 'runtime' && !this.rport) || (this.kind === 'git' && this.gmode === 'runtime' && !this.cport); },
         get what() { return this.kind === 'runtime' ? this.rts[this.runtime].name : (this.kind === 'template' ? this.names[this.template] : {{ dict(image=t('apps.kind.image'), compose=t('apps.kind.compose'), static=t('apps.kind.static'), git=t('apps.kind.git'), docker=t('drun.title')) | tojson | forceescape }}[this.kind]); },
         ok() {
           const bad = [...this.$refs['s' + this.step].querySelectorAll('input, textarea, select')].find(e => !e.disabled && e.offsetParent && !e.checkValidity());
@@ -62,6 +63,10 @@
     <div class="card-head"><h2 x-text="what">{{ t("apps.step_details") }}</h2></div>
     <div class="card-body stack">
       <div class="field"><label>{{ t("guest.name") }}</label><input class="input" name="name" x-model="name" required maxlength="60" placeholder="{{ t('guest.name_placeholder') }}"></div>
+      {% for o in offers if o.fields %}
+      {% set on %}kind === 'template' && template === {{ o.key | tojson | forceescape }}{% endset %}
+      <div class="stack" x-show="{{ on }}" x-cloak style="gap: 14px">{{ template_fields(o.fields, on) }}</div>
+      {% endfor %}
       {% set spec = none %}{% set upload_field = true %}{% set guest_wizard = true %}
       {% include "apps/_source_fields.html" %}
       <div class="stack" x-show="kind === 'docker'" x-cloak style="gap: 14px">
@@ -70,8 +75,8 @@
         <div class="field" style="max-width: 220px"><label>{{ t("guest.port") }}</label><input class="input mono" name="port" inputmode="numeric" pattern="[0-9]*" placeholder="{{ t('guest.port_auto') }}" :disabled="kind !== 'docker'"></div>
       </div>
       <label class="check" x-show="['image', 'docker', 'compose'].includes(kind)" x-cloak><input type="checkbox" name="game" value="1" x-model="game"><span class="sw"></span><span>{{ t("guest.is_game") }}</span></label>
-      <div class="field" x-show="kind === 'git'" x-cloak><label>{{ t("guest.data_path") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
-        <input class="input mono" name="data_path" placeholder="/app/data" :disabled="kind !== 'git'"><div class="hint">{{ t("guest.data_path_hint") }}</div></div>
+      <div class="field" x-show="kind === 'git' && gmode === 'dockerfile'" x-cloak><label>{{ t("guest.data_path") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
+        <input class="input mono" name="data_path" placeholder="/app/data" :disabled="kind !== 'git' || gmode !== 'dockerfile'"><div class="hint">{{ t("guest.data_path_hint") }}</div></div>
       <div class="field" x-show="kind !== 'static'"><label>{{ t("apps.env") }} <span class="muted small">({{ t("apps.optional") }})</span></label>
         <textarea class="textarea mono" name="env" rows="4" spellcheck="false" placeholder="DB_PASSWORD=…"></textarea></div>
     </div>

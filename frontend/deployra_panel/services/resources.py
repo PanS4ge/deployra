@@ -19,7 +19,7 @@ from deployra_common import i18n as i18n_core
 from deployra_common.client import RemoteError
 
 from ..i18n import t
-from . import alerts
+from . import alerts, node_costs
 
 TICK = 60
 RAW_KEEP = 48 * 3600
@@ -143,6 +143,7 @@ def store(panel: Any, node: dict[str, Any], usage: dict[str, Any], apps: dict[st
     panel.db.insert("node_samples", node_id=node["id"], ts=ts, cpu=host.get("cpu"), ram=host.get("ram"), swap=host.get("swap"),
                     disk=host.get("disk"), load1=load[0], ram_used=host.get("ram_used"), ram_total=host.get("ram_total"),
                     disk_used=host.get("disk_used"), disk_total=host.get("disk_total"))  # fmt: skip
+    node_costs.count(panel, node, host, ts)
     cpu, ram, disk = host.get("cpu") or 0.0, host.get("ram") or 0.0, host.get("disk") or 0.0
     _upsert_hourly(panel, "node_hourly", "node_id", node["id"], hour,
                    {"cpu_sum": cpu, "ram_sum": ram, "cpu_max": cpu, "ram_max": ram, "disk_max": disk})  # fmt: skip

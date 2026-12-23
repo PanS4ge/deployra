@@ -3,10 +3,11 @@
 {% from "_macros.html" import app_icon with context %}
 {% block crumbs %}<div class="crumbs"><a href="/apps">{{ t("nav.apps") }}</a> / <a href="/apps/{{ app.id }}">{{ app.name }}</a> /</div>{% endblock %}
 {% block content %}
+{% set form_kind = "git" if spec.source.git_url else spec.source.kind %}
 <form class="stack" hx-post="/apps/{{ app.id }}/edit" hx-swap="none"
       @input="const n = $event.target.name, v = $event.target.value; if (n === 'container_port') cport = v; if (n === 'image') image = v; if (n === 'host_port') hport = v; if (n === 'domains') domains = v"
       @change="if ($event.target.name === 'https') httpsOn = $event.target.checked"
-      x-data="{ kind: '{{ spec.source.kind }}', runtime: '{{ spec.source.runtime or '' }}', rport: '{{ spec.container_port or '' }}',
+      x-data="{ kind: '{{ form_kind }}', gmode: '{{ 'runtime' if spec.source.runtime else ('static' if spec.source.git_static_dir else 'dockerfile') }}', runtime: '{{ spec.source.runtime or '' }}', rport: '{{ spec.container_port or '' }}',
                 mem: '{{ spec.memory_mb or '' }}', entry: {{ (spec.source.entry or '') | tojson | forceescape }}, bg: {{ 'true' if spec.background else 'false' }},
                 rts: {{ RUNTIME_META() | tojson | forceescape }},
                 pick(id) { this.runtime = id; this.rport = this.rts[id].port || ''; this.entry = ''; this.mem = this.rts[id].memory || this.mem; },
@@ -14,13 +15,13 @@
                 live: '{{ app.host_port or '' }}', domains: {{ (spec.domains or []) | join('\n') | tojson | forceescape }}, httpsOn: {{ 'true' if options.https else 'false' }},
                 image: {{ (spec.source.image or '') | tojson | forceescape }}, node: {{ node.name | tojson | forceescape }},
                 pools: {{ ((node.info or {}).get('port_pool') or [20000, 29999]) | tojson | forceescape }},
-                get worker() { return (this.kind === 'runtime' && !this.rport) || (['image', 'compose'].includes(this.kind) && this.bg); },
+                get worker() { return (this.kind === 'runtime' && !this.rport) || (this.kind === 'git' && this.gmode === 'runtime' && !this.cport) || (['image', 'compose'].includes(this.kind) && this.bg); },
                 domainList() { return this.domains.split(/[\s,]+/).map(d => d.trim()).filter(Boolean); },
                 nodeLabel() { return this.node; }, pool() { return this.pools; }, shownPort() { return this.hport || this.live; },
                 effPort() { return this.kind === 'runtime' ? this.rport : (this.kind === 'static' ? '' : this.cport); },
                 what() { return this.kind === 'runtime' ? ((this.rts[this.runtime] || {}).name || this.runtime) : (this.kind === 'image' ? (this.image || 'image') : this.kind); } }">
-  <input type="hidden" name="kind" value="{{ spec.source.kind }}">
-  <input type="hidden" name="endpoint" value="{{ spec.endpoint }}">
+  <input type="hidden" name="kind" value="{{ form_kind }}">
+  <input type="hidden" name="endpoint" value="{{ spec.endpoint }}"><input type="hidden" name="node_id" value="{{ node.id }}">
   <div class="card">
     <div class="card-head"><h3>{{ t("settings.tab_general") }}</h3><span class="sub">{{ spec.source.kind }} · {{ node.name }}{% if spec.endpoint != "local" %} · {{ spec.endpoint }}{% endif %}</span></div>
     <div class="card-body form-grid">

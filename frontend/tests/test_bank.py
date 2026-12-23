@@ -100,7 +100,8 @@ def test_admin_creates_a_database_for_an_account(world, admin):
     ran = []
 
     async def post(path, json=None, **kwargs):
-        ran.append(json)
+        if not path.endswith("/overview"):  # sam odczyt rodzaju serwera
+            ran.append(json)
         return {"results": [], "error": fake.error if "GRANT" in json.get("sql", "") else None, **fake.view}
 
     fake.post, fake.error = post, None
@@ -120,6 +121,57 @@ def test_admin_creates_a_database_for_an_account(world, admin):
     assert failed.status_code == 400 and "1044" in toast_of(failed)["message"] and "DROP DATABASE" in ran[-1]["sql"] and len(ran) == count + 4
     assert admin.post(f"/settings/users/{user['id']}/delete").status_code == 204
     assert panel.db.get("db_connections", conn["id"])["owner_id"] is None
+
+
+def test_admin_creates_a_postgres_database(world, admin):
+    _, user, panel, fake, node_id, *_ = world
+    panel.db.update("nodes", node_id, info={"version": "5.2.0"})
+    conn_id = databases.create(panel, {"name": "PG", "node_id": node_id, "container": "wolna", "engine": "postgres", "port": 5432, "endpoint": "local"})
+    ran = []
+
+    async def post(path, json=None, **kwargs):
+        if "sql" in json:
+            ran.append(json)
+        return {"results": [], "error": "(42501) permission denied" if fake.broken and "REVOKE" in json.get("sql", "") else None, **fake.view}
+
+    fake.post, fake.broken = post, False
+    assert admin.post(f"/databases/c{conn_id}/create", data={"name": "Sklep", "owner_id": str(user["id"])}).status_code == 204
+    assert [r["sql"].split()[0] for r in ran] == ["CREATE", "CREATE", "REVOKE"] and all(r["engine"] == "postgres" for r in ran)
+    assert 'ROLE "sklep"' in ran[0]["sql"] and 'OWNER "sklep"' in ran[1]["sql"]
+    conn = panel.db.fetchone("SELECT * FROM db_connections WHERE username = 'sklep'")
+    assert (conn["engine"], conn["dbname"], conn["owner_id"]) == ("postgres", "sklep", user["id"])
+    assert f"postgresql://sklep:{panel.sealer.unseal(conn['password'])}@wolna:5432/sklep" in admin.post(f"/databases/connections/{conn['id']}/login").text
+    fake.broken = True
+    assert admin.post(f"/databases/c{conn_id}/create", data={"name": "druga"}).status_code == 400
+    assert [r["sql"] for r in ran[-2:]] == ['DROP DATABASE "druga"', 'DROP ROLE "druga"']  # każde osobno, poza transakcją
+
+
+def test_admin_creates_a_mongodb_database(world, admin):
+    _, user, panel, fake, node_id, *_ = world
+    panel.db.update("nodes", node_id, info={"version": "5.2.0"})
+    base = {"name": "Mongo", "node_id": node_id, "engine": "mongodb", "port": 27017, "endpoint": "local"}
+    inside, outside = databases.create(panel, {**base, "container": "wolna"}), databases.create(panel, {**base, "host": "db.example.com", "ssl": "require"})
+    ran = []
+
+    async def post(path, json=None, **kwargs):
+        if path.endswith("/overview"):
+            return {"dialect": "mongodb", "databases": [{"name": "admin"}, {"name": "zajeta"}]}
+        ran.append(json)
+        return {"results": [], "error": "(51003) User already exists" if fake.broken else None}
+
+    fake.post, fake.broken = post, False
+    for name in ("Zajeta", "config"):  # serwer nie zgłosiłby, że taka baza już jest
+        assert admin.post(f"/databases/c{inside}/create", data={"name": name}).status_code == 400 and not ran
+    for source, name, home, tail in ((inside, "sklep", "admin", "@wolna:27017/sklep?authSource=admin"), (outside, "blog", "blog", "@db.example.com:27017/blog?tls=true")):
+        assert admin.post(f"/databases/c{source}/create", data={"name": name, "owner_id": str(user["id"])}).status_code == 204
+        assert ran[-1]["sql"].startswith(f'db.getSiblingDB("{home}").createUser(') and f'role: "readWrite", db: "{name}"' in ran[-1]["sql"]
+        conn = panel.db.fetchone("SELECT * FROM db_connections WHERE username = ?", [name])
+        assert (conn["engine"], conn["dbname"], conn["owner_id"]) == ("mongodb", name, user["id"])
+        password = panel.sealer.unseal(conn["password"])
+        assert password in ran[-1]["sql"] and f"mongodb://{name}:{password}{tail}" in admin.post(f"/databases/connections/{conn['id']}/login").text
+    fake.broken = True
+    refused = admin.post(f"/databases/c{inside}/create", data={"name": "druga"})
+    assert refused.status_code == 400 and "51003" in toast_of(refused)["message"] and len(ran) == 3
 
 
 def test_admin_goes_to_the_full_list(admin):

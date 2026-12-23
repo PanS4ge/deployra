@@ -7,7 +7,7 @@
   <div class="toolbar">
     <div class="search"><i class="bi bi-search"></i><input class="input" type="search" x-model="q" placeholder="{{ t('apps.search') }}" autocomplete="off"></div>
     <div class="seg sm">
-      {% for value, label in [("", t("common.all")), ("running", t("status.running")), ("stopped", t("status.stopped")), ("error", t("status.error"))] %}
+      {% for value, label in [("", t("common.all")), ("running", t("status.running")), ("stopped", t("status.stopped")), ("error", t("status.error"))] + [("sleeping", t("status.sleeping"))] %}
       <label :class="status === '{{ value }}' && 'on'" @click="status = '{{ value }}'">{{ label }}</label>
       {% endfor %}
     </div>

@@ -104,9 +104,12 @@ async def _run_in_container(panel: Any, task: dict[str, Any]) -> tuple[str, int 
     from ..routes.apps import app_container
     from ..routes.docker import _p
 
+    from . import sleep
+
     app = panel.db.get("apps", task["app_id"])
     if not app:
         return "failed", None, t("tasks.no_app")
+    await sleep.ensure_awake(panel, app["id"])
     node, ep, cid = await app_container(panel, app)
     if not node or not cid:
         return "failed", None, t("tasks.no_container", name=app["name"])

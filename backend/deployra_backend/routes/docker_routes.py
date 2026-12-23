@@ -17,7 +17,7 @@ from deployra_common.i18n import tr
 from deployra_common.schemas import ContainerSpec, NetworkSpec, VolumeSpec
 
 from ..context import Context, get_ctx
-from ..services import docker_svc
+from ..services import disk, docker_svc
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -107,12 +107,6 @@ def container(info: dict = Depends(_container)) -> dict:
     return info
 
 
-@router.post("/containers/{cid}/action/{action}")
-def container_action(cid: str, action: str, client: Any = Depends(dk)) -> dict:
-    docker_svc.container_action(client, cid, action)
-    return {"ok": True}
-
-
 @router.post("/containers/{cid}/reattach")
 async def container_reattach(cid: str, ctx: Context = Depends(get_ctx)) -> dict:
     """Kontener odcięty od sieci (`network_mode: container:…` po restarcie właściciela) — z powrotem do jego sieci."""
@@ -154,6 +148,20 @@ async def container_restore(cid: str, request: Request, client: Any = Depends(dk
     """Przywrócenie zrzutu bazy (surowe body, gzip). Podpis żądania już obejmuje całe body."""
     payload = await request.body()
     return await asyncio.to_thread(docker_svc.restore_dump, client, cid, payload)
+
+
+@router.post("/containers/{cid}/action/restore-test")
+async def container_restore_test(cid: str, request: Request, client: Any = Depends(dk)) -> dict:
+    """Próbne przywrócenie zrzutu w tymczasowym kontenerze obok; bazy w `cid` nie dotyka."""
+    payload = await request.body()
+    return await asyncio.to_thread(docker_svc.restore_test, client, cid, payload)
+
+
+# po trasach „restore”: wcześniej przechwytywałaby je jako nieznaną akcję
+@router.post("/containers/{cid}/action/{action}")
+def container_action(cid: str, action: str, client: Any = Depends(dk)) -> dict:
+    docker_svc.container_action(client, cid, action)
+    return {"ok": True}
 
 
 @router.delete("/containers/{cid}")
@@ -437,6 +445,22 @@ def remove_image(image_id: str, force: bool = False, client: Any = Depends(dk)) 
 @router.post("/images/prune")
 def prune_images(body: PruneRequest, client: Any = Depends(dk)) -> dict:
     return docker_svc.prune_images(client, body.all)
+
+
+class CleanupRequest(BaseModel):
+    deep: bool = False
+    days: int = Field(default=7, ge=1, le=365)
+
+
+@router.post("/disk/cleanup")
+def disk_cleanup(body: CleanupRequest, ctx: Context = Depends(get_ctx)) -> dict:
+    """Bezpieczne sprzątanie po Dockerze na wszystkich endpointach węzła."""
+    return disk.cleanup(ctx, body.deep, body.days)
+
+
+@router.get("/disk/apps")
+def disk_apps(fresh: bool = False, ctx: Context = Depends(get_ctx)) -> dict:
+    return disk.usage(ctx, fresh)
 
 
 # --- wolumeny ------------------------------------------------------------------

@@ -212,7 +212,7 @@ class AppSource(BaseModel):
     build_context: str = "."
     git_static_dir: str | None = None  # Git bez Dockerfile: katalog z plikami strony
     command: list[str] | None = Field(default=None, max_length=64)  # obraz: polecenie zamiast CMD obrazu (np. przejęty kontener)
-    runtime: str | None = None  # aplikacja z plików: id środowiska z `runtimes.RUNTIMES`
+    runtime: str | None = None  # aplikacja z plików: id środowiska z `runtimes.RUNTIMES`; z `git_url` pliki daje repozytorium
     start_command: str | None = Field(default=None, max_length=2000)  # zamiast domyślnego polecenia środowiska
     install_command: str | None = Field(default=None, max_length=2000)
     entry: str | None = Field(default=None, max_length=200)  # plik startowy zamiast domyślnego z `Runtime.entry`
@@ -233,7 +233,7 @@ class AppSource(BaseModel):
             for command in (self.start_command, self.install_command):
                 if command and chr(0) in command:
                     raise ValueError(tr("srv.schema.no_newlines"))
-        if self.kind == "git":
+        if self.kind == "git" or (self.kind == "runtime" and self.git_url):
             if not self.git_url or not re.match(r"^(https://|git@|ssh://)[^\s]+$", self.git_url):
                 raise ValueError(tr("srv.schema.need_repo"))
             if not re.match(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$", self.git_branch):
@@ -488,6 +488,36 @@ class PanelAuth(BaseModel):
         return v
 
 
+class SiteGuard(BaseModel):
+    """Ochrona hosta: kraje i limit zapytań z jednego adresu IP."""
+
+    country_mode: Literal["block", "allow"] = "block"  # block: wymienione nie wejdą; allow: wejdą tylko wymienione
+    countries: list[str] = Field(default_factory=list, max_length=250)
+    rate: int | None = Field(default=None, ge=1, le=10_000)  # zapytań na sekundę z jednego IP
+    burst: int = Field(default=20, ge=0, le=100_000)  # tyle ponad limit przechodzi naraz (strona z wieloma plikami)
+
+    @field_validator("countries")
+    @classmethod
+    def _countries(cls, v: list[str]) -> list[str]:
+        codes = list(dict.fromkeys(c.strip().upper() for c in v))
+        for code in codes:
+            if not re.fullmatch(r"[A-Z]{2}", code):
+                raise ValueError(tr("srv.schema.bad_country", code=repr(code)))
+        return codes
+
+
+class SiteMaintenance(BaseModel):
+    """Przerwa techniczna: zamiast strony informacja, a podany adres IP wchodzi normalnie."""
+
+    text: str = Field(default="", max_length=500)
+    ip: str | None = None
+
+    @field_validator("ip")
+    @classmethod
+    def _ip(cls, v: str | None) -> str | None:
+        return str(ipaddress.ip_address(v)) if v else None
+
+
 class Site(BaseModel):
     id: int
     kind: Literal["proxy", "redirect", "dead"] = "proxy"
@@ -509,6 +539,9 @@ class Site(BaseModel):
     advanced: str = ""
     max_body_mb: int = Field(default=100, ge=0, le=100_000)
     enabled: bool = True
+    asleep: bool = False  # aplikacja śpi: bramka pokazuje stronę budzenia, a o wejściu mówi panelowi (`/api/wake`)
+    guard: SiteGuard | None = None
+    maintenance: SiteMaintenance | None = None
 
     @field_validator("domains")
     @classmethod

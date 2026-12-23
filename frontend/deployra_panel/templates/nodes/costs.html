@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_macros.html" import meter, empty %}
+{% block crumbs %}<div class="crumbs"><a href="/nodes">{{ t("nav.nodes") }}</a> /</div>{% endblock %}
+{% macro billing_form(node, bill) -%}
+<form class="form-grid" style="margin-top: 12px" hx-post="/nodes/{{ node.id }}/billing" hx-swap="none">
+  <div class="field"><label>{{ t("costs.limit_gb") }}</label><input class="input" name="limit_gb" inputmode="decimal" value="{{ '%g' | format(bill.limit_gb) if bill.limit_gb else '' }}" placeholder="{{ t('costs.no_limit') }}"></div>
+  <div class="field"><label>{{ t("costs.mode") }}</label><select class="select" name="mode">{% for m in modes %}<option value="{{ m }}" {{ "selected" if (bill.mode or "sum") == m }}>{{ t("costs.mode_" ~ m) }}</option>{% endfor %}</select></div>
+  <div class="field"><label>{{ t("costs.reset_day") }}</label><input class="input" type="number" name="reset_day" min="1" max="31" value="{{ bill.reset_day or 1 }}"></div>
+  <div class="field"><label>{{ t("costs.renew_on") }}</label><input class="input" type="date" name="renew_on" value="{{ bill.renew_on or '' }}"></div>
+  <div class="field"><label>{{ t("costs.every") }}</label><select class="select" name="every">{% for p in periods %}<option value="{{ p }}" {{ "selected" if (bill.every or 1) == p }}>{{ t("costs.every_" ~ p) }}</option>{% endfor %}</select></div>
+  <div class="field"><label>{{ t("costs.cost") }}</label>
+    <div class="row" style="gap: 6px; flex-wrap: nowrap"><input class="input" style="flex: 1; min-width: 0" name="cost" inputmode="decimal" value="{{ '%.2f' | format(bill.cost) if bill.cost is not none and bill.cost is defined else '' }}">
+      <select class="select" style="width: 92px" name="currency" aria-label="{{ t('costs.currency') }}">{% for c in currencies if c != bill.currency %}{% if loop.first and bill.currency %}<option selected>{{ bill.currency }}</option>{% endif %}<option>{{ c }}</option>{% endfor %}</select></div></div>
+  <div class="field full"><label>{{ t("costs.url") }} <span class="muted small">({{ t("apps.optional") }})</span></label><input class="input mono" type="url" name="url" value="{{ bill.url or '' }}" maxlength="500" placeholder="https://"></div>
+  <div class="field full row" style="justify-content: flex-end"><button class="btn primary"><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>
+</form>
+{%- endmacro %}
+{% block content %}
+{% if rows %}
+<div class="grid grid-auto">
+  <div class="card"><div class="card-body">
+    <div class="small muted">{{ t("costs.monthly") }}</div>
+    {% for currency, amount in monthly.items() %}<div style="font-size: 1.5rem; font-weight: 600">{{ t("costs.amount", cost="%.2f" | format(amount), currency=currency) }}</div>
+    <div class="small muted">{{ t("costs.yearly", amount=t("costs.amount", cost="%.2f" | format(amount * 12), currency=currency)) }}</div>
+    {% else %}<div class="muted">{{ t("costs.no_cost") }}</div>{% endfor %}
+  </div></div>
+  <div class="card"><div class="card-body">
+    <div class="small muted">{{ t("costs.next") }}</div>
+    {% if next %}<div style="font-size: 1.5rem; font-weight: 600">{{ next.due.on.strftime("%d.%m.%Y") }}</div>
+    <div class="small muted">{{ next.node.name }}{% if next.due.cost is not none %} · {{ t("costs.amount", cost="%.2f" | format(next.due.cost), currency=next.due.currency) }}{% endif %}</div>
+    {% else %}<div class="muted">{{ t("costs.no_renewals") }}</div>{% endif %}
+  </div></div>
+  <div class="card"><div class="card-body">
+    <div class="small muted">{{ t("costs.total") }}</div>
+    <div style="font-size: 1.5rem; font-weight: 600">{{ (rx + tx) | bytes }}</div>
+    <div class="small muted"><i class="bi bi-arrow-down"></i> {{ rx | bytes }} · <i class="bi bi-arrow-up"></i> {{ tx | bytes }}</div>
+  </div></div>
+</div>
+<div class="grid grid-2">
+  {% for r in rows %}{% set u = r.use %}{% set due = r.due %}
+  <div class="card" id="node-{{ r.node.id }}">
+    <div class="card-head"><h3><i class="bi bi-hdd-network"></i> <a href="/nodes/{{ r.node.id }}">{{ r.node.name }}</a></h3><span class="spacer"></span>
+      {% if due and due.on %}<span class="badge {{ 'err' if due.days < 0 else ('warn' if due.days <= 7 else '') }}">{{ t("costs.late", days=-due.days) if due.days < 0 else (t("costs.today") if due.days == 0 else (t("costs.tomorrow") if due.days == 1 else t("costs.left", days=due.days))) }}</span>{% endif %}
+    </div>
+    <div class="card-body stack" style="gap: 10px">
+      {% if not r.counts %}<div class="callout info"><i class="bi bi-info-circle"></i><div class="small">{{ t("costs.old_node", version="5.2.0") }}</div></div>{% else %}
+      <div class="row between" style="gap: 8px; flex-wrap: wrap">
+        <span>{% if u.limit %}{{ t("costs.used_of", used=u.used | bytes, limit=u.limit | bytes) }}{% else %}{{ u.used | bytes }}{% endif %} <span class="small muted">({{ t("costs.mode_" ~ (r.bill.mode or "sum")) }})</span></span>
+        <span class="small muted nowrap"><i class="bi bi-arrow-down"></i> {{ u.rx | bytes }} <i class="bi bi-arrow-up"></i> {{ u.tx | bytes }}</span>
+      </div>
+      {% if u.limit %}{{ meter(u.percent) }}{% endif %}
+      <div class="small muted">{{ t("costs.period", start=u.start.strftime("%d.%m"), reset=u.reset.strftime("%d.%m")) }}{% if u.since %} {{ t("costs.since", date=u.since.strftime("%d.%m")) }}{% endif %}
+        {% if u.limit and u.forecast %}<span {% if u.forecast > u.limit %}style="color: var(--warn-t)"{% endif %}>{{ t("costs.forecast", size=u.forecast | bytes) }}</span>{% endif %}</div>
+      {% endif %}
+      {% if due %}
+      <div class="row between" style="gap: 8px; flex-wrap: wrap">
+        <span class="small">{% if due.on %}{{ t("costs.due", date=due.on.strftime("%d.%m.%Y")) }}{% endif %}{% if due.cost is not none %} {{ t("costs.amount", cost="%.2f" | format(due.cost), currency=due.currency) }}, {{ t("costs.every_" ~ due.every) }}{% endif %}</span>
+        <span class="row" style="gap: 6px">
+          {% if r.bill.url %}<a class="btn sm ghost" href="{{ r.bill.url }}" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right"></i> {{ t("costs.open") }}</a>{% endif %}
+          {% if due.on %}<button class="btn sm" hx-post="/nodes/{{ r.node.id }}/billing/paid" hx-swap="none" hx-confirm="{{ t('costs.paid_confirm', name=r.node.name) }}"><i class="bi bi-check2-circle"></i> {{ t("costs.mark_paid") }}</button>{% endif %}
+        </span>
+      </div>
+      {% elif r.bill.url %}<div><a class="btn sm ghost" href="{{ r.bill.url }}" target="_blank" rel="noopener noreferrer"><i class="bi bi-box-arrow-up-right"></i> {{ t("costs.open") }}</a></div>{% endif %}
+      <details {{ "open" if not r.bill and rows | length == 1 }}>
+        <summary class="small muted" style="cursor: pointer">{{ t("costs.edit") }}</summary>
+        {{ billing_form(r.node, r.bill) }}
+      </details>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<div class="small muted">{{ t("costs.hint") }}{% if has(user, P.ALLOW_SETTINGS) %} <a href="/settings/alerts">{{ t("costs.alerts") }}</a>{% endif %}</div>
+{% else %}
+<div class="card">{{ empty("hdd-network", t("nodes.empty_title"), t("nodes.empty_text")) }}</div>
+{% endif %}
+{% endblock %}

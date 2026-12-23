@@ -233,6 +233,8 @@ class Checker:
                 await alerts.resolve(self.panel, active, t("uptime.msg.stopped"))
             self.panel.db.update("monitors", monitor["id"], status="paused", last_message=t("uptime.msg.stopped"))
             return None, None, t("uptime.msg.stopped")
+        if app["status"] == "sleeping":  # obudzi się przy pierwszym wejściu, więc dla odwiedzających działa
+            return True, None, t("uptime.msg.sleeping")
         if app["status"] in ("deploying", "new"):
             from . import alerts
 
@@ -332,6 +334,8 @@ class Checker:
             c["state"] == "paused" or (c["state"] == "exited" and "exited (0)" in (c.get("status") or "").lower())
             for c in mine
         )
+        if all_stopped_cleanly and (self.panel.db.get("apps", app["id"]) or {}).get("status") == "sleeping":  # zasnęła w trakcie sprawdzania
+            return True, None, t("uptime.msg.sleeping")
         if all_stopped_cleanly:
             self.panel.db.update("apps", app["id"], status="stopped")
             if monitor:

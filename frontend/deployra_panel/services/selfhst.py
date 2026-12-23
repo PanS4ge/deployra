@@ -1,4 +1,4 @@
-"""Katalog projektów z https://selfh.st/apps/ w App Store: wyszukiwanie i polecenie instalacji z repozytorium projektu.
+"""Katalog projektów z https://selfh.st/apps/ w Hangarze: wyszukiwanie i polecenie instalacji z repozytorium projektu.
 
 Lista pochodzi z publicznego repozytorium selfhst/cdn (licencja MIT). Panel pobiera ją raz na dobę i trzyma kopię na dysku,
 więc przeglądarka nie łączy się z selfh.st. Adresów repozytoriów nigdy nie bierzemy z żądania — tylko z tej listy.

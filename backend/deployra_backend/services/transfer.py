@@ -4,6 +4,9 @@ Paczka to zwykły tar w `/srv/deployra/transfer/<id>.tar`, który panel pobiera 
 i wysyła na nowy. Wolumeny pakuje i rozpakowuje jednorazowy kontener (`alpine` + tar), bo backend
 nie widzi /var/lib/docker — katalog transferu ma tę samą ścieżkę na hoście i w kontenerze backendu.
 Ścieżki hosta montowane w aplikacji (np. /mnt/media) nie są przenoszone — trafiają do logu.
+
+Tą samą paczką robi się klon aplikacji (`import_copy`): dane trafiają pod nową nazwę i do nowych wolumenów, a oryginał
+rusza z powrotem zaraz po spakowaniu (`resume`).
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from typing import Any
 
 from deployra_common.i18n import tr
 from deployra_common.jobs import Job, JobFailed
+from deployra_common.runtimes import KEEP_DIRS
 from deployra_common.schemas import AppSpec, check_slug
 
 from . import apps, compose, docker_svc, runtime, static_sites, vpn
@@ -27,6 +31,10 @@ from .vitals import format_bytes
 HELPER_IMAGE = "alpine:3.20"
 SKIP_FILES = (".deployra", "node_modules")  # odbudowywane przy wdrożeniu na nowym węźle
 _ID = re.compile(r"^[0-9a-f]{16}$")
+_VOLUME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$")
+_ANONYMOUS = re.compile(r"^[0-9a-f]{64}$")
+_PROJECT, _KEY = "com.docker.compose.project", "com.docker.compose.volume"
+_PAIRED = "plugins/DeployraBridge/config.yml"  # sekret parowania serwera Minecraft: kopia z nim podszywałaby się pod oryginał
 
 
 def transfer_dir(cfg: Any) -> Path:
@@ -69,9 +77,15 @@ def _tar_dir(source: Path, target: Path, skip: tuple[str, ...] = ()) -> None:
         tar.add(source, arcname=".", filter=keep)
 
 
-def _untar(archive: Path, target: Path) -> None:
+def _keep_owner(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+    """Filtr „data”, ale z właścicielem plików: aplikacja działająca jako np. uid 1000 ma móc pisać w swojej kopii."""
+    safe = tarfile.data_filter(member, path)
+    return safe.replace(uid=member.uid, gid=member.gid, deep=False)
+
+
+def _untar(archive: Path, target: Path, owner: bool = False) -> None:
     with tarfile.open(archive) as tar:
-        tar.extractall(target, filter="data")
+        tar.extractall(target, filter=_keep_owner if owner else "data")
 
 
 def _set_aside(path: Path, job: Job, quiet: bool = False) -> Path | None:
@@ -101,6 +115,21 @@ def app_volumes(ctx: Any, slug: str, spec: AppSpec) -> tuple[list[dict[str, Any]
     return [{"name": name, "labels": {}} for name in dict.fromkeys(named)], skipped
 
 
+def _unlisted(ctx: Any, slug: str, spec: AppSpec) -> list[str]:
+    """Wolumeny kontenera spoza ustawień aplikacji (np. anonimowy z obrazu) — nie ma ich w paczce, więc trzeba o nich powiedzieć."""
+    existing = docker_svc.find_container(ctx.docker, apps.container_name(slug)) if spec.source.kind != "compose" else None
+    known = {v.source for v in spec.volumes}
+    mounts = (ctx.docker.api.inspect_container(existing["Id"]).get("Mounts") or []) if existing else []
+    return [f"{m['Name'][:20]} ({m.get('Destination')})" for m in mounts if m.get("Type") == "volume" and m.get("Name") and m["Name"] not in known]
+
+
+def _active(ctx: Any, slug: str, kind: str) -> bool:
+    if kind != "compose":
+        return (docker_svc.find_container(ctx.docker, apps.container_name(slug)) or {}).get("State") == "running"
+    found = ctx.docker.api.containers(filters={"label": f"{_PROJECT}={slug}"})
+    return any((c.get("Labels") or {}).get(_PROJECT) == slug and c.get("State") == "running" for c in found)
+
+
 def set_running(ctx: Any, job: Job, slug: str, kind: str, running: bool) -> None:
     """Zatrzymanie aplikacji na czas pakowania (spójne dane) i ponowne uruchomienie, gdy coś pójdzie nie tak."""
     check_slug(slug)
@@ -121,7 +150,9 @@ def set_running(ctx: Any, job: Job, slug: str, kind: str, running: bool) -> None
         job.log(tr("node.transfer.started" if running else "node.transfer.stopped", name=apps.container_name(slug)))
 
 
-def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool) -> dict[str, Any]:
+def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool, resume: bool = False, data: bool = True) -> dict[str, Any]:
+    """`resume`: aplikacja rusza z powrotem zaraz po spakowaniu (klon), a nie zostaje zatrzymana (przenosiny).
+    `data=False`: same pliki aplikacji, bez wolumenów i folderu `data`."""
     cfg, kind = ctx.config, spec.source.kind
     check_slug(slug)
     transfer_id = new_id()
@@ -130,20 +161,20 @@ def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool) -> dict[str
     (work / "volumes").mkdir(parents=True)
     stopped = False
     try:
-        if stop and kind != "static":
+        if stop and kind != "static" and not (resume and not _active(ctx, slug, kind)):  # wyłączonej nie ma po co włączać
             set_running(ctx, job, slug, kind, False)
             stopped = True
         manifest: dict[str, Any] = {"version": 1, "slug": slug, "kind": kind, "files": False, "stack": False, "volumes": [], "sftp": {}}
         site = static_sites.site_dir(cfg.sites_dir, slug)
         if (kind in ("static", "runtime") or (kind == "git" and spec.source.git_static_dir)) and site.is_dir():
             job.log(tr("node.transfer.packing_files"))
-            _tar_dir(site, work / "files.tar.gz", SKIP_FILES if kind == "runtime" else ())
+            _tar_dir(site, work / "files.tar.gz", (*SKIP_FILES, *(() if data else KEEP_DIRS)) if kind == "runtime" else ())
             manifest["files"] = True
         stack = compose.stacks_root(cfg.stacks_dir, "local") / slug
         if kind == "compose" and stack.is_dir():
             _tar_dir(stack, work / "stack.tar.gz")
             manifest["stack"] = True
-        volumes, skipped = app_volumes(ctx, slug, spec)
+        volumes, skipped = app_volumes(ctx, slug, spec) if data else ([], [])
         for volume in volumes:
             job.log(tr("node.transfer.packing_volume", name=volume["name"]))
             _helper(ctx, job, {volume["name"]: {"bind": "/v", "mode": "ro"}, str(work / "volumes"): {"bind": "/out", "mode": "rw"}},
@@ -151,6 +182,12 @@ def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool) -> dict[str
             manifest["volumes"].append(volume)
         for path in skipped:
             job.log(tr("node.transfer.skipped_bind", path=path))
+        if resume:
+            for name in _unlisted(ctx, slug, spec) if data else []:
+                job.log(tr("node.transfer.unlisted", name=name))
+            if stopped:  # przerwa trwa tylko tyle, co pakowanie
+                set_running(ctx, job, slug, kind, True)
+                stopped = False
         manifest["sftp"] = {name: info for name, info in (ctx.state.get("sftp_users") or {}).items() if info.get("slug") == slug}
         (work / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         bundle = root / f"{transfer_id}.tar"
@@ -221,6 +258,79 @@ def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str, replace: bool
         for path, backup in aside.items() if replace else ():
             shutil.rmtree(path, ignore_errors=True)
             backup.rename(path)
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        bundle.unlink(missing_ok=True)
+
+
+def _copy_name(volume: dict[str, Any], slug: str, kind: str, names: dict[str, str]) -> str | None:
+    """Nazwa wolumenu w klonie: podana przez panel albo, w compose, taka, jaką nada mu projekt klona."""
+    name, key = volume["name"], (volume.get("labels") or {}).get(_KEY)
+    if name in names:
+        return names[name]
+    return f"{slug}_{key}" if kind == "compose" and key and not _ANONYMOUS.match(name) else None
+
+
+def import_copy(ctx: Any, job: Job, slug: str, transfer_id: str, source: str, names: dict[str, str]) -> dict[str, Any]:
+    """Paczka aplikacji `source` jako dane nowej aplikacji `slug`. Nic, co już istnieje, nie jest nadpisywane, kont SFTP
+    oryginału klon nie dostaje, a po błędzie nie zostają po nim ani pliki, ani wolumeny."""
+    cfg, client = ctx.config, ctx.docker
+    check_slug(slug)
+    bundle = bundle_path(cfg, transfer_id)
+    if not bundle.is_file():
+        raise JobFailed(tr("node.transfer.missing"))
+    work = transfer_dir(cfg) / f".in-{transfer_id}"
+    folders: list[Path] = []
+    created: list[str] = []
+    try:
+        size, free = bundle.stat().st_size, shutil.disk_usage(cfg.srv_dir).free
+        if free < size * 2:
+            raise JobFailed(tr("node.transfer.no_space", free=format_bytes(free), need=format_bytes(size * 2)))
+        _untar(bundle, work)
+        manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("slug") != source or slug == source:
+            raise JobFailed(tr("node.transfer.wrong_app", slug=manifest.get("slug")))
+        for part, folder, text in (("files", static_sites.site_dir(cfg.sites_dir, slug), "node.transfer.unpacking_files"),
+                                   ("stack", compose.stacks_root(cfg.stacks_dir, "local") / slug, "node.transfer.unpacking_files")):  # fmt: skip
+            if manifest.get(part):
+                job.log(tr(text))
+                _set_aside(folder, job)
+                folder.mkdir(parents=True)
+                folders.append(folder)
+                _untar(work / f"{part}.tar.gz", folder, owner=True)
+                (folder / _PAIRED).unlink(missing_ok=True)
+                if part == "stack" and not (folder / compose.OVERRIDE_FILE).exists():  # znak, że folder należy do aplikacji
+                    (folder / compose.OVERRIDE_FILE).write_text("services: {}\n", encoding="utf-8")
+        kind = manifest.get("kind") or ""
+        for volume in manifest.get("volumes") or []:
+            old, name = volume["name"], _copy_name(volume, slug, kind, names)
+            if not name:
+                job.log(tr("node.transfer.volume_left", name=old))
+                continue
+            if not _VOLUME.match(name) or not _VOLUME.match(old) or name == old:
+                raise JobFailed(tr("node.transfer.volume_taken", name=name))
+            try:
+                client.api.inspect_volume(name)
+            except Exception:  # noqa: BLE001 — wolny, o to chodzi
+                pass
+            else:
+                raise JobFailed(tr("node.transfer.volume_taken", name=name))
+            labels = {_PROJECT: slug, _KEY: name.removeprefix(f"{slug}_")} if kind == "compose" else None
+            client.api.create_volume(name, labels=labels)
+            created.append(name)
+            job.log(tr("node.transfer.unpacking_volume", name=name))
+            _helper(ctx, job, {name: {"bind": "/v", "mode": "rw"}, str(work / "volumes"): {"bind": "/in", "mode": "ro"}},
+                    ["sh", "-c", f"tar xzf /in/{old}.tar.gz -C /v && rm -f /v/{_PAIRED}"])  # fmt: skip
+        return {"files": bool(manifest.get("files")), "volumes": created, "sftp": []}
+    except BaseException:
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+        for name in created:
+            try:
+                client.api.remove_volume(name)
+            except Exception as exc:  # noqa: BLE001 — zostanie do ręcznego usunięcia, ale właściwy błąd ma dojść do użytkownika
+                job.log(f"  {name}: {exc}")
         raise
     finally:
         shutil.rmtree(work, ignore_errors=True)

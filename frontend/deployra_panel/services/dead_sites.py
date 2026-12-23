@@ -56,6 +56,10 @@ def _reason(site: dict, upstream: Any, nodes: dict[int, dict], hosts: dict[str, 
 async def listing(panel: Any) -> dict[str, Any]:
     """{checked, total, groups: [{kind, who, seen, sites: [{…, address, error}]}]} — największe grupy pierwsze."""
     rows = panel.db.fetchall("SELECT * FROM sites WHERE kind = 'proxy' AND enabled = 1 AND archived = 0 ORDER BY id")
+    from . import sleep
+
+    asleep = sleep.asleep_sites(panel, rows)
+    rows = [s for s in rows if s["id"] not in asleep]  # śpiąca aplikacja nie odpowiada celowo, a obudzi się przy wejściu
     results = await proxy_health.check(panel, rows)
     down = [s for s in rows if s["id"] in results and results[s["id"]].get("status") is None]
     groups: dict[tuple[str, str], dict[str, Any]] = {}

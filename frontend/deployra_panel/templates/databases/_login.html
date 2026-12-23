@@ -1,8 +1,10 @@
 {% from "_macros.html" import copy_pill with context %}
 <dl class="kv db-login">
   <dt>{{ t("db.host") }}</dt><dd>{{ copy_pill(login.host) }}{% if login.container %} <span class="small muted">{{ t("bank.host_hint") }}</span>{% endif %}</dd>
+  {% if login.outside %}<dt>{{ t("quickdb.outside_address") }}</dt><dd>{{ copy_pill(login.outside) }}</dd>{% endif %}
   <dt>Port</dt><dd>{{ copy_pill(login.port) }}</dd>
   {% if login.dbname %}<dt>{{ t("db.database") }}</dt><dd>{{ copy_pill(login.dbname) }}</dd>{% endif %}
   {% if login.user %}<dt>{{ t("db.user") }}</dt><dd>{{ copy_pill(login.user) }}</dd>{% endif %}
   {% if login.password %}<dt>{{ t("common.password") }}</dt><dd>{{ copy_pill(login.password) }}</dd>{% endif %}
+  {% if login.url %}<dt>{{ t("quickdb.url") }}</dt><dd>{{ copy_pill(login.url) }}</dd>{% endif %}
 </dl>

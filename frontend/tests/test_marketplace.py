@@ -1,4 +1,4 @@
-"""App Store: bazy danych jednym kliknięciem i katalog projektów z selfh.st z poleceniem z repozytorium."""
+"""Hangar: bazy danych jednym kliknięciem i katalog projektów z selfh.st z poleceniem z repozytorium."""
 
 from __future__ import annotations
 

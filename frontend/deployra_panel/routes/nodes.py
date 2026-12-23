@@ -16,8 +16,8 @@ from ..context import LOCAL_UPSTREAM, Panel, get_panel
 from ..deps import current_user, node_or_404, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import charts, node_join, node_limits, ram_balance, resources, sync, wireguard
-from ..web import redirect, render, toast
+from ..services import charts, disk_care, node_join, node_limits, ram_balance, resources, sync, wireguard
+from ..web import human_bytes, redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
@@ -359,6 +359,22 @@ def limits(request: Request, ram_limit_mb: str = Form(""), disk_limit_gb: str = 
     if latest:  # ostatni odczyt od razu z nowymi limitami (zużycie kontenerów już w nim jest)
         latest["host"] = resources.apply_limits({**node, "ram_limit_mb": ram, "disk_limit_gb": disk}, latest.get("host"), latest.get("containers") or [])
     return redirect(request, f"/nodes/{node['id']}/settings", t("nodes.limits_saved"))
+
+
+@router.post("/nodes/{node_id}/cleanup")
+async def save_cleanup(request: Request, node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                       user: dict = Depends(require(Permission.ALLOW_DELETE_DOCKERS))):  # fmt: skip
+    disk_care.save(panel, node, await request.form())
+    return redirect(request, f"/nodes/{node['id']}/images", t("diskcare.saved"))
+
+
+@router.post("/nodes/{node_id}/cleanup/now")
+async def cleanup_now(request: Request, deep: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                      user: dict = Depends(require(Permission.ALLOW_DELETE_DOCKERS))):  # fmt: skip
+    result = await disk_care.clean(panel, node, bool(deep))
+    if result.get("busy"):
+        return toast(t("diskcare.busy"), "warn", status=409)
+    return redirect(request, f"/nodes/{node['id']}/images", t("diskcare.done", size=human_bytes(result.get("freed") or 0)))
 
 
 @router.post("/nodes/{node_id}/open-ports")

@@ -31,6 +31,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_PREFIXES = ("/static/", "/hooks/", "/healthz", "/login", "/setup", "/language", "/theme", "/favicon.ico", "/sw.js", "/mcp", "/status/",
                    "/minecraft/bridge/", "/minecraft/download/")  # plugin Minecrafta: podpis HMAC zamiast sesji
 TWOFA_FREE = {"account", "logout", "language", "theme", "static", "login", "healthz", "favicon.ico", "sw.js", "session", "status"}  # dostępne bez 2FA przy wymuszonym 2FA
+PASSWORD_FREE = TWOFA_FREE - {"account"}  # dostępne z hasłem tymczasowym: /login/password zamiast Mojego konta
 FORWARD_PUBLIC = ("/auth/forward", "/auth/forward/callback", "/auth/forward/login", "/auth/forward/totp", "/auth/forward/logout")  # bramka i host aplikacji: bez sesji (dokładne ścieżki)
 
 
@@ -65,9 +66,15 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
             from .services import local_node
 
             tasks.append(asyncio.create_task(local_node.loop(panel)))
+        from .services import watchdog
+
+        tasks.append(asyncio.create_task(watchdog.loop(panel)))  # znak życia panelu dla bramek
         if panel.config.monitoring:
             tasks.append(asyncio.create_task(uptime.loop(panel)))
             tasks.append(asyncio.create_task(resources.loop(panel)))
+            from .services import sleep
+
+            tasks.append(asyncio.create_task(sleep.loop(panel)))  # wejścia na uśpione aplikacje
         if panel.config.update_checks:
             tasks.append(asyncio.create_task(updates.loop(panel)))
         if panel.config.vuln_checks:
@@ -141,6 +148,11 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
                 token = request.headers.get("X-CSRF-Token", "")
                 if not hmac.compare_digest(token, session["csrf"]):  # strona sprzed ponownego logowania: karta sama pobierze nowy token
                     return JSONResponse({"detail": i18n.t("msg.csrf")}, status_code=403, headers={"X-CSRF-Failed": "1"})
+            if session.get("must_change_password") and path.split("/")[1] not in PASSWORD_FREE:
+                # hasło tymczasowe od administratora: panel otwiera się dopiero po ustawieniu własnego
+                if request.method == "GET" and "text/event-stream" not in request.headers.get("accept", ""):
+                    return _redirect(request, "/login/password")
+                return JSONResponse({"detail": i18n.t("account.temp_password")}, status_code=403)
             if (not session.get("totp_secret") and path.split("/")[1] not in TWOFA_FREE
                     and await run_in_threadpool(panel.db.setting, "require_2fa")):
                 # administrator wymaga 2FA: bez włączonego 2FA zostaje tylko Moje konto (żeby je włączyć)

@@ -31,6 +31,8 @@
             {% if hops.get(s.id) %}<span class="badge info" title="{{ t('proxy.passthrough_hint') }}"><i class="bi bi-arrow-left-right"></i> {{ t("proxy.via", name=hops[s.id]) }}</span>{% endif %}
             {% if s.source == "npm" %}<span class="badge info">{{ t("proxy.from_npm") }}</span>{% endif %}
             {% if s.ingress == "cloudflare" %}<span class="badge warn"><i class="bi bi-cloud"></i> Cloudflare Tunnel</span>{% endif %}
+            {% if s.maintenance %}<span class="badge warn"><i class="bi bi-cone-striped"></i> {{ t("guard.pause") }}</span>{% endif %}
+            {% if s.guard %}<span class="badge info"><i class="bi bi-shield-check"></i> {{ guard_summary(s) }}</span>{% endif %}
           </div>
         </td>
         <td class="mono small">

@@ -30,14 +30,15 @@ async def create_schedule(request: Request, panel: Panel = Depends(get_panel), u
     node_id, _, container = str(form.get("target") or "").partition(":")
     if not node_id.isdigit():
         raise ValueError(t("backup.db_err_container"))
-    db_backups.create(panel, int(node_id), container, str(form.get("cron") or ""), form.get("retention"), bool(form.get("enabled")))
+    db_backups.create(panel, int(node_id), container, str(form.get("cron") or ""), form.get("retention"), bool(form.get("enabled")),
+                      bool(form.get("verify")))  # fmt: skip
     return redirect(request, "/settings/backup", t("backup.db_saved"))
 
 
 @router.post("/settings/backup/db/{sid}")
 async def update_schedule(sid: int, request: Request, panel: Panel = Depends(get_panel), user: dict = ADMIN):
     form = await request.form()
-    db_backups.update(panel, sid, str(form.get("cron") or ""), form.get("retention"), bool(form.get("enabled")))
+    db_backups.update(panel, sid, str(form.get("cron") or ""), form.get("retention"), bool(form.get("enabled")), bool(form.get("verify")))
     return redirect(request, "/settings/backup", t("backup.db_saved"))
 
 
@@ -52,6 +53,17 @@ async def run_now(sid: int, panel: Panel = Depends(get_panel), user: dict = ADMI
     if not db_backups.start(panel, sid):
         return toast(t("backup.db_already_running"), "warn", status=409)
     return toast(t("backup.db_started"))
+
+
+@router.post("/settings/backup/db/{sid}/check")
+async def check_now(sid: int, request: Request, panel: Panel = Depends(get_panel), user: dict = ADMIN):
+    db_backups.get(panel, sid)
+    name = str((await request.form()).get("name") or "") or None
+    if name and not db_backups.valid_dump_name(sid, name):
+        raise ValueError(t("backup.db_err_file"))
+    if not db_backups.start_check(panel, sid, name):
+        return toast(t("backup.db_test_running"), "warn", status=409)
+    return toast(t("backup.db_test_started"))
 
 
 @router.get("/settings/backup/db/{sid}/files")

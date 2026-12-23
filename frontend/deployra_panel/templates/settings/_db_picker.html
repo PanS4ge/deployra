@@ -24,6 +24,11 @@
       </label>
     </div>
   </div>
+  <label class="checkbox-label">
+    <input type="checkbox" name="verify" value="1" checked>
+    <span>{{ t("backup.db_verify") }}</span>
+  </label>
+  <div class="hint">{{ t("backup.db_test_hint") }}</div>
   <div class="row" style="justify-content: flex-end"><button class="btn primary"><i class="bi bi-plus-lg"></i> {{ t("backup.db_add") }}</button></div>
 </form>
 {% else %}

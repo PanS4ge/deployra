@@ -88,6 +88,27 @@
     </div>
   </div>
 
+  <div class="card set-section" id="sleep" x-data="{ scope: '{{ sleep_conf.scope }}' }">
+    <div class="card-head"><h3><i class="bi bi-moon-stars"></i> {{ t("sleep.title") }}</h3></div>
+    <div class="set-row">
+      <div class="set-label"><b>{{ t("sleep.which") }}</b><div class="hint">{{ t("sleep.intro") }}</div></div>
+      <div class="set-control">
+        <select class="select" name="sleep_scope" x-model="scope">
+          {% for value in sleep_scopes %}<option value="{{ value }}" {{ "selected" if sleep_conf.scope == value }}>{{ t("sleep.scope_" ~ value) }}</option>{% endfor %}
+        </select>
+        <div class="hint" x-show="scope === 'all'" x-cloak>{{ t("sleep.scope_all_hint") }}</div>
+      </div>
+    </div>
+    <div class="set-row" x-show="scope !== 'off'">
+      <div class="set-label"><b>{{ t("sleep.after") }}</b></div>
+      <div class="set-control">
+        <select class="select" name="sleep_minutes">
+          {% for m in sleep_minutes %}<option value="{{ m }}" {{ "selected" if sleep_conf.minutes == m }}>{{ sleep_label(m) }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+  </div>
+
   <div class="card set-section">
     <div class="card-head"><h3><i class="bi bi-activity"></i> {{ t("nav.jobs") }}</h3></div>
     <div class="set-row">

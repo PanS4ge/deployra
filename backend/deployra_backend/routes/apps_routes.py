@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -12,13 +13,13 @@ from pydantic import BaseModel, Field
 
 from deployra_common.i18n import tr
 from deployra_common.jobs import JobFailed
-from deployra_common.schemas import AppSpec, StackSpec, check_image, check_slug
+from deployra_common.schemas import AppSource, AppSpec, StackSpec, check_image, check_slug
 from deployra_common.server import receive_verified_upload
 
 from ..context import Context, get_ctx
 from deployra_common.runtimes import KEEP_DIRS
 
-from ..services import adopt, apps, compose, inplace, sftp_users, stack_uploads, stackify, static_sites, transfer, vpn
+from ..services import adopt, apps, compose, git_build, inplace, sftp_users, stack_uploads, stackify, static_sites, transfer, vpn
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -131,6 +132,25 @@ def list_apps(ctx: Context = Depends(get_ctx)) -> dict:
 @router.post("/apps/deploy")
 async def deploy(spec: AppSpec, ctx: Context = Depends(get_ctx)) -> dict:
     return job_response(ctx.jobs.start("deploy", tr("node.job.deploy", name=spec.slug), lambda job: apps.deploy(ctx, job, spec)))
+
+
+def _git(call: Any) -> dict:
+    try:
+        return call()
+    except JobFailed as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.post("/git/inspect")
+def git_inspect(source: AppSource, ctx: Context = Depends(get_ctx)) -> dict:
+    """Kreator: gałęzie repozytorium i rozpoznany sposób uruchomienia."""
+    return _git(lambda: git_build.inspect(ctx.config.data_dir, ctx.config.builds_dir, source))
+
+
+@router.post("/git/heads")
+def git_heads(source: AppSource, ctx: Context = Depends(get_ctx)) -> dict:
+    """Commity gałęzi: panel sprawdza nimi, czy jest coś nowego, gdy serwer Gita nie może zadzwonić webhookiem."""
+    return _git(lambda: git_build.remote_heads(ctx.config.data_dir, ctx.config.builds_dir, source.git_url or "", source.git_token, source.git_ssh_key))
 
 
 @router.get("/apps/{slug}/vpn")
@@ -255,6 +275,8 @@ async def update_in_place(cid: str, body: InplaceRequest, ctx: Context = Depends
 class ExportRequest(BaseModel):
     spec: AppSpec
     stop: bool = True
+    resume: bool = False  # klon: oryginał rusza z powrotem zaraz po spakowaniu
+    data: bool = True  # False: same pliki aplikacji, bez wolumenów i folderu data
 
 
 class PowerRequest(BaseModel):
@@ -265,13 +287,15 @@ class PowerRequest(BaseModel):
 class ImportRequest(BaseModel):
     transfer: str
     replace: bool = False  # odświeżenie kopii na zapasowym węźle: poprzednie pliki znikają zamiast odkładać się obok
+    source: str | None = None  # klon: paczka pochodzi z aplikacji o tym identyfikatorze
+    volumes: dict[str, str] = Field(default_factory=dict)  # klon: stary wolumen → nowy
 
 
 @router.post("/apps/{slug}/export")
 async def export_app(slug: str, body: ExportRequest, ctx: Context = Depends(get_ctx)) -> dict:
     check_slug(slug)
     title = tr("node.job.export", name=slug)
-    return job_response(ctx.jobs.start("export", title, lambda job: transfer.export(ctx, job, slug, body.spec, body.stop)))
+    return job_response(ctx.jobs.start("export", title, lambda job: transfer.export(ctx, job, slug, body.spec, body.stop, body.resume, body.data)))
 
 
 @router.post("/apps/{slug}/power")
@@ -315,6 +339,8 @@ async def import_app(slug: str, body: ImportRequest, ctx: Context = Depends(get_
     loop = asyncio.get_running_loop()
 
     def work(job):
+        if body.source:
+            return transfer.import_copy(ctx, job, slug, body.transfer, body.source, body.volumes)
         result = transfer.import_bundle(ctx, job, slug, body.transfer, body.replace)
         if result["sftp"]:
             from ..app import ensure_sftp

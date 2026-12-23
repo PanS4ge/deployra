@@ -59,6 +59,7 @@ def test_vm_arm_and_missing_files(tmp_path):
                                     "sys/class/dmi/id/board_vendor": "Micro-Star International Co., Ltd.", "sys/class/dmi/id/board_name": "B450M PRO"})  # fmt: skip
     assert hardware.read(GB, GB, None, None, board)["machine"] == "Micro-Star International B450M PRO"
     empty = hardware.read(None, None, None, None, tmp_path / "nic")
+    assert empty["mongodb"] is None
     assert empty["kind"] == "physical" and empty["disks"] == empty["gpus"] == [] and empty["cpu"]["model"] is None
 
 
@@ -83,3 +84,10 @@ def test_stuck_docker_does_not_hold_memory_reading(api, ctx, monkeypatch):
     gate.set()
     memory._running["used"].result(5)
     assert memory.read()["used"] == 0
+
+
+def test_mongodb_needs_a_newer_processor(tmp_path):
+    arm = "processor\t: 0\nCPU part\t: 0xd0c\nFeatures\t: fp asimd {}\n"
+    for name, text, runs in (("pentium", cpuinfo(1, 1, "fpu sse4_2"), False), ("nowy", cpuinfo(1, 1, "fpu avx avx2"), True),
+                             ("pi4", arm.format("crc32"), False), ("ampere", arm.format("atomics"), True)):  # fmt: skip
+        assert hardware.read(GB, GB, 1, None, write(tmp_path / name, {"proc/cpuinfo": text}))["mongodb"] is runs, name

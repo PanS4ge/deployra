@@ -31,6 +31,7 @@ ISOLATED_SINCE, INTERNAL_SINCE, ENTRY_SINCE = (4, 0, 4), (4, 1, 0), (4, 2, 0)  #
 
 
 CONVERT_SINCE = (5, 0, 0)  # zamiana stacków na aplikacje i aplikacje bez portu
+GIT_RUNTIME_SINCE = (5, 2, 0)  # pliki aplikacji ze środowiskiem z repozytorium Git
 
 
 def node_since(node: dict[str, Any], since: tuple[int, int, int]) -> bool:
@@ -89,6 +90,9 @@ def _upsert_site(panel: Any, app: dict, node: dict, host_port: int, options: dic
     if site:
         panel.db.update("sites", site["id"], **values)
         return panel.db.get("sites", site["id"])
+    if origin := app.get("preview_of") or options.get("clone_of"):  # podgląd i klon nie mogą być bardziej dostępne niż strona, z której powstały
+        main = panel.db.fetchone("SELECT s.* FROM sites s JOIN apps a ON a.site_id = s.id WHERE a.id = ?", [origin])
+        values.update({k: main.get(k) for k in ("access_list_id", "guard")} if main else {})
     site_id = panel.db.insert("sites", kind="proxy", app_id=app["id"], source="app", created_at=now(), block_exploits=1, **values)
     panel.db.update("apps", app["id"], site_id=site_id)
     return panel.db.get("sites", site_id)
@@ -125,11 +129,18 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         raise JobFailed(t("guest.old_node", version="4.0.4"))
     if spec.internal and not node_since(node, INTERNAL_SINCE):  # starszy węzeł wystawiłby bazę na port
         raise JobFailed(t("guest.old_node", version="4.1.0"))
+    if spec.internal and not spec.network and not node_since(node, GIT_RUNTIME_SINCE):  # j.w., gdy baza jest w zwykłej sieci
+        raise JobFailed(t("guest.old_node", version=".".join(map(str, GIT_RUNTIME_SINCE))))
     if spec.source.entry and not node_since(node, ENTRY_SINCE):  # starszy węzeł uruchomiłby domyślny plik
         raise JobFailed(t("guest.old_node", version="4.2.0"))
+    if spec.source.kind == "runtime" and spec.source.git_url and not node_since(node, GIT_RUNTIME_SINCE):  # starszy wdrożyłby pliki startowe
+        raise JobFailed(t("guest.old_node", version=".".join(map(str, GIT_RUNTIME_SINCE))))
     if (spec.background or adopt_stack) and not node_since(node, CONVERT_SINCE):  # starszy węzeł wymaga portu
         raise JobFailed(t("guest.old_node", version=".".join(map(str, CONVERT_SINCE))))
     spec = app_vpn.effective(panel, node, spec, options)
+    from . import git_deploy
+
+    spec = git_deploy.with_token(panel, app, spec)
     first = app["status"] == "new"
     panel.db.update("apps", app_id, status="deploying", last_job=job.id, last_error=None)
     inplace = None
@@ -202,6 +213,7 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
 
         app_updates.after_deploy(panel, app, refresh)
         standby.after_deploy(panel, app_id)
+        git_deploy.after_deploy(panel, app_id, result.get("sha"))
         job.log(t("deploy.done"))
         panel.plugins.emit("app.deployed", app=panel.db.get("apps", app_id), job=job.id)
         return {"host_port": host_port}
@@ -487,8 +499,9 @@ async def remove(panel: Any, job: Job, app_id: int, delete_data: bool) -> None:
     app = panel.db.get("apps", app_id)
     if not app:
         raise JobFailed(t("msg.no_app"))
-    from . import standby
+    from . import git_deploy, standby
 
+    await git_deploy.forget(panel, job, app)
     await standby.forget(panel, job, app)
     node = panel.node(app["node_id"])
     if node and node["status"] == "paired":
@@ -510,6 +523,6 @@ async def remove(panel: Any, job: Job, app_id: int, delete_data: bool) -> None:
 
     access.forget_app(panel, app_id)
     env_groups.forget_app(panel, app_id)
-    databases.forget_app(panel, app_id)
+    databases.forget_app(panel, app_id, app["slug"], delete_data)
     job.log(t("deploy.removed", slug=app["slug"]))
     panel.plugins.emit("app.removed", app=app)

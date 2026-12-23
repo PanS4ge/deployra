@@ -472,6 +472,13 @@ class FakeAPI:
     def prune_images(self, filters: Any = None) -> dict:
         return {"SpaceReclaimed": 10_000_000}
 
+    def prune_builds(self, filters: Any = None, keep_storage: Any = None, all: Any = None) -> dict:
+        return {"SpaceReclaimed": 5_000_000}
+
+    def df(self) -> dict:
+        boxes = [{**c, "SizeRw": 1000} for c in self.containers(all=True)]
+        return {"Containers": boxes, "Volumes": [{**v, "UsageData": {"Size": 50_000, "RefCount": 1}} for v in self.volumes_], "Images": [], "BuildCache": []}
+
     def networks(self, names: Any = None) -> list[dict]:
         nets = [
             {"Id": "net0", "Name": "bridge", "Driver": "bridge", "Scope": "local", "IPAM": {"Config": [{"Subnet": "172.17.0.0/16"}]}},

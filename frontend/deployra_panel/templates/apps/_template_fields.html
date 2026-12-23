@@ -1,0 +1,15 @@
+{#- Pola szablonu (nazwa serwera, hasło, zgoda na licencję). `active`: warunek Alpine, gdy na stronie jest kilka szablonów naraz -#}
+{% macro template_fields(fields, active="") %}
+{% for f in fields %}
+{% if f.consent %}
+<div class="row" style="gap: 10px; flex-wrap: wrap">
+  <label class="check"><input type="checkbox" name="field_{{ f.key }}" value="1" required{% if active %} :disabled="!({{ active }})"{% endif %}><span class="sw"></span><span>{{ f.label }}</span></label>
+  {% if f.link %}<a class="small" href="{{ f.link }}" target="_blank" rel="noopener">{{ t("marketplace.consent_link") }} <i class="bi bi-box-arrow-up-right small"></i></a>{% endif %}
+</div>
+{% else %}
+<div class="field"><label>{{ f.label }}{% if not f.required %} <span class="muted small">({{ t("apps.optional") }})</span>{% endif %}</label>
+  <input class="input" name="field_{{ f.key }}" value="{{ f.value }}" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="{{ f.label }}"{% if f.required %} required{% endif %}{% if f.min_length %} minlength="{{ f.min_length }}"{% endif %}{% if active %} :disabled="!({{ active }})"{% endif %}>
+  {% if f.hint or f.link %}<div class="hint">{{ f.hint }}{% if f.link %} <a href="{{ f.link }}" target="_blank" rel="noopener">{{ t("marketplace.field_link") }} <i class="bi bi-box-arrow-up-right small"></i></a>{% endif %}</div>{% endif %}</div>
+{% endif %}
+{% endfor %}
+{% endmacro %}

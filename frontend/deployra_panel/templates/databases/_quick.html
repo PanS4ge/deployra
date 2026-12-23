@@ -1,0 +1,48 @@
+{#- Nowy serwer bazy jednym kliknięciem: węzeł i rodzaj wybiera człowiek, login i hasło losuje Deployra -#}
+<form class="card" hx-post="/databases/quick" hx-swap="none" x-data="{ engine: 'mariadb', memory: { {% for key, e in engines.items() %}{{ key }}: {{ e.memory }}{{ ', ' if not loop.last }}{% endfor %} }, more: false }">
+  <div class="card-head"><h3><i class="bi bi-lightning-charge"></i> {{ t("quickdb.title") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("quickdb.hint") }}</div>
+    <input type="hidden" name="engine" :value="engine" value="mariadb">
+    <div class="row" style="gap: 6px; flex-wrap: wrap" role="group" aria-label="{{ t('db.server_kind') }}">
+      {% for key, e in engines.items() %}
+      <button type="button" class="chip" :class="engine == '{{ key }}' && 'active'" @click="engine = '{{ key }}'"><i class="bi bi-database"></i> {{ e.title }}</button>
+      {% endfor %}
+    </div>
+    <div class="small muted" x-show="engine == 'mongodb'" x-cloak><i class="bi bi-cpu"></i> {{ t("quickdb.avx_hint") }}</div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="quick-node">{{ t("db.node") }}</label>
+        <select class="select" id="quick-node" name="node_id">
+          {% for n in nodes %}<option value="{{ n.id }}" {{ "selected" if n.id == (picks.best or nodes[0].id) }}>{{ n.name }}{% if picks.best == n.id %} · {{ t("res.best") }}{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="quick-name">{{ t("common.name") }}</label>
+        <input class="input" id="quick-name" name="name" maxlength="60" placeholder="{{ t('quickdb.name_placeholder') }}" autocomplete="off">
+      </div>
+    </div>
+    <div class="form-grid" x-show="more" x-cloak>
+      <div class="field">
+        <label for="quick-memory">{{ t("quickdb.memory") }}</label>
+        <input class="input" id="quick-memory" name="memory_mb" type="number" min="128" max="65536" step="64" :placeholder="memory[engine]">
+      </div>
+      <div class="field">
+        <label for="quick-owner">{{ t("bank.owner") }}</label>
+        <select class="select" id="quick-owner" name="owner_id">
+          <option value="">{{ t("bank.only_admins") }}</option>
+          {% for o in owners %}<option value="{{ o.id }}">{{ o.email }}</option>{% endfor %}
+        </select>
+        <div class="hint">{{ t("quickdb.owner_hint") }}</div>
+      </div>
+      <label class="check small full"><input type="checkbox" name="outside" value="1"><span class="sw"></span><span>{{ t("quickdb.outside") }}</span></label>
+      {% if has(user, P.ALLOW_RISKY_SETTINGS) %}
+      <label class="check small full"><input type="checkbox" name="backup" value="1"><span class="sw"></span><span>{{ t("quickdb.backup") }}</span></label>
+      {% endif %}
+    </div>
+    <div class="row between" style="flex-wrap: wrap; gap: 8px">
+      <button type="button" class="btn ghost sm" @click="more = !more" :aria-expanded="more"><i class="bi bi-sliders"></i> {{ t("quickdb.more") }}</button>
+      <button class="btn primary"><span class="spin"></span><i class="bi bi-lightning-charge"></i> {{ t("quickdb.create") }}</button>
+    </div>
+  </div>
+</form>

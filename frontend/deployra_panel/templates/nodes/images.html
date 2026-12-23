@@ -23,6 +23,31 @@
   </div>
   {% endif %}
 </div>
+{% if has(user, P.ALLOW_DELETE_DOCKERS) %}{% set last = node.cleanup_last or {} %}
+<div class="card" id="cleanup">
+  <div class="card-head"><h3><i class="bi bi-magic"></i> {{ t("diskcare.title") }}</h3><span class="spacer"></span>
+    {% if used is not none %}<span class="small muted">{{ t("diskcare.used", percent=used | round | int) }}</span>{% endif %}
+    {% if care.auto and cleans %}<span class="badge ok">{{ t("diskcare.on") }}</span>{% endif %}</div>
+  <div class="card-body stack">
+    <div class="small">{{ t("diskcare.text") }}</div>
+    {% if not cleans %}<div class="callout info"><i class="bi bi-info-circle"></i><div class="small">{{ t("guest.old_node", version="5.2.0") }}</div></div>{% else %}
+    <form class="stack" hx-post="/nodes/{{ node.id }}/cleanup" hx-swap="none">
+      <label class="check"><input type="checkbox" name="auto" value="1" {{ "checked" if care.auto }}><span class="sw"></span><span>{{ t("diskcare.auto") }}</span></label>
+      <div class="row" style="gap: 12px; flex-wrap: wrap; align-items: flex-end">
+        <label class="field" style="flex: 1 1 200px"><span class="small muted">{{ t("diskcare.threshold") }}</span><input class="input" type="number" name="threshold" min="50" max="99" value="{{ care.threshold }}" required></label>
+        <label class="field" style="flex: 1 1 200px"><span class="small muted">{{ t("diskcare.days") }}</span><input class="input" type="number" name="days" min="1" max="365" value="{{ care.days }}" required></label>
+        <button class="btn">{{ t("common.save") }}</button>
+      </div>
+    </form>
+    <div class="row between" style="flex-wrap: wrap; gap: 8px">
+      <div class="small muted">{% if last.at %}{{ t("diskcare.last", when=last.at | ago, size=last.freed | bytes) }}{% if last.images %} <span title="{{ last.images | join(', ') }}">{{ t("diskcare.images", count=last.images | length) }}</span>{% endif %}{% else %}{{ t("diskcare.never") }}{% endif %}
+        {% for e in last.errors or [] %}<div>{{ e }}</div>{% endfor %}</div>
+      <button class="btn" hx-post="/nodes/{{ node.id }}/cleanup/now" hx-vals='{"deep": "1"}' hx-swap="none" hx-confirm="{{ t('diskcare.confirm', days=care.days) }}"><span class="spin"></span><i class="bi bi-stars"></i> {{ t("diskcare.now") }}</button>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
 <div class="card">
   <div class="table-wrap">
   <table class="table">

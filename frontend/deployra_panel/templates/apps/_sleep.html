@@ -1,0 +1,35 @@
+{# Karta usypiania. `choice` — ustawienie tej aplikacji, `conf` — globalne, `blocked` — dlaczego nie może spać. #}
+<div class="card-head compact"><h3><i class="bi bi-moon-stars"></i> {{ t("sleep.title") }}</h3><span class="spacer"></span>
+  {% if waking %}<span class="badge info"><span class="spin" style="width: 10px; height: 10px"></span> {{ t("sleep.state_waking") }}</span>
+  {% elif app.status == "sleeping" %}<span class="badge info">{{ t("status.sleeping") }}</span>
+  {% elif blocked or not wanted %}<span class="badge">{{ t("sleep.state_off") }}</span>
+  {% else %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("sleep.state_on") }}</span>{% endif %}
+</div>
+{% if waking %}<div hx-get="/apps/{{ app.id }}/sleep" hx-trigger="load delay:2s" hx-target="#app-sleep" hx-swap="innerHTML"></div>{% endif %}
+<div class="card-body stack">
+  {% if blocked %}<div class="small muted"><i class="bi bi-info-circle"></i> {{ blocked }}</div>
+  {% else %}
+  <div class="small muted">{{ t("sleep.intro") }}</div>
+  {% if old %}<div class="callout warn small"><i class="bi bi-exclamation-triangle"></i><div>{{ t("sleep.old_gateway", name=old | join(", "), version=version) }}</div></div>{% endif %}
+  {% if conf.scope == "off" %}<div class="callout small"><i class="bi bi-info-circle"></i><div>{{ t("sleep.off_everywhere") }} <a href="/settings#sleep">{{ t("nav.settings") }}</a></div></div>
+  {% else %}
+  <form class="form-grid" hx-post="/apps/{{ app.id }}/sleep" hx-trigger="change" hx-swap="none" x-data="{ mode: '{{ choice.mode }}' }">
+    <div class="field"><label for="sleep-mode">{{ t("sleep.this_app") }}</label>
+      <select class="select" id="sleep-mode" name="mode" x-model="mode">
+        <option value="" {{ "selected" if not choice.mode }}>{{ t("sleep.mode_default_all" if conf.scope == "all" else "sleep.mode_default_chosen") }}</option>
+        <option value="on" {{ "selected" if choice.mode == "on" }}>{{ t("sleep.mode_on") }}</option>
+        <option value="off" {{ "selected" if choice.mode == "off" }}>{{ t("sleep.mode_off") }}</option>
+      </select></div>
+    <div class="field" x-show="mode === 'on' || (mode === '' && {{ 'true' if conf.scope == 'all' else 'false' }})"><label for="sleep-minutes">{{ t("sleep.after") }}</label>
+      <select class="select" id="sleep-minutes" name="minutes">
+        <option value="">{{ t("sleep.minutes_default", time=label(conf.minutes)) }}</option>
+        {% for m in minutes %}<option value="{{ m }}" {{ "selected" if choice.minutes == m }}>{{ label(m) }}</option>{% endfor %}
+      </select></div>
+  </form>
+  {% endif %}
+  <div class="row between" style="flex-wrap: wrap; gap: 8px">
+    <span class="small muted">{% if app.last_visit_at %}{{ t("sleep.last_visit") }} {{ app.last_visit_at | ago }}{% endif %}</span>
+    {% if app.status == "running" and not old and has(user, P.ALLOW_MODIFY_DOCKERS) %}<button class="btn sm ghost" hx-post="/apps/{{ app.id }}/sleep/now" hx-swap="none"><span class="spin"></span><i class="bi bi-moon"></i> {{ t("sleep.sleep_now") }}</button>{% endif %}
+  </div>
+  {% endif %}
+</div>

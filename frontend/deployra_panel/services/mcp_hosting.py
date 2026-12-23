@@ -103,6 +103,8 @@ def flow(spec: AppSpec, node_name: str, host_port: int | None, options: dict[str
 def _form(args: dict[str, Any], kind: str) -> dict[str, Any]:
     """Argumenty narzędzia → słownik w kształcie formularza kreatora (spec_from_form waliduje dokładnie jak w panelu)."""
     form: dict[str, Any] = {"kind": kind, "endpoint": args.get("endpoint") or "local"}
+    if args.get("git_url") and kind == "runtime":  # środowisko z plikami z repozytorium
+        form.update(kind="git", git_mode="runtime")
     for key in ("image", "runtime", "compose", "expose_service", "git_url", "git_branch", "dockerfile", "build_context",
                 "git_static_dir", "start_command", "install_command", "health_path"):  # fmt: skip
         if args.get(key) not in (None, ""):
@@ -158,7 +160,8 @@ def _warnings(spec: AppSpec, node: dict[str, Any], host_port: int | None) -> lis
 
 COMMON_PROPS: dict[str, Any] = {
     "kind": {"type": "string", "enum": KINDS, "description": "image = Docker image, runtime = files + language runtime "
-             "(see deployra_list_runtimes), compose = docker-compose.yml, git = build Dockerfile from repo, static = static files"},
+             "(see deployra_list_runtimes), compose = docker-compose.yml, git = build Dockerfile from repo, static = static files. "
+             "A repo without a Dockerfile: kind=runtime plus git_url (build_context = folder inside the repo)"},
     "name": {"type": "string", "description": "Display name; slug is derived from it unless given"},
     "slug": {"type": "string", "description": "Optional slug (a-z0-9-), container becomes app-<slug>"},
     "node_id": {"type": "integer", "description": "Target node (see deployra_list_nodes)"},

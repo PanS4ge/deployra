@@ -2,7 +2,10 @@
 {% set v = conn or preset or {} %}
 {% set fid = "c" ~ (conn.id if conn else "new") %}
 {% set kind = "container" if (conn and conn.container) or (not conn and v.kind == "container") else "remote" %}
-<form class="stack" hx-post="{{ home or '/databases' }}/connections{{ '/' ~ conn.id if conn else '' }}" hx-swap="none" x-data="{ kind: '{{ kind }}' }">
+{% set linked = (conn.apps or []) | map(attribute="id") | list if conn else [] %}
+{% set host_id = conn.app_id if conn and conn.container and conn.container == "app-" ~ conn.app_slug else none %}
+<form class="stack" hx-post="{{ home or '/databases' }}/connections{{ '/' ~ conn.id if conn else '' }}" hx-swap="none"
+      x-data="{ kind: '{{ kind }}', engine: '{{ v.engine or 'mysql' }}', ports: { mysql: '3306', postgres: '5432', mongodb: '27017' } }">
   {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
   {% if conn %}<input type="hidden" name="conn_id" value="{{ conn.id }}">{% endif %}
   {% if v.password_key %}<input type="hidden" name="env_password" value="{{ v.password_key }}">{% endif %}
@@ -23,6 +26,15 @@
       <select class="select" id="{{ fid }}-node" name="node_id">
         {% for n in nodes %}<option value="{{ n.id }}" {{ "selected" if n.id == v.node_id }}>{{ n.name }}</option>{% endfor %}
       </select>
+      <div class="hint" x-show="kind == 'remote'"{{ " x-cloak" if kind != "remote" }}>{{ t("db.node_hint_remote") }}</div>
+      {% if home != "/bank" %}<div class="hint" x-show="kind == 'container'"{{ " x-cloak" if kind != "container" }}>{{ t("db.node_hint_container") }}</div>{% endif %}
+    </div>
+    <div class="field">
+      <label for="{{ fid }}-engine">{{ t("db.server_kind") }}</label>
+      <select class="select" id="{{ fid }}-engine" name="engine" x-model="engine"
+              @change="if (Object.values(ports).includes($refs.port.value)) $refs.port.value = ports[engine]">
+        {% for value, label in (("mysql", "MySQL / MariaDB"), ("postgres", "PostgreSQL"), ("mongodb", "MongoDB")) %}<option value="{{ value }}" {{ "selected" if (v.engine or "mysql") == value }}>{{ label }}</option>{% endfor %}
+      </select>
     </div>
     <div class="field" x-show="kind == 'remote'">
       <label for="{{ fid }}-host">{{ t("db.host") }}</label>
@@ -30,7 +42,7 @@
     </div>
     <div class="field" x-show="kind == 'remote'">
       <label for="{{ fid }}-port">Port</label>
-      <input class="input mono" id="{{ fid }}-port" name="port" type="number" min="1" max="65535" value="{{ v.port or 3306 }}">
+      <input class="input mono" id="{{ fid }}-port" name="port" type="number" min="1" max="65535" value="{{ v.port or {'postgres': 5432, 'mongodb': 27017}.get(v.engine, 3306) }}" x-ref="port">
     </div>
     <div class="field full" x-show="kind == 'container'" x-cloak>
       <label for="{{ fid }}-container">{{ t("db.container") }}</label>
@@ -62,12 +74,16 @@
     {% if app %}
     <input type="hidden" name="app_id" value="{{ app.id }}">
     {% elif home != "/bank" %}
-    <div class="field">
-      <label for="{{ fid }}-app">{{ t("db.app") }}</label>
-      <select class="select" id="{{ fid }}-app" name="app_id">
-        <option value="">—</option>
-        {% for a in apps %}<option value="{{ a.id }}" {{ "selected" if conn and conn.app_id == a.id }}>{{ a.name }}</option>{% endfor %}
-      </select>
+    <div class="field full" x-data="{ q: '' }">
+      <label>{{ t("db.apps") }}</label>
+      <input type="hidden" name="apps_shown" value="1">
+      {% if apps | length > 12 %}<input class="input" x-model="q" placeholder="{{ t('db.apps_find') }}" aria-label="{{ t('db.apps_find') }}" style="margin-bottom: 8px">{% endif %}
+      <div class="row api-apps">
+        {% for a in apps | sort(attribute="name") %}{% set here = a.id == host_id %}
+        <label class="check small" x-show="!q || {{ a.name | lower | jsonattr }}.includes(q.toLowerCase())"><input type="checkbox" name="app_ids" value="{{ a.id }}" {{ "checked" if a.id in linked }}{{ " disabled" if here }}><span class="sw"></span><span>{{ t("db.app_host", name=a.name) if here else a.name }}</span></label>
+        {% else %}<span class="small muted">—</span>{% endfor %}
+      </div>
+      <div class="hint">{{ t("db.apps_hint") }}</div>
     </div>
     <div class="field">
       <label for="{{ fid }}-owner">{{ t("bank.owner") }}</label>

@@ -1,8 +1,8 @@
-"""Bank danych: wszystkie bazy MySQL/MariaDB w jednym miejscu, z podziałem na konta.
+"""Bank danych: wszystkie bazy MySQL/MariaDB, PostgreSQL i MongoDB w jednym miejscu, z podziałem na konta.
 
 Administrator (`ALLOW_DATABASES`) widzi każdą bazę w `/databases`. Każde inne konto ma `/bank`, a w nim tylko:
 - połączenia zapisane na nie (`db_connections.owner_id`): własny MySQL z pakietu hostingu albo baza założona mu przez administratora,
-- kontenery MySQL/MariaDB aplikacji, do których ma konsolę. Konsola i tak daje wejście do bazy, więc to nie jest nowe uprawnienie.
+- kontenery baz aplikacji, do których ma konsolę. Konsola i tak daje wejście do bazy, więc to nie jest nowe uprawnienie.
   Nowa aplikacja z bazą pojawia się tu sama.
 
 Konta to obcy ludzie, a z bazą łączy się węzeł. Dlatego ich zewnętrzny adres musi być publiczny i nie może wskazywać na nasze serwery,
@@ -17,6 +17,7 @@ import re
 import secrets
 import socket
 from typing import Any
+from urllib.parse import quote
 
 from ..i18n import t
 from ..permissions import Permission, has
@@ -54,7 +55,7 @@ async def own_containers(panel: Any, user: dict[str, Any]) -> list[dict[str, Any
         else:
             ep, items = "local", [c for c in await databases._node_containers(panel, node) if c["name"] == row["container"]]
         return [{**databases._container_item(node, ep, c), "app_name": row["app"]["name"] if row["app"] else None}
-                for c in items if c.get("state") == "running" and databases.is_mysql_image(c.get("image"))]  # fmt: skip
+                for c in items if databases.browsable(node, c)]  # fmt: skip
 
     found = await asyncio.gather(*(of(row) for row in access.grants_for(panel, user["id"])))
     return list({item["key"]: item for items in found for item in items}.values())
@@ -101,7 +102,7 @@ def parse_form(panel: Any, user: dict[str, Any], form: Any, existing: dict[str, 
     if not existing and len(own_connections(panel, user)) >= MAX_OWN:
         raise ValueError(t("bank.too_many", count=MAX_OWN))
     nodes = {str(n["id"]) for n in nodes_for(panel, user)}
-    data = {key: form.get(key) for key in ("name", "host", "port", "username", "password", "dbname", "ssl", "clear_password")}
+    data = {key: form.get(key) for key in ("name", "host", "port", "username", "password", "dbname", "ssl", "clear_password", "engine")}
     data["node_id"] = str(form.get("node_id") or "") if str(form.get("node_id") or "") in nodes else next(iter(nodes), "")
     values = databases.parse_form(panel, {**data, "kind": "remote"}, existing)
     if values["ssl"] == "verify":  # do węzła idzie adres IP, więc nazwy z certyfikatu nie ma z czym porównać
@@ -133,35 +134,62 @@ async def resolve(panel: Any, user: dict[str, Any], key: str) -> databases.Sourc
 async def create_database(panel: Any, source: databases.Source, name: str, owner_id: int | None) -> int:
     """Baza, jej konto i wygenerowane hasło na wskazanym serwerze; zapisuje połączenie i zwraca jego numer."""
     name = name.strip()
-    if not NAME.match(name) or name.lower() in databases.SYSTEM_DATABASES | {"root", "test"}:
+    if not NAME.match(name) or name.lower() in databases.SYSTEM_DATABASES | databases.PG_SYSTEM_DATABASES | {"root", "test"}:
         raise ValueError(t("bank.bad_name"))
     if owner_id and not panel.db.get("users", owner_id):
         raise ValueError(t("msg.no_user"))
     password = secrets.token_urlsafe(24)
+    engine = source.target.get("engine") or (await databases.call(panel, source, "overview")).get("dialect")
+    engine = engine if engine in databases.ENGINES else "mysql"
     grant = name.replace("_", "\\_")  # w GRANT podkreślnik to „dowolny znak”: bez tego konto `a_b` weszłoby też do bazy `axb`
-    steps = [
-        (f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4", None),
-        (f"CREATE USER '{name}'@'%' IDENTIFIED BY '{password}'", f"DROP DATABASE `{name}`"),
-        (f"GRANT ALL PRIVILEGES ON `{grant}`.* TO '{name}'@'%'", f"DROP USER '{name}'@'%'; DROP DATABASE `{name}`"),
-    ]
+    if engine == "postgres":
+        name = name.lower()  # nazwa bez cudzysłowu w aplikacji i tak zamienia się na małe litery
+        steps = [
+            (f"CREATE ROLE \"{name}\" LOGIN PASSWORD '{password}'", []),
+            (f'CREATE DATABASE "{name}" OWNER "{name}"', [f'DROP ROLE "{name}"']),
+            (f'REVOKE ALL ON DATABASE "{name}" FROM PUBLIC', [f'DROP DATABASE "{name}"', f'DROP ROLE "{name}"']),  # inaczej wejdzie każde konto serwera
+        ]
+    elif engine == "mongodb":  # sama baza powstanie z pierwszym dokumentem, więc serwer nie zgłosi, że nazwa jest zajęta
+        taken = {d["name"].lower() for d in (await databases.call(panel, source, "overview")).get("databases") or []}
+        if name.lower() in taken | databases.MONGO_SYSTEM_DATABASES:
+            raise ValueError(t("bank.db_exists", name=name))
+        home = "admin" if source.kind == "container" else name  # tak samo podaje je adres w `login`
+        steps = [(f'db.getSiblingDB("{home}").createUser({{user: "{name}", pwd: "{password}", roles: [{{role: "readWrite", db: "{name}"}}]}})', [])]
+    else:
+        steps = [
+            (f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4", []),
+            (f"CREATE USER '{name}'@'%' IDENTIFIED BY '{password}'", [f"DROP DATABASE `{name}`"]),
+            (f"GRANT ALL PRIVILEGES ON `{grant}`.* TO '{name}'@'%'", [f"DROP USER '{name}'@'%'; DROP DATABASE `{name}`"]),
+        ]
     for sql, undo in steps:
         result = await databases.call(panel, source, "query", timeout=60, sql=sql)
         if result.get("error"):
-            if undo:
-                await databases.call(panel, source, "query", timeout=60, sql=undo)
+            for back in undo:  # osobno: PostgreSQL nie usuwa bazy w środku transakcji
+                await databases.call(panel, source, "query", timeout=60, sql=back)
             raise ValueError(str(result["error"]).replace(password, "…"))
     target = source.target
     return databases.create(panel, {
         "name": name, "app_id": None, "node_id": source.node["id"], "endpoint": target.get("ep") or "local", "container": target.get("container"),
         "host": target.get("host"), "port": target.get("port"), "ssl": target.get("ssl") or "", "username": name, "dbname": name,
-        "password": panel.sealer.seal(password), "owner_id": owner_id,
+        "password": panel.sealer.seal(password), "owner_id": owner_id, "engine": engine,
     })  # fmt: skip
 
 
 def login(panel: Any, row: dict[str, Any]) -> dict[str, Any]:
     """Dane do wpisania w aplikacji (strona WordPressa, skrypt PHP itd.)."""
-    return {"host": row.get("container") or row.get("host"), "port": int(row.get("port") or 3306), "user": row.get("username") or "",
-            "password": panel.sealer.unseal(row.get("password")) or "", "dbname": row.get("dbname") or "", "container": bool(row.get("container"))}  # fmt: skip
+    port, outside = int(row.get("port") or databases.PORTS[row.get("engine") or "mysql"]), None
+    app = panel.db.get("apps", row["app_id"]) if row.get("app_id") and row.get("container") else None
+    if app and app.get("host_port") and row["container"] == f"app-{app['slug']}":  # baza wystawiona też na port węzła
+        node = panel.db.get("nodes", app["node_id"])
+        outside = f"{guest.public_host(node) or node['name']}:{app['host_port']}" if node else None
+    host, user, password = row.get("container") or row.get("host"), row.get("username") or "", panel.sealer.unseal(row.get("password")) or ""
+    scheme = {"postgres": "postgresql", "mongodb": "mongodb"}.get(row.get("engine") or "", "mysql")
+    url = f"{scheme}://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}/{quote(row.get('dbname') or '', safe='')}" if user and password else ""
+    if url and row.get("engine") == "mongodb":  # konto z kontenera jest zapisane w `admin`, a zewnętrzne zwykle w swojej bazie
+        options = [*(["authSource=admin"] if row.get("container") else []), *(["tls=true"] if row.get("ssl") else [])]
+        url += "?" + "&".join(options) if options else ""
+    return {"host": host, "port": port, "outside": outside, "user": user, "password": password, "dbname": row.get("dbname") or "", "url": url,
+            "container": bool(row.get("container"))}  # fmt: skip
 
 
 def forget_user(panel: Any, user_id: int) -> None:

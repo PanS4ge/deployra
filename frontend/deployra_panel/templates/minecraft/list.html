@@ -2,7 +2,7 @@
 {% from "_macros.html" import empty %}
 {% block actions %}
 <a class="btn ghost" href="/minecraft/download/DeployraBridge.jar" hx-boost="false"><i class="bi bi-download"></i> {{ t("mc.plugin") }}</a>
-{% if has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn" href="/apps/new?template=apps-catalog:minecraft"><i class="bi bi-hdd-network"></i> {{ t("mc.new_on_node") }}</a>{% endif %}
+{% if has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn" href="/apps/marketplace/apps-catalog:minecraft/install"><i class="bi bi-hdd-network"></i> {{ t("mc.new_on_node") }}</a>{% endif %}
 {% if has(user, P.ALLOW_MODIFY_DOCKERS) %}<button class="btn primary" x-data @click="$dispatch('mc-add')"><i class="bi bi-plus-lg"></i> {{ t("mc.add_external") }}</button>{% endif %}
 {% endblock %}
 {% block content %}

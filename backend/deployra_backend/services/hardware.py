@@ -65,7 +65,14 @@ def _cpu(root: Path) -> dict[str, Any]:
     model = re.sub(r"\((R|TM|tm)\)|\bCPU\b|\b(\d+-Core )?Processor\b", " ", first.get("model name", "")) or " + ".join(parts)
     khz = _int(root / "sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
     return {"model": " ".join(model.split()) or None, "cores": len(cores) or None, "threads": threads or None, "mhz": khz // 1000 if khz else None,
-            "board": first.get("Model"), "hypervisor": "hypervisor" in first.get("flags", "").split()}  # fmt: skip
+            "board": first.get("Model"), "hypervisor": "hypervisor" in first.get("flags", "").split(), "mongodb": _runs_mongodb(first)}  # fmt: skip
+
+
+def _runs_mongodb(cpu: dict[str, str]) -> bool | None:
+    """MongoDB od 5.0 wymaga instrukcji AVX, a na ARM wersji 8.2 (Raspberry Pi 4 jej nie ma); None, gdy jądro nie podaje cech procesora."""
+    if flags := cpu.get("flags", "").split():
+        return "avx" in flags
+    return "atomics" in features if (features := cpu.get("Features", "").split()) else None
 
 
 def _machine(root: Path, board: str | None) -> tuple[str | None, bool]:
@@ -157,12 +164,13 @@ def read(ram_total: int | None, ram_machine: int | None, cpus: int | None, disk_
     """`ram_total` i `cpus` — ile naprawdę ma ten serwer (widok Dockera), `ram_machine` — ile widzi jądro."""
     cpu = _cpu(root)
     machine, virtual = _machine(root, cpu.pop("board"))
-    virtual = cpu.pop("hypervisor") or virtual
+    virtual, mongodb = cpu.pop("hypervisor") or virtual, cpu.pop("mongodb")
     part = bool((ram_total and ram_machine and ram_total < ram_machine * 0.9) or (cpus and cpu["threads"] and cpus < cpu["threads"]))
     return {
         "kind": "container" if part else "vm" if virtual else "physical",
         "machine": machine,
         "cpu": cpu,
+        "mongodb": mongodb,
         "cpus": cpus or cpu["threads"],
         "ram": ram_total,
         "ram_machine": ram_machine,

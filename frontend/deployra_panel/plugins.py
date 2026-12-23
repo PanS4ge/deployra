@@ -45,10 +45,24 @@ PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
 EVENTS = ("app.deployed", "app.failed", "app.removed", "monitor.down", "monitor.up", "node.paired", "update.available", "notification")
 BUILTIN_DIR = Path(__file__).parent / "plugins_builtin"
 MAX_ZIP = 20 * 1024 * 1024
+EASY = "abcdefghjkmnpqrstuvwxyz23456789"  # bez znaków, które łatwo pomylić przy przepisywaniu
+
+
+class TemplateField(BaseModel):
+    """Zmienna z `env`, którą instalacja pokazuje jako zwykłe pole. Z `consent` to zgoda: bez zaznaczenia nic się nie zainstaluje."""
+
+    key: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,79}$")
+    label: str | dict[str, str]
+    hint: str | dict[str, str] = ""
+    link: str = Field(default="", pattern=r"^(https://[^\s\"'<>]+)?$")  # np. tekst licencji albo strona, na której powstaje token
+    required: bool = False
+    min_length: int = Field(default=0, ge=0, le=200)
+    consent: str = ""  # wartość zmiennej po zaznaczeniu zgody
 
 
 class AppTemplate(BaseModel):
-    """Gotowa aplikacja do kreatora. `${RANDOM}` w env/compose zamienia się na losowy sekret."""
+    """Gotowa aplikacja do kreatora. `${RANDOM}` w env/compose zamienia się na losowy sekret, `${RANDOM_SHORT}` na krótkie hasło
+    do przepisania w grze, a `${RANDOM_LOGIN}` na losowy login."""
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
     name: str | dict[str, str]
@@ -60,6 +74,7 @@ class AppTemplate(BaseModel):
     compose: str = ""
     expose_service: str = ""
     env: dict[str, str] = Field(default_factory=dict)
+    fields: list[TemplateField] = Field(default_factory=list)
     volumes: list[str] = Field(default_factory=list)
     memory_mb: int | None = Field(default=None, ge=16)
     slug: str = ""
@@ -98,6 +113,25 @@ def problem(exc: Exception) -> str:
     if isinstance(exc, ValidationError):
         return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())[:300]
     return str(exc).splitlines()[0][:300] if str(exc) else type(exc).__name__
+
+
+def read_fields(template: dict[str, Any], form: Any) -> dict[str, str]:
+    """Zmienne z pól szablonu; ValueError, gdy brakuje zgody albo wymaganej wartości."""
+    out: dict[str, str] = {}
+    for item in template.get("fields") or []:
+        raw = form.get(f"field_{item['key']}")
+        if item["consent"]:
+            if not raw:
+                raise ValueError(t("marketplace.consent_missing", name=item["label"]))
+            out[item["key"]] = item["consent"]
+            continue
+        value = " ".join(str(item["value"] if raw is None else raw).split())
+        if item["required"] and not value:
+            raise ValueError(t("marketplace.field_missing", name=item["label"]))
+        if value and len(value) < item["min_length"]:
+            raise ValueError(t("marketplace.field_short", name=item["label"], count=item["min_length"]))
+        out[item["key"]] = value
+    return out
 
 
 def localized(value: str | dict[str, str]) -> str:
@@ -470,17 +504,21 @@ class PluginManager:
             return None
 
         def fill(text: str) -> str:
+            text = text.replace("${RANDOM_LOGIN}", f"u_{secrets.token_hex(5)}")
+            text = re.sub(r"\$\{RANDOM_SHORT\}", lambda _: "".join(secrets.choice(EASY) for _ in range(12)), text)
             return re.sub(r"\$\{RANDOM\}", lambda _: secrets.token_urlsafe(24), text)
 
+        env = {k: fill(v) for k, v in tpl.env.items()}
         return {
             "key": key,
             "id": tpl.id,
+            "fields": [{**f.model_dump(), "label": localized(f.label), "hint": localized(f.hint), "value": env.get(f.key, "")} for f in tpl.fields],
             "category": getattr(tpl, "category", "general") or "general",
             "icon": tpl.icon,
             "description": localized(tpl.description),
             "kind": tpl.kind, "name": localized(tpl.name), "slug": tpl.slug or tpl.id, "container_port": tpl.container_port,
             "source": {"kind": tpl.kind, "image": tpl.image, "compose": fill(tpl.compose), "expose_service": tpl.expose_service},
-            "env": "".join(f"{k}={fill(v)}\n" for k, v in tpl.env.items()), "volumes": "".join(f"{v}\n" for v in tpl.volumes),
+            "env": "".join(f"{k}={v}\n" for k, v in env.items()), "volumes": "".join(f"{v}\n" for v in tpl.volumes),
             "memory_mb": tpl.memory_mb,
         }  # fmt: skip
 

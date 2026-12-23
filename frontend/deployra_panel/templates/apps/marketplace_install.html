@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import node_room, node_best with context %}
 {% from "apps/_volumes.html" import volume_list, volume_help with context %}
+{% from "apps/_template_fields.html" import template_fields with context %}
 {% block content %}
 <div class="stack" style="max-width: 720px; margin: 0 auto; gap: 16px"
      x-data="{
@@ -8,7 +9,7 @@
        slug: {{ template.slug | tojson | forceescape }},
        slugEdited: false,
        domains: '',
-       base: {{ base_domain | tojson | forceescape }},
+       base: {{ ("" if game else base_domain) | tojson | forceescape }},
        node: {{ (picks.best or nodes[0].id if nodes else 0) | tojson }},
        advanced: false,
        sync() {
@@ -34,7 +35,7 @@
       <div style="flex: 1">
         <div class="row" style="gap: 8px; align-items: center">
           <h2 style="margin: 0">{{ template.name }}</h2>
-          <span class="badge">{{ template.category }}</span>
+          <span class="badge">{{ category }}</span>
         </div>
         <div class="muted small" style="margin-top: 4px">{{ template.description }}</div>
       </div>
@@ -87,14 +88,16 @@
         {% endif %}
       </div>
 
+      {% if template.fields %}<div class="stack" style="gap: 12px">{{ template_fields(template.fields) }}</div>{% endif %}
+
       {# Domena i Proxy #}
       <div class="field" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 12px">
         <label style="font-weight: 600; display: flex; align-items: center; gap: 6px">
-          <i class="bi bi-globe2 text-primary"></i> {{ t("marketplace.domain_label") }}
+          <i class="bi bi-globe2 text-primary"></i> {{ t("marketplace.game_domain_label") if game else t("marketplace.domain_label") }}
         </label>
-        <div class="hint" style="margin-bottom: 8px">{{ t("marketplace.domain_hint") }}</div>
-        <input class="input mono" name="domains" x-model="domains" placeholder="app.twojadomena.pl">
-        {% if has_gateway %}
+        <div class="hint" style="margin-bottom: 8px">{{ t("marketplace.game_domain_hint", ports=ports | join(", ")) if game else t("marketplace.domain_hint") }}</div>
+        <input class="input mono" name="domains" x-model="domains" placeholder="{{ 'gra' if game else 'app' }}.twojadomena.pl">
+        {% if has_gateway and not game %}
         <label class="row" style="gap: 8px; align-items: center; margin-top: 8px; cursor: pointer">
           <input type="checkbox" name="force_ssl" value="1" checked>
           <span class="small">{{ t("marketplace.force_ssl") }}</span>
@@ -103,6 +106,7 @@
       </div>
 
       {# Sekcja zaawansowana (zwijana) #}
+      {% if env or template.volumes %}
       <div>
         <button type="button" class="btn sm ghost" @click="advanced = !advanced" style="padding: 0">
           <i class="bi" :class="advanced ? 'bi-chevron-down' : 'bi-chevron-right'"></i>
@@ -110,10 +114,10 @@
         </button>
 
         <div x-show="advanced" x-cloak style="margin-top: 12px" class="stack" style="gap: 12px">
-          {% if template.env %}
+          {% if env %}
           <div class="field">
             <label>{{ t("apps.env") }}</label>
-            <textarea class="textarea mono" name="env" rows="4" style="font-size: 0.82rem">{{ template.env }}</textarea>
+            <textarea class="textarea mono" name="env" rows="4" style="font-size: 0.82rem">{{ env }}</textarea>
           </div>
           {% endif %}
 
@@ -125,6 +129,7 @@
           {% endif %}
         </div>
       </div>
+      {% endif %}
     </div>
 
     <div class="card-foot row between" style="align-items: center">

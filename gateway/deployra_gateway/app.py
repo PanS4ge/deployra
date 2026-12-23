@@ -19,6 +19,7 @@ from deployra_common.schemas import CertRequest, CertUpload, ProxyState
 
 from . import NAME, __version__, certs
 from .context import Context, get_ctx
+from .watchdog import WatchBeat, WatchConfig, WatchTest
 
 RENEW_INTERVAL = 12 * 3600
 SECURITY_TICK = 10
@@ -191,6 +192,8 @@ def create_api_app(ctx: Context, *, start_scheduler: bool = True) -> FastAPI:
             try:
                 if await asyncio.to_thread(security_tick, ctx):
                     await asyncio.to_thread(ctx.apply_bans)
+                if ctx.country_rules_waiting() and await asyncio.to_thread(ctx.geoip.build_networks):
+                    await asyncio.to_thread(ctx.apply_proxy)
             except Exception as exc:  # noqa: BLE001 — pętla nie może paść
                 logger.error(tr("gw.log.security_error", error=exc))
 
@@ -215,9 +218,11 @@ def create_api_app(ctx: Context, *, start_scheduler: bool = True) -> FastAPI:
             tasks.append(asyncio.create_task(renew_loop()))
             tasks.append(asyncio.create_task(ctx.cloudflared.run()))
             if ctx.config.analytics:
-                tasks.append(asyncio.create_task(analytics.run(ctx.analytics, "127.0.0.1", ctx.config.analytics_port, ipwatch=ctx.ipwatch)))
+                tasks.append(asyncio.create_task(analytics.run(ctx.analytics, "127.0.0.1", ctx.config.analytics_port, ipwatch=ctx.ipwatch,
+                                                               activity=ctx.activity)))  # fmt: skip
             tasks.append(asyncio.create_task(security_loop()))
             tasks.append(asyncio.create_task(geoip_loop()))
+            tasks.append(asyncio.create_task(ctx.watchdog.run()))
         yield
         for task in tasks:
             task.cancel()
@@ -268,6 +273,30 @@ def create_api_app(ctx: Context, *, start_scheduler: bool = True) -> FastAPI:
     def analytics_hourly(hours: int = 24, domains: str = "", ctx: Context = Depends(get_ctx)) -> dict:
         names = [d.strip().lower() for d in domains.split(",") if d.strip()] or None
         return {"hours": max(1, min(hours, 72)), "domains": ctx.analytics.hourly(max(1, min(hours, 72)), names)}
+
+    @router.get("/activity")
+    def activity() -> dict:
+        """Ostatni ruch na domenach (bez robotów) i chwila, od której bramka go widzi."""
+        return {**ctx.activity.last(), "enabled": ctx.config.analytics}
+
+    @router.get("/wake")
+    async def wake(wait: float = 0) -> dict:
+        """Uśpione domeny, na które ktoś wszedł; czeka na wejście najwyżej `wait` sekund."""
+        return {"domains": await ctx.activity.wait(max(0.0, min(wait, 55.0)))}
+
+    # `async`, żeby stan zmieniała tylko pętla zdarzeń, ta sama, która wysyła powiadomienia
+    @router.put("/watchdog")
+    async def watchdog_configure(body: WatchConfig) -> dict:
+        """Ustawienia i gotowe żądania na wypadek awarii panelu; pusty `revision` wyłącza i kasuje je z dysku."""
+        return ctx.watchdog.configure(body)
+
+    @router.post("/watchdog/beat")
+    async def watchdog_beat(body: WatchBeat) -> dict:
+        return ctx.watchdog.beat(body.hold_minutes)
+
+    @router.post("/watchdog/test")
+    async def watchdog_test(body: WatchTest) -> dict:
+        return {"results": await ctx.watchdog.test(body.requests)}
 
     def _enrich(items: list[dict]) -> list[dict]:
         lang = i18n.current.get()

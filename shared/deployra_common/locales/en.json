@@ -71,7 +71,10 @@
       "waiting_sync": "Deployra-WG is waiting to sync with the Deployra panel.",
       "wg_off": "WireGuard disabled (DEPLOYRA_WG=off) — development mode",
       "ext_up": "External WireGuard {name} is up: {routes}",
-      "ext_failed": "External WireGuard {name}: {error}"
+      "ext_failed": "External WireGuard {name}: {error}",
+      "watchdog_down": "The panel has been silent for {minutes} min. Sending notifications.",
+      "watchdog_up": "The panel is back",
+      "watchdog_send_failed": "Panel notification ({name}): {error}"
     },
     "nginx_pending": "nginx isn't responding (container down?) — the config will be used on start",
     "no_lego": "lego is missing from the gateway image",
@@ -105,6 +108,26 @@
     "banned": {
       "title": "Access blocked",
       "text": "Your IP address has been blocked by the administrator of this site."
+    },
+    "sleep": {
+      "title": "This app is asleep",
+      "text": "Nobody has been here for a while, so this app took a nap. It is waking up now and the page will open by itself in a moment."
+    },
+    "down": {
+      "title": "Back in a moment",
+      "text": "This site is not responding right now. No need to do anything, the page will refresh as soon as it is back."
+    },
+    "maintenance": {
+      "title": "Down for maintenance",
+      "text": "We are improving a few things. Check back soon, the page will refresh by itself when we are done."
+    },
+    "limited": {
+      "title": "Too many requests",
+      "text": "Too many requests came from your address at once. Wait a few seconds and refresh the page."
+    },
+    "country": {
+      "title": "Not available here",
+      "text": "The owner does not make this site available in your country."
     }
   },
   "node": {
@@ -201,7 +224,11 @@
       "no_commit": "couldn't read the commit",
       "no_dockerfile": "no {file} in the repository",
       "path_escape": "path {path} escapes the repository",
-      "build_args": "build arguments (values hidden): {names}"
+      "build_args": "build arguments (values hidden): {names}",
+      "no_folder": "the repository has no folder {folder}",
+      "empty_repo": "the repository is empty",
+      "timeout": "the Git server did not answer in time",
+      "unreachable": "Could not read the repository ({error}). Check the address, and for a private one also the token or key."
     },
     "job": {
       "adopt": "Adopting a container as {name}",
@@ -303,7 +330,10 @@
       "unpacking_files": "Unpacking the app files",
       "unpacking_volume": "Unpacking volume {name}",
       "volume_overwrite": "Volume {name} already exists — replacing its contents",
-      "wrong_app": "The bundle belongs to another app ({slug})"
+      "wrong_app": "The bundle belongs to another app ({slug})",
+      "unlisted": "Volume {name} isn't saved in the app settings, so the copy won't get it. To copy it, add it in the app's edit page and deploy again",
+      "volume_left": "Skipping volume {name}: it isn't described in the compose file",
+      "volume_taken": "Volume {name} already exists. Choose a different name for the copy"
     },
     "unknown_action": "unknown action: {action}",
     "unpack_failed": "couldn't unpack the archive: {error}",
@@ -340,7 +370,32 @@
       "no_address": "Container {name} has no Docker network address or published database port",
       "no_container": "Container {name} does not exist",
       "not_running": "Container {name} is not running",
-      "no_table": "Table {name} does not exist"
+      "no_table": "Table {name} does not exist",
+      "rolled_back": "PostgreSQL runs the whole text as one transaction, so it also rolled back the earlier statements.",
+      "dump_failed": "The database dump failed (code {code}): {output}",
+      "test_unsupported": "Cannot test this database ({kind})",
+      "test_secret_files": "This database reads its password from a file (a _FILE variable), so a temporary copy cannot start",
+      "test_busy": "Another backup test is running on this node",
+      "test_no_memory": "Not enough free memory for the test: {need} MB needed, {free} MB free",
+      "test_not_started": "The temporary database did not start: {logs}",
+      "edit_unsupported": "Data in this database cannot be changed from the preview",
+      "edit_system": "This is the server's own database, its data cannot be edited here",
+      "edit_view": "This is a view, not a table. Change the data in the table it reads from",
+      "edit_binary": "Binary data cannot be edited here",
+      "no_key": "The table has no primary key, so a single row cannot be selected. Use the SQL tab",
+      "bad_key": "The row could not be identified. Refresh the page",
+      "row_gone": "This row no longer exists. Refresh the page",
+      "many_rows": "The change would not affect exactly one row, so it was rolled back. Use the SQL tab",
+      "no_column": "There is no column {name}",
+      "no_null": "Column {name} does not accept NULL",
+      "no_collection": "There is no collection {name}",
+      "mongo_share": "in {percent}% of documents",
+      "mongo_syntax": "Cannot read the command on line {line}, near “{near}”. Write it as in mongosh, e.g. db.collection.find({field: 1}). JavaScript variables, loops and functions do not work.",
+      "mongo_unknown": "The console does not know the method “{name}”. Any server command can be run with db.runCommand({…}).",
+      "mongo_args": "The method “{name}” has a wrong number of arguments",
+      "mongo_document": "A document {…} is needed here, got: {value}",
+      "mongo_operators": "The update needs an operator, e.g. {$set: {field: 1}}. Use replaceOne to replace the whole document.",
+      "mongo_replace": "replaceOne takes a whole document, without operators such as $set"
     },
     "inplace": {
       "start": "In-place update: {name} — {old} → {new}",
@@ -440,6 +495,9 @@
     },
     "stackify": {
       "local_image": "The image of service {name} ({image}) was built on this server, so another one can't pull it. Build it from a repository before moving the app."
+    },
+    "disk": {
+      "no_cache_prune": "could not clear the build cache"
     }
   },
   "srv": {
@@ -502,7 +560,8 @@
       "bad_env_quote": "unclosed quote in the .env file near: {line}",
       "bad_env_scope": "unknown variable scope: {scope}",
       "bad_url": "invalid panel address",
-      "bad_health_path": "the health check path must start with / (e.g. /up)"
+      "bad_health_path": "the health check path must start with / (e.g. /up)",
+      "bad_country": "invalid country code: {code}"
     },
     "upd": {
       "bad_version": "invalid version number: {value}",

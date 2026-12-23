@@ -39,12 +39,15 @@ def known(panel: Any, sites: list[dict[str, Any]]) -> dict[int, dict]:
 
 
 async def check(panel: Any, sites: list[dict[str, Any]]) -> dict[int, dict]:
+    from . import sleep
+
     client = panel.gateway_client()
     if not client:
         return {}
     nodes = {n["id"]: n for n in panel.db.all("nodes")}
     now = time.time()
-    results: dict[int, dict] = {}
+    results: dict[int, dict] = {i: {"ok": True, "status": None, "asleep": True} for i in sleep.asleep_sites(panel, sites)}
+    sites = [s for s in sites if s["id"] not in results]
     todo: dict[str, tuple[int, str, str | None]] = {}
     for site in sites:
         probe = probe_url(panel, site, nodes)

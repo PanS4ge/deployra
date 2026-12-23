@@ -8,10 +8,12 @@
 </div>{% endblock %}
 {% block heading %}<span class="row" style="gap: 10px; display: inline-flex"><i class="bi bi-{{ 'table' if state.table else 'database' }}"></i> <span class="trunc">{{ title }}</span></span>{% endblock %}
 {% block actions %}
-{% if can_write %}<a class="btn ghost {{ 'primary' if state.tab == 'sql' }}" href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> SQL</a>{% endif %}
+{% if can_write %}<a class="btn ghost {{ 'primary' if state.tab == 'sql' }}" href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> {{ t("db.console") if overview and overview.dialect == "mongodb" else "SQL" }}</a>{% endif %}
 {% if source.conn and can_write %}<a class="btn ghost" href="{{ home }}?edit={{ source.conn.id }}#c{{ source.conn.id }}"><i class="bi bi-sliders"></i> {{ t("db.connection") }}</a>{% endif %}
 {% endblock %}
 {% block content %}
+{% set postgres = overview and overview.dialect == "postgres" %}
+{% set mongo = overview and overview.dialect == "mongodb" %}
 {% set visible = databases | rejectattr("system") | list if not state.sys else databases %}
 {% set hidden_sys = databases | selectattr("system") | list | length %}
 <div class="settings-layout db-layout">
@@ -22,7 +24,7 @@
     <div class="settings-group">{{ t("db.databases") }}</div>
     {% for d in visible %}
     <a href="{{ link(db=d.name, table='', tab='', page=1, order='', dir='', col='', q='') }}" class="{{ 'active' if d.name == state.db and not state.table }}">
-      <i class="bi bi-database{{ '-gear' if d.system else '' }}"></i><span class="trunc">{{ d.name }}</span><span class="db-count">{{ d.tables }}</span>
+      <i class="bi bi-database{{ '-gear' if d.system else '' }}"></i><span class="trunc">{{ d.name }}</span><span class="db-count">{{ d.tables if d.tables is not none }}</span>
     </a>
     {% if d.name == state.db and tables %}
     <div class="db-tables">
@@ -63,7 +65,7 @@
             {% for n in (100, 500, 1000) %}<option value="{{ n }}" {{ "selected" if n == 500 }}>{{ t("db.max_rows_n", count=n) }}</option>{% endfor %}
           </select>
         </div>
-        <textarea class="textarea mono code-editor db-sql" name="sql" spellcheck="false" placeholder="SELECT …"
+        <textarea class="textarea mono code-editor db-sql" name="sql" spellcheck="false" placeholder="{{ "db.x.find({})" if mongo else "SELECT …" }}"
                   @keydown.ctrl.enter.prevent="$el.form.requestSubmit()" @keydown.meta.enter.prevent="$el.form.requestSubmit()">{{ default_sql }}</textarea>
         <div class="row between">
           <span class="small muted">Ctrl + Enter</span>
@@ -88,12 +90,12 @@
     <div class="card">
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>{{ t("db.database") }}</th><th>{{ t("db.tables") }}</th><th>{{ t("db.size") }}</th></tr></thead>
+          <thead><tr><th>{{ t("db.database") }}</th><th>{{ t("db.collections") if mongo else t("db.tables") }}</th><th>{{ t("db.size") }}</th></tr></thead>
           <tbody>
             {% for d in visible %}
             <tr>
               <td><a class="name" href="{{ link(db=d.name) }}"><i class="bi bi-database{{ '-gear' if d.system else '' }}"></i> {{ d.name }}</a>{% if d.name == overview.default_db %} <span class="badge info">{{ t("db.default") }}</span>{% endif %}</td>
-              <td>{{ d.tables }}</td>
+              <td>{{ d.tables if d.tables is not none else "—" }}</td>
               <td>{{ d.size | bytes if d.size else "—" }}</td>
             </tr>
             {% else %}
@@ -127,20 +129,20 @@
     <div class="card">
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>{{ t("db.table") }}</th><th>{{ t("db.rows") }}</th><th>{{ t("db.size") }}</th><th>{{ t("db.engine") }}</th><th>{{ t("db.collation") }}</th></tr></thead>
+          <thead><tr><th>{{ t("db.collection") if mongo else t("db.table") }}</th><th>{{ t("db.documents") if mongo else t("db.rows") }}</th><th>{{ t("db.size") }}</th>{% if not postgres and not mongo %}<th>{{ t("db.engine") }}</th><th>{{ t("db.collation") }}</th>{% endif %}</tr></thead>
           <tbody>
             {% for tb in tables %}
             <tr>
               <td><a class="name" href="{{ link(table=tb.name) }}"><i class="bi bi-{{ 'eye' if tb.view else 'table' }}"></i> {{ tb.name }}</a>
                 {% if tb.view %} <span class="badge">{{ t("db.view") }}</span>{% endif %}
                 {% if tb.comment %}<div class="small muted trunc">{{ tb.comment }}</div>{% endif %}</td>
-              <td>{% if tb.rows is not none %}{{ "~" if tb.engine == "InnoDB" }}{{ "{:,}".format(tb.rows).replace(",", " ") }}{% else %}—{% endif %}</td>
+              <td>{% if tb.rows is not none %}{{ "~" if tb.engine == "InnoDB" or postgres }}{{ "{:,}".format(tb.rows).replace(",", " ") }}{% else %}—{% endif %}</td>
               <td>{{ tb.size | bytes if tb.size else "—" }}</td>
-              <td class="small">{{ tb.engine or "—" }}</td>
-              <td class="small muted">{{ tb.collation or "—" }}</td>
+              {% if not postgres and not mongo %}<td class="small">{{ tb.engine or "—" }}</td>
+              <td class="small muted">{{ tb.collation or "—" }}</td>{% endif %}
             </tr>
             {% else %}
-            <tr><td colspan="5" class="muted">{{ t("db.no_tables") }}</td></tr>
+            <tr><td colspan="5" class="muted">{{ t("db.no_collections") if mongo else t("db.no_tables") }}</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -153,7 +155,7 @@
     <nav class="tabs">
       <a href="{{ link(tab='') }}" class="{{ 'active' if state.tab == 'rows' }}"><i class="bi bi-grid-3x3"></i> {{ t("db.tab_rows") }}</a>
       <a href="{{ link(tab='structure', page=1) }}" class="{{ 'active' if state.tab == 'structure' }}"><i class="bi bi-diagram-2"></i> {{ t("db.tab_structure") }}</a>
-      {% if can_write %}<a href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> SQL</a>{% endif %}
+      {% if can_write %}<a href="{{ link(tab='sql') }}"><i class="bi bi-terminal"></i> {{ t("db.console") if overview and overview.dialect == "mongodb" else "SQL" }}</a>{% endif %}
     </nav>
 
     {% if state.tab == "rows" and rows %}
@@ -166,16 +168,20 @@
       <input class="input" name="q" value="{{ state.q }}" placeholder="{{ t('db.search') }}" aria-label="{{ t('db.search') }}">
       <button class="btn"><i class="bi bi-search"></i> {{ t("db.search_button") }}</button>
       {% if state.q %}<a class="btn ghost" href="{{ link(q='', col='', page=1) }}"><i class="bi bi-x"></i></a>{% endif %}
+      {% if edit.add %}<button type="button" class="btn" x-data @click="$dispatch('row-add')"><i class="bi bi-plus-lg"></i> {{ t("db.row_add") }}</button>{% endif %}
       <span class="spacer"></span>
       {% set first = (rows.page - 1) * rows.per_page + 1 %}
-      <span class="small muted nowrap">{% if rows.total %}{{ t("db.range", first=first, last=first + rows.rows | length - 1, total=("~" if rows.approx else "") ~ "{:,}".format(rows.total).replace(",", " ")) }}{% else %}{{ t("db.rows_count", count=0) }}{% endif %}</span>
+      <span class="small muted nowrap"{% if rows.total and not rows.approx %} id="db-count" data-first="{{ first }}" data-last="{{ first + rows.rows | length - 1 }}" data-total="{{ rows.total }}" data-text="{{ t('db.range', first='#1', last='#2', total='#3') }}"{% endif %}>{% if rows.total %}{{ t("db.range", first=first, last=first + rows.rows | length - 1, total=("~" if rows.approx else "") ~ "{:,}".format(rows.total).replace(",", " ")) }}{% else %}{{ t("db.rows_count", count=0) }}{% endif %}</span>
     </form>
 
+    {% if edit.why %}<div class="small muted"><i class="bi bi-lock"></i> {{ edit.why }}</div>
+    {% elif edit.rows and rows.rows %}<div class="small muted">{{ t("db.edit_hint") }}</div>{% endif %}
     <div class="card">
       {% if rows.rows %}
       <div class="table-wrap db-grid-wrap">
         <table class="table keep db-grid">
           <thead><tr>
+            {% if edit.rows %}<th></th>{% endif %}
             {% for c in rows.columns %}
             {% set sorted_here = state.order == c.name %}
             <th><a href="{{ link(order=c.name, dir='desc' if sorted_here and not state.dir else '', page=1) }}" title="{{ c.type }}{{ ' · ' ~ c.comment if c.comment }}">
@@ -184,11 +190,34 @@
             </a><div class="db-type">{{ c.type }}</div></th>
             {% endfor %}
           </tr></thead>
+          {% if edit.rows %}
+          <tbody hx-target="#row-editor" hx-swap="innerHTML" @click="open($event)" @keydown.enter="open($event)"
+                 x-data="{ columns: {{ rows.columns | map(attribute='name') | list | jsonattr }},
+                           open(e) {
+                             const cell = e.target.closest('td[data-col]');
+                             if (!cell) return;
+                             e.preventDefault();
+                             document.getElementById('cell-now')?.removeAttribute('id');
+                             cell.id = 'cell-now';
+                             htmx.ajax('POST', {{ (base ~ '/row/form') | jsonattr }}, { source: cell, target: '#row-editor', swap: 'innerHTML',
+                               values: { db: {{ state.db | jsonattr }}, table: {{ state.table | jsonattr }}, key: cell.parentElement.dataset.key, column: this.columns[cell.dataset.col] } });
+                           } }">
+            {% for row in rows.rows %}{% set key = edit["keys"][loop.index0] %}
+            <tr{% if key %} data-key="{{ key.json }}"{% endif %}>
+              <td class="db-tools">{% if key %}<button type="button" class="btn sm ghost icon danger" hx-post="{{ base }}/row/delete" hx-target="closest tr" hx-swap="delete" data-danger
+                hx-vals="{{ {'db': state.db, 'table': state.table, 'key': key.json} | jsonattr }}" hx-confirm="{{ t('db.row_delete_confirm', row=key.label) }}"
+                title="{{ t('db.row_delete') }}" aria-label="{{ t('db.row_delete') }}"><i class="bi bi-trash"></i></button>{% endif %}</td>
+              {% for v in row %}<td{% if key %} data-col="{{ loop.index0 }}" tabindex="0" title="{{ t('db.edit_value') }}"{% endif %}>{{ dbcell(v) }}</td>{% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+          {% else %}
           <tbody>
             {% for row in rows.rows %}
             <tr>{% for v in row %}<td @click="$el.classList.toggle('open')">{{ dbcell(v) }}</td>{% endfor %}</tr>
             {% endfor %}
           </tbody>
+          {% endif %}
         </table>
       </div>
       {% else %}
@@ -214,7 +243,7 @@
       <div class="card-head compact"><h3><i class="bi bi-layout-three-columns"></i> {{ t("db.columns") }}</h3></div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>{{ t("db.column") }}</th><th>{{ t("db.type") }}</th><th>NULL</th><th>{{ t("db.default_value") }}</th><th>{{ t("db.extra") }}</th></tr></thead>
+          <thead><tr><th>{{ t("db.column") }}</th><th>{{ t("db.type") }}</th>{% if not mongo %}<th>NULL</th><th>{{ t("db.default_value") }}</th>{% endif %}<th>{{ t("db.extra") }}</th></tr></thead>
           <tbody>
             {% for c in structure.columns %}
             <tr>
@@ -222,8 +251,8 @@
                 {% if c.key == "PRI" %} <span class="badge warn">PRI</span>{% elif c.key == "UNI" %} <span class="badge info">UNI</span>{% elif c.key %} <span class="badge">{{ c.key }}</span>{% endif %}
                 {% if c.comment %}<div class="small muted">{{ c.comment }}</div>{% endif %}</td>
               <td class="mono small">{{ c.type }}</td>
-              <td>{{ t("db.yes") if c.null else t("db.no") }}</td>
-              <td class="mono small">{{ dbcell(c.default) if c.default is not none else ("NULL" if c.null else "—") }}</td>
+              {% if not mongo %}<td>{{ t("db.yes") if c.null else t("db.no") }}</td>
+              <td class="mono small">{{ dbcell(c.default) if c.default is not none else ("NULL" if c.null else "—") }}</td>{% endif %}
               <td class="small muted">{{ c.extra or "" }}</td>
             </tr>
             {% endfor %}
@@ -252,7 +281,7 @@
     </div>
     {% if structure.create %}
     <div class="card">
-      <div class="card-head compact"><h3><i class="bi bi-code-slash"></i> {{ t("db.create_sql") }}</h3>
+      <div class="card-head compact"><h3><i class="bi bi-code-slash"></i> {{ "createCollection" if mongo else t("db.create_sql") }}</h3>
         <button class="btn sm ghost" type="button" data-copy="{{ structure.create }}"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button></div>
       <div class="card-body"><pre class="code-block">{{ structure.create }}</pre></div>
     </div>
@@ -261,4 +290,6 @@
     {% endif %}
   </div>
 </div>
+{% if edit.rows %}<div id="row-editor"></div>{% endif %}
+{% if edit.add %}{% include "databases/_row_new.html" %}{% endif %}
 {% endblock %}

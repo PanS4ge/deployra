@@ -40,7 +40,9 @@ def test_internal_app_has_no_host_port(ctx):
     config = next(c for c in ctx.docker.api.containers_.values() if c["name"] == "app-bot-u5")["host_config"]
     assert record["host_port"] is None and not config.get("port_bindings")
     assert "ports" not in compose.expose_override("db", None, 3306, "baza-u5")["services"]["db"]
-    assert run(ctx, internal=True, network=None)[1]["host_port"]  # bez własnej sieci nikt by jej nie dosięgnął
+    _, shared = run(ctx, internal=True, network=None)  # baza administratora: aplikacje dosięgną jej we wspólnej sieci węzła
+    config = next(c for c in ctx.docker.api.containers_.values() if c["name"] == "app-bot-u5")["host_config"]
+    assert shared["host_port"] is None and not config.get("port_bindings") and config["network_mode"] == ctx.config.docker_network
 
 
 def test_network_name_is_fixed_and_exact():

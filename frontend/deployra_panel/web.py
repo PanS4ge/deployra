@@ -190,6 +190,10 @@ def runtime_meta() -> dict[str, dict[str, Any]]:
             for r in RUNTIMES.values()}  # fmt: skip
 
 
+def git_accounts(panel: Any) -> list[dict[str, Any]]:
+    return panel.db.fetchall("SELECT id, name FROM git_accounts ORDER BY name")
+
+
 def runtime_start(source: Any) -> str:
     """Polecenie, które naprawdę pójdzie w kontenerze (widok szczegółów): ręczne albo z wybranym plikiem."""
     from deployra_common.runtimes import RUNTIMES
@@ -255,7 +259,7 @@ def _ai_on(panel: Any) -> bool:
 templates.env.globals.update(ssh_settings=_ssh_settings, ssh_configured=_ssh_configured, ssh_default_host=_ssh_default_host)
 templates.env.globals.update(
     NAME=NAME, VERSION=__version__, P=Permission, PERM_LABELS=LABELS, has=has, gravatar=gravatar, now=time.time, server_now=clock.server_now,
-    update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta, RUNTIME_START=runtime_start,
+    update_offer=update_offer, vuln_banner=vuln_banner, app_badges=app_badges, t=tm, LANG=lang, LANGUAGES=catalog.names, JS_I18N=js_i18n, RUNTIMES=runtimes, RUNTIME_META=runtime_meta, RUNTIME_START=runtime_start, GIT_ACCOUNTS=git_accounts,
     icon_v=icon_v, asset=asset, AI_ON=_ai_on, node_limits=node_limits, device=devices.describe, THEMES=themes.THEMES,
 )
 

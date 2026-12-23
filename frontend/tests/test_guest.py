@@ -8,7 +8,7 @@ import yaml
 from fastapi.testclient import TestClient
 from test_resources import host, nodes  # noqa: F401 — fixture `nodes`
 
-from deployra_panel.services import certs, deploy, dns, guest, node_ingress, own_domain, resources, site_doctor
+from deployra_panel.services import certs, deploy, dns, guest, node_ingress, own_domain, resources, site_doctor, suffixes
 
 QUOTA = {"servers": 1, "memory_mb": 1024, "cpus": 2, "domains": ["example.com"], "own_domain": True, "nodes": [], "pick_node": False}
 
@@ -66,7 +66,8 @@ def friend(admin, nodes, monkeypatch):
     assert admin.post("/settings/users/save", data={**form, "quota_domains": "nie domena!"}).status_code == 400
     assert admin.post("/settings/users/save", data=form).status_code == 204
     user = panel.db.fetchone("SELECT * FROM users WHERE email = 'kolega@example.com'")
-    assert user["scoped"] == 1 and user["quota"] == {"servers": 1, "memory_mb": 1024, "cpus": None, "domains": ["example.com"], "own_domain": False, "nodes": [], "pick_node": False}
+    assert user["scoped"] == 1 and user["quota"] == {"servers": 1, "memory_mb": 1024, "cpus": None, "disk_mb": None, "disk_stop": False, "domains": ["example.com"], "own_domain": False,
+                                                     "nodes": [], "pick_node": False}  # fmt: skip
     client = TestClient(admin.app, follow_redirects=False)
     assert client.post("/login", data={"email": "kolega@example.com", "password": "haslo-kolegi-1"}, headers={"HX-Request": "true"}).status_code == 204
     csrf = re.search(r'name="csrf-token" content="([^"]+)"', client.get("/servers").text).group(1)
@@ -199,7 +200,8 @@ def test_friend_sets_up_minecraft(friend, panel, nodes):
     nodes[2].usage = {"host": host(free_mb=3500), "apps": {}, "containers": []}  # tu jest najwięcej miejsca
     page = client.get("/servers/new").text
     assert "Minecraft" in page and "example.com" in page and "node_id" not in page and "guest." not in page
-    form = {"name": "Kraina Ądama", "template": "apps-catalog:minecraft", "label": "mc", "zone": "example.com", "node_id": "1"}
+    form = {"name": "Kraina Ądama", "template": "apps-catalog:minecraft", "label": "mc", "zone": "example.com", "node_id": "1", "field_EULA": "1"}
+    assert client.post("/servers/new", data={**form, "field_EULA": ""}).status_code == 400 and not panel.db.all("apps")  # bez zgody na licencję
     assert client.post("/servers/new", data={**form, "zone": "obca.pl"}).status_code == 400
     assert client.post("/servers/new", data={**form, "label": "deploy"}).status_code == 400  # domena panelu
     response = client.post("/servers/new", data=form)
@@ -306,6 +308,57 @@ def test_own_domain_names(panel, admin, nodes):
             own_domain.check_name(panel, bad)
 
 
+def test_known_domains_are_really_ours(panel, admin, nodes):
+    """Na liście domen do rozdania nie ma końcówek (glogow.pl), domen użytkowników ani stron z archiwum."""
+    assert [suffixes.zone(d) for d in ("noreto.glogow.pl", "a.noreto.glogow.pl", "x.krakow.pl", "x.co.uk", "glogow.pl")] == [
+        "noreto.glogow.pl", "noreto.glogow.pl", "x.krakow.pl", "x.co.uk", "glogow.pl"]  # fmt: skip
+    assert [suffixes.parent(d) for d in ("noreto.glogow.pl", "a.b.firma.pl", "firma.pl", "firma.com.pl")] == ["noreto.glogow.pl", "b.firma.pl", "firma.pl", "firma.com.pl"]
+    assert own_domain.record("noreto.glogow.pl", "1.2.3.4")["name"] == "@"
+
+    def site(*domains, **extra):
+        return panel.db.insert("sites", kind="proxy", domains=list(domains), created_at="x", **extra)
+
+    before = set(guest.known_domains(panel))
+    site("noreto.glogow.pl")
+    site("sklep.firma.com.pl", "inna.com.pl", "vm.moja.pl")
+    site("stara.example.net", archived=1)
+    panel.db.insert("apps", slug="cudza", name="cudza", node_id=1, kind="runtime", spec="", domains=["www.kolega.pl"], status="running", created_at="x",
+                    own_domain="www.kolega.pl", site_id=site("www.kolega.pl"))  # fmt: skip
+    assert set(guest.known_domains(panel)) - before == {"noreto.glogow.pl", "firma.com.pl", "inna.com.pl", "moja.pl"}
+    page = admin.get("/settings/users").text
+    assert 'value="noreto.glogow.pl"' in page and 'value="glogow.pl"' not in page
+    assert own_domain.check_name(panel, "sasiad.glogow.pl") == "sasiad.glogow.pl"  # cudza domena w tej samej końcówce
+    with pytest.raises(ValueError):
+        own_domain.check_name(panel, "x.noreto.glogow.pl")
+
+
+def test_hide_domain_that_is_not_ours(friend, panel, admin, nodes):
+    """Przycisk przy domenie: znika z listy do rozdania, można ją przywrócić, a przydzielonej nikomu nie zabiera."""
+    _, user = friend
+    panel.db.insert("sites", kind="proxy", domains=["vm.cudza.pl"], created_at="x")
+    assert "hidden: []" in admin.get("/settings/users").text
+    assert admin.post("/settings/users/domains", data={"domain": "cudza.pl", "hide": "1"}).status_code == 200
+    assert panel.db.setting("hidden_domains") == ["cudza.pl"]
+    page = admin.get("/settings/users").text
+    assert "hidden: [&#34;cudza.pl&#34;]" in page and 'value="cudza.pl"' in page  # wiersz zostaje w kodzie strony, żeby dało się go przywrócić
+    assert panel.db.get("users", user["id"])["quota"]["domains"] == user["quota"]["domains"]
+    for bad in ("", "nieznana.pl", "glogow.pl"):
+        assert admin.post("/settings/users/domains", data={"domain": bad, "hide": "1"}).status_code == 400
+    assert admin.post("/settings/users/domains", data={"domain": "cudza.pl", "hide": ""}).status_code == 200
+    assert panel.db.setting("hidden_domains") == []
+
+
+def test_friend_cannot_hide_domains(friend, panel):
+    client, _ = friend
+    assert client.post("/settings/users/domains", data={"domain": "example.com", "hide": "1"}).status_code == 403
+    assert not panel.db.setting("hidden_domains")
+
+
+def test_setup_suggests_whole_domain(client):
+    for host, base in (("panel.noreto.glogow.pl", "noreto.glogow.pl"), ("panel.firma.pl", "firma.pl"), ("10.0.0.1", "example.com"), ("localhost", "example.com")):
+        assert f'name="base_domain" value="{base}"' in client.get("/setup", headers={"host": host}).text
+
+
 def test_friend_brings_own_domain(friend, panel, admin, nodes, monkeypatch):
     """Strona pod domeną kolegi: instrukcja DNS, działa bez HTTPS, a gdy rekord zacznie działać, dostaje certyfikat."""
     client, user = friend
@@ -373,7 +426,7 @@ def test_friend_brings_own_domain(friend, panel, admin, nodes, monkeypatch):
 def test_game_on_own_domain(friend, panel, nodes):
     client, user = friend
     unlimited(panel, user)
-    form = {"name": "MC", "template": "apps-catalog:minecraft", "addr": "own", "own_domain": "gra.kolega.pl"}
+    form = {"name": "MC", "template": "apps-catalog:minecraft", "addr": "own", "own_domain": "gra.kolega.pl", "field_EULA": "1"}
     assert client.post("/servers/new", data=form).status_code == 400  # żaden węzeł nie ma publicznego adresu
     for node_id in nodes:
         panel.db.update("nodes", node_id, api_url="https://8.8.8.8:2750")

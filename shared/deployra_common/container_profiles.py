@@ -197,7 +197,7 @@ def detect_profile(
         )
 
     # 5. MongoDB
-    if "mongo" in img or 27017 in ports_set:
+    if ("mongo" in img and "express" not in img) or 27017 in ports_set:
         actions = [
             ActionDef(
                 id="dump_archive",
@@ -314,6 +314,24 @@ PROCESSES = (
 )
 
 
+def _mysql_login(env: dict[str, str]) -> tuple[str, str]:
+    """(użytkownik, hasło) z konwencji obrazów mysql i mariadb: root, gdy jego hasło jest znane."""
+    if "MYSQL_ROOT_PASSWORD" in env or "MARIADB_ROOT_PASSWORD" in env:
+        return "root", env.get("MYSQL_ROOT_PASSWORD") or env.get("MARIADB_ROOT_PASSWORD") or ""
+    return env.get("MYSQL_USER") or env.get("MARIADB_USER") or "root", env.get("MYSQL_PASSWORD") or env.get("MARIADB_PASSWORD") or ""
+
+
+def _mysql_database(env: dict[str, str]) -> str | None:
+    """Baza do zrzutu; konto bez roota nie zrzuci całego serwera, więc bierze swoją także z nazw MariaDB."""
+    rootless = "MYSQL_ROOT_PASSWORD" not in env and "MARIADB_ROOT_PASSWORD" not in env
+    return env.get("MYSQL_DATABASE") or (env.get("MARIADB_DATABASE") if rootless else None)
+
+
+def _mysql_tool(new: str, old: str) -> list[str]:
+    """Nowe obrazy MariaDB (od 11) mają tylko narzędzia `mariadb-*`, a MySQL tylko `mysql*`."""
+    return ["sh", "-c", f'if command -v {new} >/dev/null 2>&1; then exec {new} "$@"; fi; exec {old} "$@"', "sh"]
+
+
 def build_action_command(
     profile: ContainerProfile,
     action_id: str,
@@ -337,15 +355,14 @@ def build_action_command(
 
     # MySQL / MariaDB
     if profile.kind in ("mysql", "mariadb"):
-        user = "root" if ("MYSQL_ROOT_PASSWORD" in env_map or "MARIADB_ROOT_PASSWORD" in env_map) else env_map.get("MYSQL_USER", "root")
-        pwd = env_map.get("MYSQL_ROOT_PASSWORD") or env_map.get("MARIADB_ROOT_PASSWORD") or env_map.get("MYSQL_PASSWORD", "")
-        db = env_map.get("MYSQL_DATABASE")
+        user, pwd = _mysql_login(env_map)
+        db = _mysql_database(env_map)
         auth_args = [f"-u{user}"]
         if pwd:
             auth_args.append(f"-p{pwd}")
 
         if action_id == "dump_sql":
-            cmd = ["mysqldump"] + auth_args
+            cmd = _mysql_tool("mariadb-dump", "mysqldump") + auth_args
             if db:
                 cmd.append(db)
                 filename = f"mysql_{db}_{ts}.sql.gz"
@@ -354,11 +371,11 @@ def build_action_command(
                 filename = f"mysql_all_{ts}.sql.gz"
             return cmd, True, filename
         if action_id == "optimize":
-            cmd = ["mysqlcheck"] + auth_args + ["--optimize"]
+            cmd = _mysql_tool("mariadb-check", "mysqlcheck") + auth_args + ["--optimize"]
             cmd.append(db if db else "--all-databases")
             return cmd, False, ""
         if action_id == "check":
-            cmd = ["mysqlcheck"] + auth_args + ["--check"]
+            cmd = _mysql_tool("mariadb-check", "mysqlcheck") + auth_args + ["--check"]
             cmd.append(db if db else "--all-databases")
             return cmd, False, ""
 
@@ -376,9 +393,9 @@ def build_action_command(
     # MongoDB
     if profile.kind == "mongodb":
         if action_id == "dump_archive":
-            return ["mongodump", "--archive", "--gzip"], True, f"mongo_{ts}.archive.gz"
+            return ["sh", "-c", f'{MONGO_LOGIN}; exec mongodump --archive --gzip "$@"', "sh"], True, f"mongo_{ts}.archive.gz"
         if action_id == "db_stats":
-            return ["mongosh", "--eval", "db.stats()"], False, ""
+            return _mongo_eval("db.getMongo().getDBs().databases.forEach(function (d) { printjson(db.getSiblingDB(d.name).stats()); })"), False, ""
 
     # Nginx
     if profile.kind == "nginx":
@@ -401,6 +418,64 @@ def build_action_command(
         return ["df", "-h"], False, ""
 
     raise ValueError(f"Nieznana akcja: {action_id} dla profilu {profile.kind}")
+
+
+# Login ze zmiennych obrazu (mongo i bitnami, także z pliku). Czyta je powłoka w kontenerze, więc hasło nie idzie przez API Dockera.
+MONGO_LOGIN = (
+    'U=${MONGO_INITDB_ROOT_USERNAME:-${MONGODB_ROOT_USER:-}}; P=${MONGO_INITDB_ROOT_PASSWORD:-${MONGODB_ROOT_PASSWORD:-}}; '
+    '[ -n "$U" ] || U=$(cat "${MONGO_INITDB_ROOT_USERNAME_FILE:-/dev/null}"); '
+    '[ -n "$P" ] || P=$(cat "${MONGO_INITDB_ROOT_PASSWORD_FILE:-${MONGODB_ROOT_PASSWORD_FILE:-/dev/null}}"); '
+    'if [ -n "$P" ]; then set -- -u "${U:-root}" -p "$P" --authenticationDatabase admin "$@"; fi'
+)
+
+
+def _mongo_eval(script: str) -> list[str]:
+    """Polecenie w powłoce bazy: mongosh, a w obrazach do 5.0 mongo."""
+    tool = "M=$(command -v mongosh || command -v mongo)"
+    return ["sh", "-c", f'{MONGO_LOGIN}; {tool}; exec "$M" --quiet "$@"', "sh", "--eval", script]
+
+
+def trial_command(kind: str, command: list[str] | None) -> list[str] | None:
+    """Polecenie startowe tymczasowej bazy: MongoDB bez trybu replik, bo pojedyncza replika czeka na ręczną konfigurację."""
+    if kind != "mongodb" or not command:
+        return command or None
+    out: list[str] = []
+    skip = False
+    for item in command:
+        name, sep, _ = item.partition("=")
+        if skip or name in ("--replSet", "--keyFile"):
+            skip = not skip and not sep
+            continue
+        out.append(item)
+    return out
+
+
+def readiness_command(kind: str) -> list[str]:
+    """Czy serwer już przyjmuje połączenia. Przez TCP, bo podczas pierwszego startu obrazy uruchamiają serwer tylko na gnieździe."""
+    if kind == "postgres":
+        return ["pg_isready", "-q", "-h", "127.0.0.1"]
+    if kind == "mongodb":  # przy pierwszym starcie skrypt obrazu zakłada konto na tymczasowym serwerze; czekamy, aż ustąpi miejsca właściwemu
+        script = 'case "$(cat /proc/1/comm)" in *entry*|*.sh|sh|bash) exit 1;; esac; M=$(command -v mongosh || command -v mongo); '
+        return ["sh", "-c", script + 'exec "$M" --quiet --eval "db.adminCommand({ping: 1})"']
+    return _mysql_tool("mariadb-admin", "mysqladmin") + ["ping", "-h127.0.0.1", "--protocol=tcp", "--connect-timeout=3"]
+
+
+def count_command(kind: str, env: list[str] | dict[str, str] | None) -> list[str] | None:
+    """Liczba tabel albo kolekcji po przywróceniu (samo „bez błędu” powiedziałaby też pusta kopia); None dla baz bez tabel."""
+    env_map = _parse_env(env)
+    if kind == "postgres":
+        user = env_map.get("POSTGRES_USER", "postgres")
+        return ["psql", "-U", user, "-d", env_map.get("POSTGRES_DB", user), "-tAc", "SELECT count(*) FROM pg_stat_user_tables"]
+    if kind in ("mysql", "mariadb"):
+        user, pwd = _mysql_login(env_map)
+        query = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"
+        return _mysql_tool("mariadb", "mysql") + [f"-u{user}", *([f"-p{pwd}"] if pwd else []), "-N", "-B", "-e", query]
+    if kind == "mongodb":
+        return _mongo_eval(
+            "var n = 0; db.getMongo().getDBs().databases.forEach(function (d) { if (['admin', 'config', 'local'].indexOf(d.name) < 0) "
+            "n += db.getSiblingDB(d.name).getCollectionNames().filter(function (c) { return c.indexOf('system.') !== 0; }).length; }); print(n);"
+        )
+    return None
 
 
 RESTORABLE = ("postgres", "mysql", "mariadb", "mongodb")
@@ -428,12 +503,12 @@ def build_restore_command(
         reset = shlex.join(base + ["-c", "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"])
         script = f'{reset} && {shlex.join(base)} < "$1"'
     elif profile.kind in ("mysql", "mariadb"):
-        user = "root" if ("MYSQL_ROOT_PASSWORD" in env_map or "MARIADB_ROOT_PASSWORD" in env_map) else env_map.get("MYSQL_USER", "root")
-        pwd = env_map.get("MYSQL_ROOT_PASSWORD") or env_map.get("MARIADB_ROOT_PASSWORD") or env_map.get("MYSQL_PASSWORD", "")
-        db = env_map.get("MYSQL_DATABASE")
+        user, pwd = _mysql_login(env_map)
+        db = _mysql_database(env_map)
         cmd = ["mysql", f"-u{user}"] + ([f"-p{pwd}"] if pwd else []) + ([db] if db else [])
-        script = f'{shlex.join(cmd)} < "$1"'
+        script = f'command -v mysql >/dev/null 2>&1 || mysql() {{ mariadb "$@"; }}; {shlex.join(cmd)} < "$1"'
     else:  # mongodb: archiwum mongodump z --gzip
-        script = 'mongorestore --archive="$1" --gzip --drop'
+        script = f'F="$1"; shift; {MONGO_LOGIN}; mongorestore --archive="$F" --gzip --drop "$@"; rc=$?; rm -f "$F"; exit $rc'
+        return ["sh", "-c", script, "sh", remote_path]
 
     return ["sh", "-c", f'{script}; rc=$?; rm -f "$1"; exit $rc', "sh", remote_path]

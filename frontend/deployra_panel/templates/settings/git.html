@@ -1,0 +1,34 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-git"></i> {{ t("git.accounts") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("git.accounts_hint") }}</div>
+    {% if not panel_domain %}<div class="callout small"><i class="bi bi-info-circle"></i><div>{{ t("git.no_panel_domain") }}</div></div>{% endif %}
+    {% for a in accounts %}
+    <div class="row between" style="gap: 10px; flex-wrap: wrap">
+      <span class="row" style="gap: 10px; min-width: 0"><i class="bi bi-{{ {'github': 'github', 'gitlab': 'gitlab'}.get(a.provider, 'git') }}" style="font-size: 1.3rem"></i>
+        <span style="min-width: 0"><b>{{ a.name }}</b><br><span class="small muted" style="overflow-wrap: anywhere">{{ a.login }} · {{ a.base_url }}{% if a.apps %} · {{ t("git.used_by", count=a.apps | length) }}{% endif %}</span></span></span>
+      <button class="btn icon sm ghost" title="{{ t('common.delete') }}" hx-post="/settings/git/{{ a.id }}/delete" hx-swap="none" hx-confirm="{{ t('git.confirm_delete', name=a.name) }}" data-danger><i class="bi bi-trash"></i></button>
+    </div>
+    {% else %}<div class="empty small muted">{{ t("git.none") }}</div>{% endfor %}
+  </div>
+</div>
+<form class="card" hx-post="/settings/git" hx-swap="none" x-data="{ provider: 'github' }">
+  <div class="card-head"><h3><i class="bi bi-plus-lg"></i> {{ t("git.add") }}</h3></div>
+  <div class="card-body stack">
+    <div class="seg">{% for key, p in providers.items() %}<label><input type="radio" name="provider" value="{{ key }}" x-model="provider"><span>{{ p[0] }}</span></label>{% endfor %}</div>
+    <div class="callout small"><i class="bi bi-key"></i><div>
+      <div x-show="provider === 'github'">{{ t("git.how_github") }} <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">{{ t("git.open_tokens") }} <i class="bi bi-box-arrow-up-right"></i></a></div>
+      <div x-show="provider === 'gitea'" x-cloak>{{ t("git.how_gitea") }}</div>
+      <div x-show="provider === 'gitlab'" x-cloak>{{ t("git.how_gitlab") }}</div>
+    </div></div>
+    <div class="form-grid">
+      <div class="field"><label for="acc-url">{{ t("git.server") }}</label><input class="input mono" id="acc-url" name="base_url" inputmode="url" :placeholder="provider === 'gitea' ? 'https://git.example.com' : 'https://' + provider + '.com'" :required="provider === 'gitea'"></div>
+      <div class="field"><label for="acc-token">Token</label><input class="input" id="acc-token" name="token" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required></div>
+      <div class="field"><label for="acc-name">{{ t("common.name") }} <span class="muted small">({{ t("apps.optional") }})</span></label><input class="input" id="acc-name" name="name" maxlength="60"></div>
+    </div>
+    <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("git.add") }}</button></div>
+  </div>
+</form>
+{% endblock %}

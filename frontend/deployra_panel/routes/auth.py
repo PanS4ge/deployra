@@ -7,6 +7,7 @@ import hashlib
 import re
 import time
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.concurrency import run_in_threadpool
@@ -18,10 +19,11 @@ from deployra_common.passwords import dummy_hash, hash_password, needs_rehash, v
 from .. import themes
 from ..context import Panel, get_panel
 from ..db import now
+from ..deps import current_user
 from ..i18n import LANG_COOKIE, catalog, lang, t
 from ..permissions import Permission
 from ..security import SESSION_COOKIE, client_ip
-from ..services import account_security, audit, forward_auth
+from ..services import account_security, audit, forward_auth, suffixes
 from ..web import redirect, render, safe_next, toast
 
 router = APIRouter()
@@ -89,17 +91,21 @@ async def login(
     if needs_rehash(user["password_hash"]):  # starszy, słabszy hash — przeliczamy przy okazji
         panel.db.update("users", user["id"], password_hash=await run_in_threadpool(hash_password, password))
     if account_security.has_2fa(user):  # drugi krok: kod z aplikacji — sesja powstaje dopiero po nim
-        from urllib.parse import urlencode
-
         response = redirect(request, "/login/2fa?" + urlencode({"next": safe_next(next)}))
         pending = forward_auth._pack(panel, "login-2fa", {"u": user["id"], "e": time.time() + PENDING_TTL})
         response.set_cookie(PENDING_COOKIE, pending, max_age=PENDING_TTL, httponly=True, samesite="strict",
                             secure=panel.config.secure_cookies or request.url.scheme == "https", path="/login")  # fmt: skip
         return response
-    response = redirect(request, safe_next(next), _who(user))
+    response = redirect(request, _after_login(user, next), _who(user))
     start_session(request, response, panel, user["id"])
     await _logged_in(panel, user, ip, request)
     return response
+
+
+def _after_login(user: dict, next: str) -> str:
+    """Adres po zalogowaniu. Hasło tymczasowe trzeba najpierw zmienić, a potem wraca się tam, dokąd się szło."""
+    target = safe_next(next)
+    return "/login/password?" + urlencode({"next": target}) if user.get("must_change_password") else target
 
 
 def _who(user: dict) -> str:
@@ -187,12 +193,36 @@ async def login_2fa(request: Request, code: str = Form(""), next: str = Form("/"
         audit.record(panel, "login_2fa", user=user, ip=ip, ok=False)
         await _failed_spike(panel)
         return toast(t("account.bad_code"), "err", status=401)
-    response = redirect(request, safe_next(next), _who(user))
+    response = redirect(request, _after_login(user, next), _who(user))
     sid = start_session(request, response, panel, user["id"])
     panel.sessions.mark_reauth(sid)  # świeżo po 2FA — WebSSH bez ponownego pytania przez chwilę
     response.delete_cookie(PENDING_COOKIE, path="/login")
     await _logged_in(panel, user, ip, request)
     return response
+
+
+@router.get("/login/password")
+def temp_password_page(request: Request, next: str = "/", user: dict = Depends(current_user)):
+    if not user.get("must_change_password"):
+        return redirect(request, safe_next(next))
+    return render(request, "auth/temp_password.html", title=t("account.set_password"), next=safe_next(next))
+
+
+@router.post("/login/password")
+async def replace_temp_password(request: Request, password: str = Form(""), password_repeat: str = Form(""), next: str = Form("/"),
+                                panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):  # fmt: skip
+    """Własne hasło zamiast tymczasowego. Bez pytania o obecne, więc działa tylko, dopóki konto ma hasło tymczasowe."""
+    if not user.get("must_change_password"):
+        return toast(t("msg.forbidden"), "err", status=403)
+    if len(password) < 8:
+        return toast(t("msg.password_short"), "err", status=400)
+    if password != password_repeat:
+        return toast(t("msg.passwords_differ"), "err", status=400)
+    if await run_in_threadpool(verify_password, password, user["password_hash"]):
+        return toast(t("account.same_password"), "err", status=400)
+    panel.db.update("users", user["id"], password_hash=await run_in_threadpool(hash_password, password), must_change_password=0)
+    panel.sessions.destroy_others(user["id"], user.get("sid"))
+    return redirect(request, safe_next(next), t("account.password_set"))
 
 
 # logowanie Deployra na hostach aplikacji: routes/forward.py
@@ -240,8 +270,7 @@ def setup_page(request: Request, panel: Panel = Depends(get_panel)):
         return redirect(request, "/")
     panel.setup_code()
     host = (request.headers.get("host") or "").split(":")[0]
-    parts = host.split(".")
-    base = ".".join(parts[-2:]) if len(parts) >= 2 and not host.replace(".", "").isdigit() else "example.com"
+    base = suffixes.zone(host) if "." in host and not host.replace(".", "").isdigit() else "example.com"
     return render(request, "auth/setup.html", title=t("auth.title_setup"), host=host, base=base, db=panel.db.dialect)
 
 

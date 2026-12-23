@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import status_badge, empty %}
 {% block actions %}
+{% if nodes and has(user, P.ALLOW_MODIFY_DOCKERS) %}<a class="btn" href="/nodes/costs"><i class="bi bi-receipt"></i> {{ t("costs.title") }}</a>{% endif %}
 {% if has(user, P.ALLOW_ADD_DOCKERS) %}<a class="btn primary" href="/nodes/add"><i class="bi bi-plus-lg"></i> {{ t("nodes.add") }}</a>{% endif %}
 {% endblock %}
 {% block content %}

@@ -72,7 +72,12 @@ Gotowy przykład z kodem, stroną, ustawieniami i tłumaczeniami: [`examples/plu
 - `icon` to nazwa z [Bootstrap Icons](https://icons.getbootstrap.com/).
 - `kind: "compose"` razem z `compose` (YAML) i `expose_service` tworzy aplikację compose. Wartości z `env` trafiają do `.env` stacka,
   więc YAML może używać `${DB_PASSWORD}` (zobacz Redis w [`plugins_builtin/apps-catalog`](../frontend/deployra_panel/plugins_builtin/apps-catalog/plugin.json)).
-- Każde `${RANDOM}` w `env` i `compose` zamienia się na nowy losowy sekret przy każdym otwarciu kreatora.
+- Każde `${RANDOM}` w `env` i `compose` zamienia się na nowy losowy sekret przy każdym otwarciu kreatora. `${RANDOM_SHORT}` to 12-znakowe hasło
+  łatwe do przepisania (np. w grze), a `${RANDOM_LOGIN}` losowy login.
+- `fields` pokazuje wybrane zmienne z `env` jako zwykłe pola: `key`, `label`, `hint`, `link`, `required`, `min_length`. Z `"consent": "TRUE"`
+  to pole wyboru (np. zgoda na licencję), bez którego aplikacji nie da się zainstalować.
+- `"category": "games"` razem z `compose` to gra: nie idzie przez reverse proxy, dostaje na węźle własne porty (TCP i UDP) z pliku, a zajęty port
+  zamienia się na wolny. `container_port` to port, z którym łączą się gracze.
 - Szablon tylko wypełnia kreator: węzeł i domenę użytkownik wybiera sam i przed wdrożeniem może wszystko zmienić.
 
 ## Kod

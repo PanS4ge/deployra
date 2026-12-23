@@ -38,6 +38,8 @@ RULES: dict[str, Rule] = {
     "node_disk": Rule("node", 90, 0, level="err"),
     "node_offline": Rule("node", None, 3, level="err"),
     "node_docker": Rule("node", None, 3, level="err"),  # węzeł odpowiada, ale jego Docker nie
+    "node_traffic": Rule("event", 80, level="warn"),  # % miesięcznego limitu transferu (services/node_costs.py)
+    "node_renewal": Rule("event", 7, unit=" dni", level="warn"),  # dni do opłacenia serwera
     "app_memory": Rule("app", 90, 5),
     "app_restarts": Rule("app", 3, 10, unit="×", level="err"),
     "app_oom": Rule("app", level="err"),
@@ -45,6 +47,7 @@ RULES: dict[str, Rule] = {
     "deploy_failed": Rule("event", level="err"),
     "db_backup_failed": Rule("event", level="err"),
     "app_moved": Rule("event", level="info"),
+    "app_wake_failed": Rule("event", level="err"),  # uśpiona aplikacja nie wstała (services/sleep.py)
     "app_failover": Rule("event", level="err"),  # przełączenie na zapasowy węzeł i kłopoty z kopią (services/standby.py)
     "update_available": Rule("event", level="info"),
     "vulnerability": Rule("event", level="err"),  # próg wagi — w ustawieniach skanowania podatności
@@ -58,6 +61,7 @@ RULES: dict[str, Rule] = {
     "panel_backup_failed": Rule("event", level="err"),
     "gateway_offline": Rule("event", level="err"),  # API bramki nie odpowiada
     "tunnel_peer_offline": Rule("event", level="err"),  # bramka brzegowa bez handshake'u z hubem
+    "guest_disk": Rule("event", 90, level="warn"),  # konto z przydziałem kończy swój limit dysku (services/disk_care.py)
     "volume_backup_failed": Rule("event", level="err"),  # nowa wersja obrazu aplikacji / aktualizacja automatyczna
     "container_crash_loop": Rule("container", level="err"),  # kontener w pętli restartów / restarting
     "wg_client_offline": Rule("wg_client", None, 10),  # klient VPN z włączonym dzwonkiem (zakładka WireGuard)
@@ -373,7 +377,7 @@ async def evaluate_node(panel: Any, tracker: Tracker, node: dict[str, Any], usag
 
     for slug, stats in (usage.get("apps") or {}).items():
         app = apps.get(slug)
-        if not app or app.get("status") in ("stopped", "paused"):
+        if not app or app.get("status") in ("stopped", "paused", "sleeping"):
             continue
         name = app["name"]
         if stats.get("limit") and stats.get("mem") is not None:

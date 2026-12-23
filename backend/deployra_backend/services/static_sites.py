@@ -130,6 +130,19 @@ def publish_dir(sites_dir: Path, slug: str, source: Path, strict: bool = False) 
     swap_dir(site_dir(sites_dir, slug), tmp)
 
 
+def refill(target: Path, new: Path, keep: tuple[str, ...]) -> None:
+    """Nowe pliki w tym samym katalogu, z którego korzysta działający kontener; katalogi z `keep` zostają nietknięte."""
+    trash = target.with_name(f".old-{target.name}-{uuid.uuid4().hex[:6]}")
+    trash.mkdir()
+    try:
+        for item in [p for p in target.iterdir() if p.name not in keep]:
+            item.rename(trash / item.name)
+        for item in [p for p in new.iterdir() if p.name not in keep]:
+            item.rename(target / item.name)
+    finally:
+        shutil.rmtree(trash, ignore_errors=True)
+
+
 def render_site_conf(slug: str, domains: list[str]) -> str:
     names = " ".join([check_domain(d) for d in domains] + [f"{check_slug(slug)}.deployra.internal"])
     return f"""# Deployra — strona statyczna {slug}

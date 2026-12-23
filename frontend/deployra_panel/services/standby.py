@@ -35,7 +35,7 @@ HOURS = (1, 6, 12, 24, 168)
 BACK_AFTER = 600  # s spokojnej pracy węzła, zanim aplikacja na niego wróci
 RETRY = 900  # s przerwy po nieudanym odświeżeniu
 SYNC_LIMIT = 3 * 3600  # s; węzeł, który padł w trakcie, nie może trzymać zadania bez końca
-ASLEEP = ("new", "stopped", "paused")  # aplikacji zatrzymanej przez człowieka nie uruchamiamy gdzie indziej
+ASLEEP = ("new", "stopped", "paused", "sleeping")  # aplikacji zatrzymanej przez człowieka nie uruchamiamy gdzie indziej
 
 ERRORS = (JobFailed, RemoteError, httpx.HTTPError, OSError, LookupError, ValueError, asyncio.TimeoutError)
 

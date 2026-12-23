@@ -18,7 +18,8 @@ from ..i18n import t
 from ..deps import current_user, require
 from ..permissions import Permission, has
 from ..services import certs as certs_svc, sftp_access
-from ..services import dns, proxy_state
+from ..security import client_ip
+from ..services import dns, proxy_state, site_guard
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -143,7 +144,7 @@ async def sites(request: Request, kind_slug: str, archived: bool = False, panel:
     chunks = [enabled[i:i + proxy_health.CHUNK] for i in range(0, len(enabled), proxy_health.CHUNK)]
     return render(request, "proxy/sites.html", title=t(KIND_TITLE[kind]), tab=kind_slug, kind=kind, sites=rows, nodes=nodes,
                   certs=certs, apps=apps, hops=hops, archived=archived, archived_count=archived_count, health=health,
-                  health_chunks=chunks)  # fmt: skip
+                  health_chunks=chunks, guard_summary=site_guard.summary)  # fmt: skip
 
 
 # --- formularz hosta ---------------------------------------------------------------------------
@@ -161,7 +162,12 @@ def _form_context(panel: Panel, site: dict | None, kind: str) -> dict:
         "gateways": panel.gateways(),
         "has_cf": bool(panel.db.setting("cloudflare_token")),
         "acme_staging": bool(panel.db.setting("acme_staging", False)),
+        "countries": site_guard.COUNTRIES,
     }  # fmt: skip
+
+
+def _old_gateway(names: list[str]) -> str:
+    return t("guard.old_gateway", name=", ".join(names), version=".".join(map(str, site_guard.SINCE)))
 
 
 @router.get("/proxy/hosts/new")
@@ -390,6 +396,8 @@ async def save_site(request: Request, panel: Panel = Depends(get_panel), user: d
         if kind == "proxy":
             values["target"] = _target_from(form)
             values["locations"] = _locations_from(str(form.get("locations") or ""))
+            if "guard_mode" in form:
+                values["guard"] = site_guard.from_form(panel, form, domains)
         elif kind == "redirect":
             values["redirect"] = Redirect(
                 scheme=str(form.get("redirect_scheme") or "auto"), domain=str(form.get("redirect_domain") or ""),
@@ -434,6 +442,8 @@ async def save_site(request: Request, panel: Panel = Depends(get_panel), user: d
     message, level = proxy_state.push_message(result)
     if lan_note:
         message = f"{message}\n{lan_note}"
+    if values.get("guard") and (outdated := await proxy_state.gateways_older_than(panel, site_guard.SINCE)):
+        message, level = f"{message}\n{_old_gateway(outdated)}", "warn"
     site = panel.db.get("sites", site_id)
     if site["dns"]:
         try:
@@ -454,6 +464,29 @@ async def toggle_site(request: Request, site_id: int, panel: Panel = Depends(get
     _, result = await save_and_push(panel, "sites", site_id, {"enabled": 0 if site["enabled"] else 1})
     message, level = proxy_state.push_message(result)
     return redirect(request, request.headers.get("hx-current-url") or "/proxy/hosts", message, level)
+
+
+@router.post("/proxy/hosts/{site_id}/maintenance")
+async def maintenance(request: Request, site_id: int, off: bool = False, panel: Panel = Depends(get_panel),
+                      user: dict = Depends(require(Permission.ALLOW_PROXY))):  # fmt: skip
+    """Przerwa techniczna: odwiedzający widzą „zaraz wracamy”, a włączający może nadal wchodzić ze swojego adresu."""
+    site = panel.db.get("sites", site_id)
+    if not site:
+        raise HTTPException(404, t("msg.no_host"))
+    value = None
+    if not off:
+        if outdated := await proxy_state.gateways_older_than(panel, site_guard.SINCE):
+            return toast(_old_gateway(outdated), "err", status=400)
+        form = await request.form()
+        ip = client_ip(request, panel.trusted_proxies()) if form.get("skip_me") else None
+        try:
+            value = site_guard.maintenance(panel, site, str(form.get("text") or ""), ip)
+        except (ValidationError, ValueError) as exc:
+            return toast(_errors(exc), "err", status=400)
+    _, result = await save_and_push(panel, "sites", site_id, {"maintenance": value})
+    message, level = proxy_state.push_message(result)
+    done = t("guard.pause_off" if off else "guard.pause_on")
+    return redirect(request, request.headers.get("hx-current-url") or f"/proxy/hosts/{site_id}", done if level == "ok" else message, level)
 
 
 @router.post("/proxy/hosts/{site_id}/archive")

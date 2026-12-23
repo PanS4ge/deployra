@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
+import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -463,11 +465,14 @@ def run_quick_action(client: Any, cid: str, action_id: str) -> tuple[int, str | 
 
     exec_res = client.api.exec_create(cid, cmd)
     exec_id = exec_res["Id"]
-    output = client.api.exec_start(exec_id)
+    output = client.api.exec_start(exec_id, demux=True) if is_dump else client.api.exec_start(exec_id)
     exit_code = (client.api.exec_inspect(exec_id) or {}).get("ExitCode", 0)
 
-    if is_dump:
-        raw_bytes = output if isinstance(output, bytes) else str(output).encode()
+    if is_dump:  # ostrzeżenia narzędzia nie mogą trafić do pliku, a komunikat błędu nie może udawać kopii
+        raw_bytes, warnings = output if isinstance(output, tuple) else (output, b"")
+        if exit_code or not raw_bytes:
+            detail = (warnings or raw_bytes or b"").decode("utf-8", errors="replace").strip()[-500:]
+            raise ValueError(tr("node.db.dump_failed", code=exit_code, output=detail or "—"))
         compressed = gzip.compress(raw_bytes)
         return exit_code, compressed, True, filename
 
@@ -485,8 +490,6 @@ TIMEOUT_CODES = (124, 137, 143)  # kody `timeout` i SIGKILL/SIGTERM po przekrocz
 
 def exec_command(client: Any, cid: str, cmd: list[str], timeout: int) -> dict:
     """Polecenie bez TTY: kod wyjścia, ogon wyniku (do 64 KB) i czas trwania; `timed_out` gdy minął limit."""
-    import time
-
     started = time.monotonic()
     code, output = _exec(client, cid, ["sh", "-c", EXEC_WITH_TIMEOUT, "--", str(timeout), *cmd])
     elapsed = time.monotonic() - started
@@ -504,7 +507,6 @@ def restore_dump(client: Any, cid: str, payload: bytes) -> dict:
     Zrzut trafia do /tmp w kontenerze przez put_archive; polecenie z profilu czyta go i usuwa plik.
     """
     import gzip
-    import uuid
 
     info = client.api.inspect_container(cid)
     if not (info.get("State") or {}).get("Running"):
@@ -532,6 +534,81 @@ def restore_dump(client: Any, cid: str, payload: bytes) -> dict:
         raise
     code, output = _exec(client, cid, command)
     return {"exit_code": code, "output": output[-2000:]}
+
+
+# --- test kopii bazy: przywrócenie w tymczasowym kontenerze ------------------------------------------
+
+TEST_READY = 150  # s na pierwszy start serwera bazy
+TEST_MEMORY = (256, 1024)  # MB: najmniej i najwięcej dla tymczasowego kontenera
+_TEST_LOCK = threading.Lock()
+
+
+def _free_memory(client: Any) -> int:
+    """Wolny RAM (MB) serwera, na którym stoją kontenery. W LXC jądro pokazuje pamięć całej fizycznej maszyny, więc liczy się też
+    to, ile RAM-u widzi Docker, bez zużycia kontenerów — świeżo, bo poprzednia próba mogła się skończyć przed chwilą."""
+    import psutil
+
+    from .usage import containers_memory
+
+    free = psutil.virtual_memory().available
+    if total := int((client.info() or {}).get("MemTotal") or 0):
+        free = min(free, max(total - containers_memory(client), 0))
+    return free // 1024**2
+
+
+def restore_test(client: Any, cid: str, payload: bytes) -> dict:
+    """Sprawdza kopię bazy: stawia obok świeży kontener z tego samego obrazu (bez sieci i bez wolumenów), wczytuje do niego
+    zrzut i liczy tabele. Prawdziwa baza nie jest ruszana, może być nawet zatrzymana."""
+    info = client.api.inspect_container(cid)
+    cfg = info.get("Config") or {}
+    env = dict(item.split("=", 1) for item in cfg.get("Env") or [] if "=" in item)
+    profile = container_profiles.detect_profile(cfg.get("Image") or "", env, [])
+    if profile.kind not in container_profiles.RESTORABLE:
+        raise ValueError(tr("node.db.test_unsupported", kind=profile.title))
+    if any(key.endswith("_FILE") and key.startswith(("MYSQL_", "MARIADB_", "POSTGRES_", "MONGO_")) for key in env):
+        raise ValueError(tr("node.db.test_secret_files"))  # hasło leży w pliku, którego nowy kontener nie ma
+    own = int((info.get("HostConfig") or {}).get("Memory") or 0) // 1024**2
+    memory = min(max(own or 512, TEST_MEMORY[0]), TEST_MEMORY[1])
+    if not _TEST_LOCK.acquire(timeout=600):
+        raise ValueError(tr("node.db.test_busy"))
+    started, box = time.monotonic(), None
+    try:
+        free = _free_memory(client)
+        if free < memory + 128:
+            return {"skipped": True, "output": tr("node.db.test_no_memory", need=memory + 128, free=free)}
+        for old in client.api.containers(all=True, filters={"label": f"{SYSTEM_LABEL}=dbtest"}):  # po przerwanym teście
+            client.api.remove_container(old["Id"], force=True, v=True)
+        spec = ContainerSpec(image=cfg["Image"], name=f"deployra-dbtest-{uuid.uuid4().hex[:8]}", command=container_profiles.trial_command(profile.kind, cfg.get("Cmd")), env=env,
+                             network="none", restart="no", memory_mb=memory, labels={SYSTEM_LABEL: "dbtest"})  # fmt: skip
+        box = run_container(client, spec)
+        _wait_ready(client, box, profile.kind)
+        result = restore_dump(client, box, payload)
+        tables = None
+        if not result["exit_code"] and (command := container_profiles.count_command(profile.kind, env)):
+            code, output = _exec(client, box, command)
+            last = output.strip().splitlines()[-1].strip() if output.strip() else ""
+            tables = int(last) if code == 0 and last.isdigit() else None
+        return {**result, "tables": tables, "seconds": round(time.monotonic() - started)}
+    finally:
+        try:
+            if box:
+                client.api.remove_container(box, force=True, v=True)
+        finally:
+            _TEST_LOCK.release()
+
+
+def _wait_ready(client: Any, cid: str, kind: str) -> None:
+    deadline = time.monotonic() + TEST_READY
+    command = container_profiles.readiness_command(kind)
+    while True:
+        state = (client.api.inspect_container(cid).get("State") or {}).get("Running")
+        if state and _exec(client, cid, command)[0] == 0:
+            return
+        if not state or time.monotonic() > deadline:
+            logs = client.api.logs(cid, tail=15)
+            text = logs.decode("utf-8", errors="replace") if isinstance(logs, bytes) else str(logs)
+            raise ValueError(tr("node.db.test_not_started", logs=text.strip()[-600:]))
+        time.sleep(1)
 
 
 # --- Menedżer plików kontenera ------------------------------------------------
@@ -697,8 +774,6 @@ class _Limited:
     """Strumień kawałków z Dockera jako plik dla `tarfile`; przerywa po limicie bajtów albo czasu."""
 
     def __init__(self, chunks: Any, max_bytes: int, seconds: float) -> None:
-        import time
-
         self._chunks, self._left, self._clock = iter(chunks), max_bytes, time.monotonic
         self._deadline, self._chunk, self._pos = time.monotonic() + seconds, b"", 0
 
@@ -987,8 +1062,6 @@ def upload_container_tar(client: Any, cid: str, directory: str, archive_path: st
     """
     import tarfile
     import tempfile
-    import time
-
     target = _clean(directory)
     uid, gid = _default_owner(client.api.inspect_container(cid))
     now = int(time.time())
@@ -1016,8 +1089,6 @@ def upload_container_tree(client: Any, cid: str, directory: str, files: list[tup
     """Wiele plików (także z podfolderami) jednym archiwum — put_archive sam tworzy brakujące foldery."""
     import io
     import tarfile
-    import time
-
     target = _clean(directory)
     uid, gid = _default_owner(client.api.inspect_container(cid))
     now = int(time.time())
@@ -1068,8 +1139,6 @@ def write_container_file(client: Any, cid: str, path: str, content: str | bytes)
     import io
     import posixpath
     import tarfile
-    import time
-
     clean_path = _clean(path)
     if clean_path == "/":
         raise ValueError(tr("node.files.bad_path"))
@@ -1150,8 +1219,6 @@ def _mkdir_archive(client: Any, cid: str, path: str) -> None:
     import io
     import posixpath
     import tarfile
-    import time
-
     base, missing = path, []
     while base != "/" and _stat(client, cid, base) is None:
         base, name = posixpath.split(base)

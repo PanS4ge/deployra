@@ -1,0 +1,32 @@
+{#- Nowy wiersz: przy każdej kolumnie wartość, domyślna z serwera albo NULL -#}
+<div class="modal-backdrop" x-data="{ open: false }" x-show="open" x-cloak @keydown.escape.window="open = false"
+     @row-add.window="open = true; $nextTick(() => $refs.fields.querySelector('.db-value')?.focus())">
+  <form class="card modal" hx-post="{{ base }}/row/insert" hx-swap="none" @click.outside="open = false">
+    <div class="card-head"><h3 class="trunc"><i class="bi bi-plus-square"></i> {{ t("db.row_new", table=state.table) }}</h3><span class="spacer"></span>
+      <button type="button" class="btn icon sm ghost" @click="open = false" title="{{ t('common.close') }}" aria-label="{{ t('common.close') }}"><i class="bi bi-x-lg"></i></button></div>
+    <div class="card-body stack">
+      <input type="hidden" name="db" value="{{ state.db }}"><input type="hidden" name="table" value="{{ state.table }}"><input type="hidden" name="next" value="{{ link() }}">
+      <div class="stack" x-ref="fields">
+        {% for c in rows.columns %}
+        {% set kind = c.type | lower %}{% set extra = (c.extra or "") | lower %}
+        {% if not ("generated" in extra and "default_generated" not in extra) %}
+        {% set auto = c.default is not none or c.null or "auto_increment" in extra or "identity" in extra %}
+        <div class="field" x-data="{ mode: '{{ 'default' if auto else 'value' }}' }">
+          <label for="new-{{ loop.index }}"><span class="mono">{{ c.name }}</span> <span class="db-type">{{ c.type }}</span></label>
+          <input type="hidden" name="column" value="{{ c.name }}">
+          <div class="row db-new">
+            {% if auto %}<select class="select" name="mode" x-model="mode" aria-label="{{ t('db.row_mode', name=c.name) }}">
+              <option value="default">{{ t("db.mode_default") }}</option><option value="value">{{ t("db.mode_value") }}</option>{% if c.null %}<option value="null">NULL</option>{% endif %}
+            </select>{% else %}<input type="hidden" name="mode" value="value">{% endif %}
+            {% if "text" in kind or "json" in kind or "blob" in kind %}<textarea class="textarea mono db-value" id="new-{{ loop.index }}" name="value" rows="2" spellcheck="false" :class="mode !== 'value' && 'is-null'" @input="mode = 'value'" @keydown.enter="enterSaves($event)"></textarea>
+            {% else %}<input class="input mono db-value" id="new-{{ loop.index }}" name="value" autocomplete="off" :class="mode !== 'value' && 'is-null'" @input="mode = 'value'">{% endif %}
+          </div>
+        </div>
+        {% endif %}
+        {% endfor %}
+      </div>
+      <div class="row" style="justify-content: flex-end; gap: 8px"><button type="button" class="btn ghost" @click="open = false">{{ t("common.cancel") }}</button>
+        <button class="btn primary"><span class="spin"></span><i class="bi bi-plus-lg"></i> {{ t("db.row_add") }}</button></div>
+    </div>
+  </form>
+</div>

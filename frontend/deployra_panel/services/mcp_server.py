@@ -362,6 +362,9 @@ async def _app_action(panel: Panel, user: dict[str, Any], args: dict[str, Any]) 
         await client.post(_p(f"/api/containers/{cid}/action/{action}", ep))
 
     new_state = "running" if action in ("start", "unpause", "restart") else ("paused" if action == "pause" else "stopped")
+    from . import sleep
+
+    await sleep.container_action(panel, app, action)
     panel.db.update("apps", app["id"], status=new_state)
     return {"app": app["slug"], "action": action, "status": new_state}
 

@@ -51,10 +51,10 @@ class Signed:
     def __init__(self, client: TestClient, secret: bytes):
         self.client, self.secret = client, secret
 
-    def request(self, method, path, json=None):
+    def request(self, method, path, json=None, content=b""):
         import json as jsonlib
 
-        body = jsonlib.dumps(json).encode() if json is not None else b""
+        body = jsonlib.dumps(json).encode() if json is not None else content
         headers = sign(self.secret, method, path, body)
         if json is not None:
             headers["Content-Type"] = "application/json"

@@ -8,6 +8,7 @@ celowo surowy nginx (jak w Nginx Proxy Managerze).
 
 from __future__ import annotations
 
+import html
 from collections.abc import Callable
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from deployra_common import i18n
 from deployra_common.schemas import AccessList, PanelAuth, ProxyState, Site, Stream, Upstream
 
 ROOT = "/etc/nginx/deployra"
+INGRESS_HEADER = "X-Deployra-Ingress"  # dokłada go panel, gdy ruch idzie przez wspólne wejście węzła
 
 SNIPPETS: dict[str, str] = {
     "acme.conf": """# Wyzwania ACME (HTTP-01) — zawsze publiczne, bez list dostępu
@@ -70,9 +72,49 @@ def banned_page() -> str:
     return _cosmic_page("banned", "403", "Deployra · 403 Forbidden")
 
 
-def _cosmic_page(key: str, code: str, foot: str) -> str:
+# Strony hosta aplikacji. Leżą w plikach (`alias`), bo mają skrypty, a w `return` nginx podstawiałby `$` i liczył się limit długości.
+# `X-Deployra-App` mówi skryptowi, że to nadal strona bramki; odpowiedź bez niego dała już aplikacja, więc można ją otworzyć.
+_WAKE_SCRIPT = (
+    "<div class='bar'><i></i></div>"
+    "<noscript><img src='/__deployra/wake' alt='' width='1' height='1'><meta http-equiv='refresh' content='4'></noscript>"
+    "<script>(function(){function ask(){fetch('/__deployra/wake',{method:'POST',cache:'no-store'}).then(function(r){"
+    "if(r.headers.get('X-Deployra-App'))setTimeout(ask,1000);else location.reload()}).catch(function(){setTimeout(ask,2000)})}ask()})()</script>"
+)
+_RETRY_SCRIPT = (
+    "<script>(function(){function ask(){fetch(location.href,{method:'HEAD',cache:'no-store'}).then(function(r){"
+    "if(r.headers.get('X-Deployra-App'))setTimeout(ask,5000);else location.reload()}).catch(function(){setTimeout(ask,5000)})}"
+    "setTimeout(ask,5000)})()</script>"
+)
+PAGES: dict[str, tuple[str, str, tuple[str, ...]]] = {  # nazwa → (kod w stopce, dodatek, nagłówki)
+    "sleep": ("503", _WAKE_SCRIPT, ("Retry-After 5", "X-Deployra-App asleep")),
+    "down": ("503", _RETRY_SCRIPT, ("Retry-After 10", "X-Deployra-App down")),
+    "maintenance": ("503", _RETRY_SCRIPT, ("Retry-After 300", "X-Deployra-App maintenance")),
+    "limited": ("429", "", ("Retry-After 5",)),
+    "country": ("403", "", ()),
+}
+
+
+def page_html(name: str, text: str = "") -> str:
+    code, extra, _ = PAGES[name]
+    return _cosmic_page(name, code, "Deployra · " + code, html.escape(text).replace("\n", "<br>"), extra)
+
+
+def _page_location(name: str, path: str) -> str:
+    headers = "\n".join(f"    add_header {h} always;" for h in ('Cache-Control "no-store"', *PAGES[name][2]))
+    return (
+        f"location = /__deployra/{name}.html {{\n    internal;\n    auth_request off;\n    auth_basic off;\n    allow all;\n"
+        f'    types {{ }}\n    default_type "text/html; charset=utf-8";\n{headers}\n    alias {path};\n}}'
+    )
+
+
+def pages_snippet(root: str = ROOT) -> str:
+    return "\n".join(_page_location(name, f"{root}/snippets/page-{name}.html") for name in PAGES if name != "maintenance") + "\n"
+
+
+def _cosmic_page(key: str, code: str, foot: str, text: str = "", extra: str = "") -> str:
     lang = i18n.default_language()
-    title, text = (i18n.server.raw(f"gw.{key}.{part}", lang).replace('"', "'") for part in ("title", "text"))
+    title, usual = (i18n.server.raw(f"gw.{key}.{part}", lang).replace('"', "'") for part in ("title", "text"))
+    text = text or usual
     return (
         f"<!DOCTYPE html><html lang='{lang}'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{title} · {code}</title>"
@@ -105,7 +147,10 @@ def _cosmic_page(key: str, code: str, foot: str) -> str:
         f"-webkit-background-clip:text;-webkit-text-fill-color:transparent;letter-spacing:-.02em;}}"
         f"p{{color:#94a3b8;font-size:.95rem;line-height:1.5;margin:0 0 20px;}}"
         f".foot{{font-size:.8rem;color:#64748b;border-top:1px solid rgba(255,255,255,0.06);padding-top:16px;margin-top:8px;}}"
-        f"@media (prefers-reduced-motion:reduce){{.stars-1,.stars-2,.orbit-spin{{animation:none;}}}}"
+        + (".bar{height:4px;border-radius:4px;overflow:hidden;background:rgba(255,255,255,.08);margin:0 0 20px}"
+           ".bar i{display:block;height:100%;width:35%;border-radius:4px;background:linear-gradient(90deg,#8b5cf6,#22d3ee);animation:slide 1.6s ease-in-out infinite}"
+           "@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(290%)}}" if "class='bar'" in extra else "")
+        + f"@media (prefers-reduced-motion:reduce){{.stars-1,.stars-2,.orbit-spin,.bar i{{animation:none;}}}}"
         f"</style></head>"
         f"<body>"
         f"<div class='stars-layer stars-1'></div><div class='stars-layer stars-2'></div>"
@@ -124,7 +169,7 @@ def _cosmic_page(key: str, code: str, foot: str) -> str:
         f"<g class='orbit-spin'><circle cx='58' cy='24' r='2.6' fill='#67e8f9'/></g>"
         f"</svg>"
         f"<h1>{title}</h1>"
-        f"<p>{text}</p>"
+        f"<p>{text}</p>{extra}"
         f"<div class='foot'>{foot}</div>"
         f"</div></body></html>"
     )
@@ -267,8 +312,42 @@ def _access_lines(acl: AccessList | None, root: str, auth: PanelAuth | None = No
     return lines
 
 
+def _gate_lines(site: Site) -> list[str]:
+    """Co zatrzymuje żądanie, zanim dojdzie do aplikacji: kraj, przerwa techniczna, limit zapytań. Kody 451 i 521 są tylko
+    wewnętrzne, dzięki nim odmowa listy dostępu (403) nie wygląda jak blokada kraju, a przerwa jak błąd aplikacji."""
+    lines = []
+    guard = site.guard
+    if guard and guard.countries:
+        lines += [f"if ($deployra_geo_{site.id}) {{\n    return 451;\n}}", "error_page 451 =403 /__deployra/country.html;"]
+    if site.maintenance:
+        lines.append("set $deployra_pause 1;")
+        if site.maintenance.ip:
+            lines.append(f'if ($remote_addr = "{site.maintenance.ip}") {{\n    set $deployra_pause 0;\n}}')
+        lines += ["if ($deployra_pause) {\n    return 521;\n}", "error_page 521 =503 /__deployra/maintenance.html;"]
+    if guard and guard.rate:
+        burst = f" burst={guard.burst} nodelay" if guard.burst else ""
+        lines += [f"limit_req zone=deployra_site_{site.id}{burst};", "limit_req_status 429;", "error_page 429 /__deployra/limited.html;"]
+    return lines
+
+
+def _sleep_locations(site: Site, acl_lines: list[str]) -> str:
+    """Uśpiona aplikacja: strona budzenia zamiast proxy. `try_files` działa po liście dostępu (inaczej niż `return`),
+    więc aplikacji za logowaniem nie obudzi nikt obcy."""
+    gate = _gate_lines(site)
+    wake = [*gate, *acl_lines, "try_files /__deployra_none @deployra_noted;"]
+    page = [*gate, *acl_lines, "error_page 503 /__deployra/sleep.html;", "try_files /__deployra_none =503;"]
+    noted = ['add_header Cache-Control "no-store" always;', "add_header X-Deployra-App asleep always;", "return 204;"]
+    return "\n".join(f"location {path} {{\n{_ind(chr(10).join(body))}\n}}"
+                     for path, body in (("= /__deployra/wake", wake), ("@deployra_noted", noted), ("/", page)))  # fmt: skip
+
+
 def _proxy_location(path: str, up: Upstream, site: Site, acl_lines: list[str], advanced: str = "", headers: list[str] = ()) -> str:
-    body = [f"proxy_pass {_upstream_url(up)};", f"include {ROOT}/snippets/proxy.conf;"]
+    body = [f"proxy_pass {_upstream_url(up)};", f"include {ROOT}/snippets/proxy.conf;", *_gate_lines(site)]
+    if "error_page" not in site.advanced + advanced:  # własne strony błędów z pola „nginx” mają pierwszeństwo
+        body.append("error_page 502 504 =503 /__deployra/down.html;")  # 503, bo treść 502 i 504 Cloudflare podmienia na swoją
+        # za wspólnym wejściem węzła 502 daje dopiero nginx węzła; przechwycenie objęłoby też 401 i 429 aplikacji, więc nie z logowaniem i limitem
+        if INGRESS_HEADER in advanced and not any(code in line for line in body + acl_lines for code in ("error_page 401", "error_page 429")):
+            body.append("proxy_intercept_errors on;")
     body.append(f"proxy_set_header X-Forwarded-Proto {'$deployra_xfp' if site.trust_forwarded_proto else '$scheme'};")
     # Upgrade zawsze (mapa daje pusty Connection dla zwykłych żądań) — terminal i SSE panelu działają bez zaznaczania „websockets”
     body += ["proxy_set_header Upgrade $http_upgrade;", "proxy_set_header Connection $connection_upgrade;"]
@@ -297,6 +376,11 @@ def _site_body(site: Site, acl: AccessList | None, root: str, auth: PanelAuth | 
         assert site.upstream is not None
         if site.advanced.strip():
             parts.append(site.advanced.strip())
+        parts.append(f"include {root}/snippets/pages.conf;")
+        if site.maintenance:
+            parts.append(_page_location("maintenance", f"{root}/{maintenance_file(site)}"))
+        if site.asleep:
+            return "\n".join([*parts, _sleep_locations(site, acl_lines)])
         # nagłówek z loginem tylko przy proxy_pass; bez logowania czyścimy go, żeby klient nie mógł go podrobić
         user_header = "$deployra_user" if login and auth is not None else '""'
         proxy_acl = acl_lines + [f"proxy_set_header X-Deployra-User {user_header};"]
@@ -322,12 +406,30 @@ def _site_body(site: Site, acl: AccessList | None, root: str, auth: PanelAuth | 
     return "\n".join(parts)
 
 
+def maintenance_file(site: Site) -> str:
+    return f"http/site-{site.id}-maintenance.html"
+
+
+def _site_zones(site: Site) -> list[str]:
+    """Dyrektywy poziomu http należące do hosta: strefa limitu zapytań i decyzja o kraju."""
+    guard, lines = site.guard, []
+    if site.kind != "proxy" or not guard:
+        return lines
+    if guard.rate:
+        lines.append(f"limit_req_zone $binary_remote_addr zone=deployra_site_{site.id}:5m rate={guard.rate}r/s;")
+    if guard.countries:
+        listed, others = (1, 0) if guard.country_mode == "block" else (0, 1)
+        rows = [f"default {others};", 'LAN 0;', *(f"{code} {listed};" for code in guard.countries)]
+        lines.append(f"map $deployra_country $deployra_geo_{site.id} {{\n{_ind(chr(10).join(rows))}\n}}")
+    return lines
+
+
 def render_site(
     site: Site, acl: AccessList | None, cert_ready: bool, ipv6: bool, root: str = ROOT, auth: PanelAuth | None = None, http3: bool = False
 ) -> str:
     """`http3` = nginx ma moduł HTTP/3; listen quic tylko gdy host ma opcję, certyfikat i moduł są na miejscu."""
     names = " ".join(site.domains)
-    out = [f"# Deployra: {site.kind} #{site.id} — {names}"]
+    out = ["\n".join([f"# Deployra: {site.kind} #{site.id} — {names}", *_site_zones(site)])]
     quic = http3 and site.http3 and cert_ready and site.cert_id is not None
     body = _site_body(site, acl, root, auth)
     http_lines = _listen(80, ipv6) + [f"server_name {names};", _ban_check(root), f"include {root}/snippets/acme.conf;"]
@@ -384,6 +486,17 @@ def render_bans(bans: list[str]) -> str:
     return "\n".join(lines + ["}"]) + "\n"
 
 
+PRIVATE = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10")
+
+
+def render_countries(networks: dict[str, list[str]]) -> str:
+    """Zmienna $deployra_country: kod kraju z listy, `LAN` dla sieci prywatnych (te wchodzą zawsze), inaczej pusta."""
+    lines = ["# Deployra: kraje adresów (tylko te, których używają hosty)", "geo $deployra_country {", '    default "";']
+    lines += [f"    {net} LAN;" for net in PRIVATE]
+    lines += [f"    {net} {code};" for code, nets in networks.items() for net in nets]
+    return "\n".join(lines + ["}"]) + "\n"
+
+
 def render_stream(stream: Stream, ipv6: bool, bans: list[str] = ()) -> str:
     host = f"[{stream.upstream_host}]" if ":" in stream.upstream_host else stream.upstream_host
     out = [f"# Deployra: stream #{stream.id} — :{stream.listen_port} → {host}:{stream.upstream_port}"]
@@ -431,9 +544,11 @@ def render_default(ipv6: bool, page: str, root: str = ROOT, default_upstream: Up
 
 
 def render(
-    state: ProxyState, cert_ready: Callable[[int], bool], ipv6: bool, root: str = ROOT, bans: list[str] = (), http3: bool = False
-) -> dict[str, str]:
-    """Zwraca {ścieżka względna: treść} dla katalogów http/, stream/, access/."""
+    state: ProxyState, cert_ready: Callable[[int], bool], ipv6: bool, root: str = ROOT, bans: list[str] = (), http3: bool = False,
+    networks: Callable[[list[str]], dict[str, list[str]] | None] = lambda codes: None,
+) -> dict[str, str]:  # fmt: skip
+    """Zwraca {ścieżka względna: treść} dla katalogów http/, stream/, access/. `networks` daje sieci krajów; bez nich
+    (baza jeszcze się pobiera) hosty działają bez blokady krajów, bo „tylko z Polski” zamknęłoby stronę dla wszystkich."""
     acls = {acl.id: acl for acl in state.access_lists}
     # serwer domyślny dostaje listen quic (z reuseport) tylko wtedy, gdy któryś host faktycznie ma HTTP/3
     quic = http3 and any(s.enabled and s.http3 and s.cert_id is not None and cert_ready(s.cert_id) for s in state.sites)
@@ -443,9 +558,17 @@ def render(
     }
     if state.default_html:
         files[CUSTOM_FILE] = state.default_html
+    codes = sorted({c for site in state.sites if site.enabled and site.kind == "proxy" and site.guard for c in site.guard.countries})
+    nets = networks(codes) if codes else None
+    if nets is not None:
+        files["http/00-geo.conf"] = render_countries(nets)
     for site in state.sites:
         if not site.enabled:
             continue
+        if nets is None and site.guard and site.guard.countries:
+            site = site.model_copy(update={"guard": site.guard.model_copy(update={"countries": []})})
+        if site.maintenance and site.kind == "proxy":
+            files[maintenance_file(site)] = page_html("maintenance", site.maintenance.text)
         acl = acls.get(site.access_list_id) if site.access_list_id is not None else None
         ready = site.cert_id is not None and cert_ready(site.cert_id)
         files[f"http/site-{site.id}.conf"] = render_site(site, acl, ready, ipv6, root, state.panel_auth, http3=http3)
@@ -461,5 +584,6 @@ def render(
 def write_snippets(nginx_dir: Path) -> None:
     snippets = nginx_dir / "snippets"
     snippets.mkdir(parents=True, exist_ok=True)
-    for name, content in {**SNIPPETS, "banned.conf": banned_snippet()}.items():
+    pages = {f"page-{name}.html": page_html(name) for name in PAGES if name != "maintenance"}
+    for name, content in {**SNIPPETS, "banned.conf": banned_snippet(), "pages.conf": pages_snippet(), **pages}.items():
         (snippets / name).write_text(content, encoding="utf-8")

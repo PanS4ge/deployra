@@ -13,8 +13,9 @@ from typing import Any, Callable
 import psutil
 
 # /proc/meminfo widziany przez kontener Dockera to pamięć jądra — w LXC/VPS-ie kontenerowym (mikr.us, OpenVZ, Proxmox CT)
-# całego fizycznego hosta (np. 128 GB zamiast 2 GB). Prawdziwy widok dają: plik meminfo hosta podmontowany do kontenera
-# (lxcfs), limit cgroup albo MemTotal z `docker info` (dockerd czyta meminfo w przestrzeni LXC).
+# całego fizycznego hosta (np. 128 GB zamiast 2 GB). Prawdziwy widok daje plik meminfo hosta podmontowany do kontenera, ale nie
+# w LXC: lxcfs podaje każdemu pamięć jego własnej grupy, więc węzeł czyta tam swój limit (192 MB) i swoje zużycie. W LXC ile jest
+# RAM-u, mówi MemTotal z `docker info` (dockerd stoi obok kontenerów, bez ich limitów), a zużycie to suma kontenerów.
 MEMINFO_CANDIDATES = ("/host/proc/meminfo",)
 UNLIMITED = 1 << 60
 ASK_WAIT = 2.0  # s — tyle odczyt zasobów czeka na Dockera; dalej bierze poprzednią wartość
@@ -28,6 +29,16 @@ def parse_meminfo(text: str) -> dict[str, int]:
         if parts and parts[0].isdigit():
             out[key.strip()] = int(parts[0]) * (1024 if len(parts) > 1 and parts[1].lower() == "kb" else 1)
     return out
+
+
+def on_lxcfs(path: str, mountinfo: Path = Path("/proc/self/mountinfo")) -> bool:
+    """Czy plik pochodzi z lxcfs, czyli opisuje pamięć tego, kto go czyta, a nie całego serwera."""
+    try:
+        lines = mountinfo.read_text(errors="replace").splitlines()
+    except OSError:
+        return False
+    mounts = (line.partition(" - ") for line in lines)
+    return any(left.split()[4:5] == [path] and right.startswith("fuse.lxcfs") for left, _, right in mounts)
 
 
 def _read_int(path: Path) -> int | None:
@@ -86,7 +97,7 @@ class HostMemory:
                 continue
             available = info.get("MemAvailable", info.get("MemFree", 0) + info.get("Cached", 0) + info.get("Buffers", 0))
             swap_total, swap_free = info.get("SwapTotal", 0), info.get("SwapFree", 0)
-            return {"total": total, "used": max(total - available, 0), "source": "meminfo",
+            return {"total": total, "used": max(total - available, 0), "source": "meminfo", "own": on_lxcfs(path),
                     "swap": round((swap_total - swap_free) / swap_total * 100, 1) if swap_total else 0.0}  # fmt: skip
         return None
 
@@ -123,23 +134,70 @@ class HostMemory:
         """Suma pamięci kontenerów (jak `docker stats`) — co minutę, bo pytanie Dockera kosztuje."""
         return self._ask("used", self.containers_used, 60)
 
+    def _from_docker(self, total: int) -> dict[str, Any]:
+        used = self._containers()
+        return {"total": total, "used": min(used, total) if used is not None else None, "source": "docker", "swap": None}
+
     def read(self) -> dict[str, Any]:
         found = self._from_meminfo()
         if found:
+            own, docker_total = found.pop("own"), self._docker()
+            if docker_total and (own or abs(docker_total - found["total"]) > docker_total * 0.1):
+                return self._from_docker(docker_total)
             return found
         mem = psutil.virtual_memory()
         total, used = mem.total, mem.total - mem.available
-        out: dict[str, Any] = {"total": total, "used": used, "source": "psutil", "swap": psutil.swap_memory().percent}
         docker_total = self._docker()
         if docker_total and docker_total < total * 0.9:  # widok LXC mniejszy niż jądro — psutil pokazuje fizyczny host
-            used_now = self._containers()
-            out.update(total=docker_total, used=min(used_now, docker_total) if used_now is not None else None, source="docker",
-                       swap=None)  # fmt: skip
-            return out
+            return self._from_docker(docker_total)
+        out: dict[str, Any] = {"total": total, "used": used, "source": "psutil", "swap": psutil.swap_memory().percent}
         group = cgroup_memory()
         if group and group[0] < total * 0.9 and not self.in_docker:  # węzeł natywnie w LXC / systemd z limitem
             out.update(total=group[0], used=max(min(group[1], group[0]), 0), source="cgroup")
         return out
+
+
+# interfejsy, przez które nic nie wychodzi z serwera samo z siebie: ich ruch i tak przechodzi przez kartę sieciową
+VIRTUAL_NET = ("lo", "veth", "docker", "br-", "wg", "tun", "tap", "tailscale", "zt", "virbr", "vnet", "fwbr", "fwpr", "fwln", "cni", "flannel", "cali", "dummy", "ifb")
+
+
+def default_interface(proc: Path = Path("/proc/net")) -> str | None:
+    """Interfejs trasy domyślnej (najmniejsza metryka), IPv4 przed IPv6."""
+    found: list[tuple[int, int, str]] = []
+    try:
+        for line in (proc / "route").read_text().splitlines()[1:]:
+            part = line.split()
+            if len(part) >= 8 and part[1] == "00000000" and part[7] == "00000000" and int(part[3], 16) & 1:
+                found.append((0, int(part[6]), part[0]))
+    except (OSError, ValueError):
+        pass
+    try:
+        for line in (proc / "ipv6_route").read_text().splitlines():
+            part = line.split()
+            if len(part) >= 10 and part[0] == "0" * 32 and part[1] == "00" and int(part[8], 16) & 1:
+                found.append((1, int(part[5], 16), part[9]))
+    except (OSError, ValueError):
+        pass
+    real = [item for item in found if not item[2].startswith(VIRTUAL_NET)]  # trasa przez VPN: liczy się karta pod nim
+    return min(real)[2] if real else None
+
+
+def wan_traffic(counters: dict[str, Any], proc: Path = Path("/proc/net"), sys_net: Path = Path("/sys/class/net")) -> dict[str, Any]:
+    """Liczniki łącza, z którego rozlicza dostawca: {wan_if, wan_rx, wan_tx}; puste, gdy nie wiadomo, które to łącze.
+
+    Na moście (Proxmox: vmbr0) liczy się karta, która do niego należy, bo most widzi tylko ruch samego hosta, bez maszyn."""
+    name = default_interface(proc)
+    names = [name] if name else [n for n in counters if not n.startswith(VIRTUAL_NET)]
+    if name:
+        try:
+            ports = sorted(p.name for p in (sys_net / name / "brif").iterdir() if not p.name.startswith(VIRTUAL_NET))
+        except OSError:
+            ports = []
+        names = ports or names
+    names = sorted(n for n in names if n in counters)
+    if not names:
+        return {}
+    return {"wan_if": "+".join(names), "wan_rx": sum(counters[n].bytes_recv for n in names), "wan_tx": sum(counters[n].bytes_sent for n in names)}
 
 
 def format_bytes(size: float) -> str:
@@ -201,6 +259,10 @@ class VitalsSampler:
             net_rx, net_tx = net.bytes_recv, net.bytes_sent
         except Exception:
             net_rx, net_tx = 0, 0
+        try:
+            wan = wan_traffic(psutil.net_io_counters(pernic=True) or {})
+        except Exception:  # noqa: BLE001 — bez tego panel po prostu nie liczy transferu
+            wan = {}
         data = {
             "cpu": psutil.cpu_percent(None),
             "cores": [] if self.lite_mode else psutil.cpu_percent(None, percpu=True),
@@ -214,6 +276,7 @@ class VitalsSampler:
             "net_rx": net_rx,
             "net_tx": net_tx,
             "ts": time.time(),
+            **wan,
             **disk_info,
         }
         with self._lock:

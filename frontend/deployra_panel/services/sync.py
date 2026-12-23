@@ -15,7 +15,7 @@ from deployra_common import pairing, wg
 from deployra_common.client import RemoteError
 
 from ..db import now
-from . import wg_peer
+from . import node_costs, wg_peer
 from ..i18n import lang as i18n_lang
 from ..i18n import t
 
@@ -117,6 +117,11 @@ async def gateway_status(panel: Any) -> dict | None:
 
 
 async def unlink_gateway(panel: Any, gateway_id: int | None = None) -> None:
+    from . import watchdog
+
+    for gw in panel.gateways():
+        if not gateway_id or gw["id"] == gateway_id:
+            await watchdog.release(panel, gw)
     if gateway_id:
         panel.db.execute("DELETE FROM gateway WHERE id = ?", [gateway_id])
         panel._clients.pop(f"gw-{gateway_id}", None)
@@ -201,6 +206,9 @@ async def unlink_edge(panel: Any) -> None:
     row = panel.edge_row()
     if not row:
         return
+    from . import watchdog
+
+    await watchdog.release(panel, row)
     client = panel.hub_client()
     if client and row.get("token_id"):
         await _drop_edge_peer(client, row)
@@ -454,6 +462,7 @@ async def remove_node(panel: Any, node: dict) -> None:
         if (site.get("target") or {}).get("node_id") == node["id"]:
             panel.db.update("sites", site["id"], enabled=0)
     panel.db.delete("nodes", node["id"])
+    node_costs.forget(panel, node["id"])
     panel._clients.pop(f"node-{node['id']}", None)
 
 

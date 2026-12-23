@@ -6,6 +6,7 @@ Węzeł zastępuje atrapa (`FakeNode`), magazyn to katalog lokalny w tmp_path.
 import asyncio
 import json
 import re
+import time
 from datetime import datetime
 
 import pytest
@@ -263,6 +264,80 @@ async def test_restore_reports_failed_exit_code(panel, monkeypatch, tmp_path):
 
     with pytest.raises(ValueError, match="kod 1"):
         await db_backups.restore(panel, sid, name)
+
+
+@pytest.mark.anyio
+async def test_check_restores_the_newest_dump_next_to_the_database(panel, monkeypatch, tmp_path):
+    use_local_storage(panel, tmp_path)
+    node_id = add_node(panel)
+    sid = db_backups.create(panel, node_id, "pg", "0 3 * * *", 7, verify=True)
+    node, answer, alerts_sent = FakeNode(), {}, []
+    monkeypatch.setattr(panel, "node_client", lambda _: node)
+    plain = node.request
+
+    async def request(method, path, **kwargs):
+        response = await plain(method, path, **kwargs)
+        if "restore-test" in path:
+            response._payload = dict(answer)
+        return response
+
+    async def event(panel_, rule, message):
+        alerts_sent.append((rule, message))
+
+    node.request = request
+    monkeypatch.setattr(db_backups.alerts, "event", event)
+
+    async def outcome(name=None, **result):
+        answer.clear()
+        answer.update(result)
+        await db_backups.check(panel, sid, name)
+        return db_backups.get(panel, sid)
+
+    assert (await outcome(exit_code=0))["test_status"] == "skipped" and not alerts_sent  # starszy węzeł nie umie sprawdzać
+    panel.db.update("nodes", node_id, info={"version": "5.2.0"})
+    assert (await outcome(exit_code=0))["test_status"] == "error"  # nie ma jeszcze żadnej kopii
+    alerts_sent.clear()
+    panel.db.update("db_backup_schedules", sid, test_at=None)
+    answer.update(exit_code=0, tables=12, seconds=9)
+    assert await db_backups.run(panel, sid)
+    await db_backups.CHECKING[sid]
+    row = await outcome(exit_code=0, tables=12, seconds=9)
+    assert row["test_status"] == "ok" and "12" in row["test_message"] and not alerts_sent
+    method, path, content = node.calls[-1]
+    assert method == "POST" and path.startswith("/api/containers/pg/action/restore-test") and content == b"GZ"
+    assert (await outcome(exit_code=0, tables=None))["test_status"] == "ok"  # węzeł nie umiał policzyć
+    assert (await outcome(skipped=True, output="mało pamięci"))["test_status"] == "skipped" and not alerts_sent
+    assert (await outcome(exit_code=0, tables=0))["test_status"] == "error" and alerts_sent[-1][0] == "db_backup_failed"
+    assert "syntax" in (await outcome(exit_code=3, output="syntax error"))["test_message"] and len(alerts_sent) == 2
+    assert (await outcome("../../etc/passwd", exit_code=0, tables=1))["test_status"] == "error"
+
+
+@pytest.mark.anyio
+async def test_weekly_check_runs_after_a_dump(panel, monkeypatch, tmp_path):
+    use_local_storage(panel, tmp_path)
+    monkeypatch.setattr(panel, "node_client", lambda _: FakeNode())
+    checked = []
+    monkeypatch.setattr(db_backups, "start_check", lambda panel_, sid, name=None: checked.append(sid))
+    node_id = add_node(panel)
+    on, off = (db_backups.create(panel, node_id, name, "0 3 * * *", 7, verify=flag) for name, flag in (("a", True), ("b", False)))
+    for sid in (on, off):
+        assert await db_backups.run(panel, sid)
+    assert checked == [on]
+    for days, status, again in ((3, "ok", False), (7, "ok", True), (1, "error", True), (0, "error", False)):
+        checked.clear()
+        panel.db.update("db_backup_schedules", on, test_at=time.time() - days * 86400, test_status=status)
+        await db_backups.run(panel, on)
+        assert bool(checked) is again, (days, status)
+
+
+@pytest.mark.anyio
+async def test_restore_asks_for_a_newer_node(panel, tmp_path):
+    use_local_storage(panel, tmp_path)
+    node_id = add_node(panel)
+    panel.db.update("nodes", node_id, info={"version": "5.1.0"})
+    sid = db_backups.create(panel, node_id, "pg", "0 3 * * *", 7)
+    with pytest.raises(ValueError, match="5.2.0"):
+        await db_backups.restore(panel, sid, db_backups.dump_file_name(sid, "20261018-030000", "dump_sql"))
 
 
 @pytest.mark.anyio

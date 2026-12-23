@@ -683,6 +683,9 @@ async def _peer(panel: Any, job: Job, item: dict[str, Any], target: str) -> bool
         container, peer_name = found[0]["id"], found[0]["name"]
     if item["key"] == "panel":
         panel.db.set_setting("update_pending", {"target": target, "job_id": job.id, "started": time.time(), "via": via["name"]})
+        from . import watchdog
+
+        await watchdog.before_restart(panel)
     try:
         await client.post("/api/update/peer", json={"container": container, "version": target})
     except (RemoteError, httpx.HTTPError) as exc:
@@ -749,6 +752,9 @@ async def _log_tail(job: Job, name: str, client: Any) -> None:
 async def _self(panel: Any, job: Job, target: str) -> bool:
     agent = panel.updates
     panel.db.set_setting("update_pending", {"target": target, "job_id": job.id, "started": time.time()})
+    from . import watchdog
+
+    await watchdog.before_restart(panel)
     try:
         agent.request(target)
     except (LookupError, ValueError) as exc:

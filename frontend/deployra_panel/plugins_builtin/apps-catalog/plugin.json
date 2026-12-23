@@ -4,11 +4,11 @@
     "pl": "Katalog aplikacji",
     "en": "App catalog"
   },
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "Deployra",
   "description": {
-    "pl": "Bazy danych jednym kliknięciem w App Store i kreatorze",
-    "en": "One-click databases in the App Store and the wizard"
+    "pl": "Bazy danych i serwery gier jednym kliknięciem w Hangarze i kreatorze",
+    "en": "One-click databases and game servers in the Hangar and the wizard"
   },
   "app_templates": [
     {
@@ -23,7 +23,7 @@
       "image": "postgres:17-alpine",
       "container_port": 5432,
       "env": {
-        "POSTGRES_USER": "deployra",
+        "POSTGRES_USER": "${RANDOM_LOGIN}",
         "POSTGRES_PASSWORD": "${RANDOM}",
         "POSTGRES_DB": "deployra"
       },
@@ -45,7 +45,7 @@
       },
       "env": {
         "MARIADB_DATABASE": "deployra",
-        "MARIADB_USER": "deployra",
+        "MARIADB_USER": "${RANDOM_LOGIN}",
         "MARIADB_PASSWORD": "${RANDOM}",
         "MARIADB_ROOT_PASSWORD": "${RANDOM}"
       },
@@ -67,7 +67,7 @@
       },
       "env": {
         "MYSQL_DATABASE": "deployra",
-        "MYSQL_USER": "deployra",
+        "MYSQL_USER": "${RANDOM_LOGIN}",
         "MYSQL_PASSWORD": "${RANDOM}",
         "MYSQL_ROOT_PASSWORD": "${RANDOM}"
       },
@@ -106,7 +106,7 @@
         "en": "JSON document database. Needs a CPU with AVX"
       },
       "env": {
-        "MONGO_INITDB_ROOT_USERNAME": "deployra",
+        "MONGO_INITDB_ROOT_USERNAME": "${RANDOM_LOGIN}",
         "MONGO_INITDB_ROOT_PASSWORD": "${RANDOM}"
       },
       "volumes": [
@@ -127,15 +127,494 @@
       "expose_service": "minecraft",
       "container_port": 25565,
       "env": {
+        "EULA": "",
         "TYPE": "PAPER",
         "VERSION": "LATEST",
         "MEMORY": "1G",
         "DEPLOYRA_PANEL_URL": "auto",
         "DEPLOYRA_PAIR_CODE": "auto"
       },
-      "compose": "services:\n  minecraft:\n    image: itzg/minecraft-server:latest\n    restart: unless-stopped\n    tty: true\n    stdin_open: true\n    ports:\n      - \"25565:25565\"\n    environment:\n      EULA: \"TRUE\"\n      TYPE: ${TYPE}\n      VERSION: ${VERSION}\n      MEMORY: ${MEMORY}\n      PLUGINS: ${DEPLOYRA_PANEL_URL}/minecraft/download/DeployraBridge.jar\n      DEPLOYRA_PANEL_URL: ${DEPLOYRA_PANEL_URL}\n      DEPLOYRA_PAIR_CODE: ${DEPLOYRA_PAIR_CODE}\n    volumes:\n      - mc-data:/data\nvolumes:\n  mc-data:\n",
+      "compose": "services:\n  minecraft:\n    image: itzg/minecraft-server:latest\n    restart: unless-stopped\n    tty: true\n    stdin_open: true\n    ports:\n      - \"25565:25565\"\n    environment:\n      EULA: ${EULA}\n      TYPE: ${TYPE}\n      VERSION: ${VERSION}\n      MEMORY: ${MEMORY}\n      PLUGINS: ${DEPLOYRA_PANEL_URL}/minecraft/download/DeployraBridge.jar\n      DEPLOYRA_PANEL_URL: ${DEPLOYRA_PANEL_URL}\n      DEPLOYRA_PAIR_CODE: ${DEPLOYRA_PAIR_CODE}\n    volumes:\n      - mc-data:/data\nvolumes:\n  mc-data:\n",
       "memory_mb": 1536,
-      "listed": false
+      "listed": false,
+      "fields": [
+        {
+          "key": "EULA",
+          "label": {
+            "pl": "Akceptuję licencję Minecrafta (EULA)",
+            "en": "I accept the Minecraft license (EULA)"
+          },
+          "consent": "TRUE",
+          "link": "https://www.minecraft.net/eula"
+        }
+      ]
+    },
+    {
+      "id": "terraria",
+      "name": "Terraria",
+      "category": "games",
+      "description": {
+        "pl": "Serwer Terrarii. Świat tworzy się przy pierwszym starcie",
+        "en": "Terraria server. The world is created on first start"
+      },
+      "icon": "tree",
+      "kind": "compose",
+      "expose_service": "terraria",
+      "container_port": 7777,
+      "env": {
+        "WORLD_NAME": "Deployra",
+        "WORLD_SIZE": "2",
+        "PASSWORD": "${RANDOM_SHORT}",
+        "MAX_PLAYERS": "8"
+      },
+      "fields": [
+        {
+          "key": "WORLD_NAME",
+          "label": {
+            "pl": "Nazwa świata",
+            "en": "World name"
+          },
+          "required": true
+        },
+        {
+          "key": "WORLD_SIZE",
+          "label": {
+            "pl": "Wielkość świata",
+            "en": "World size"
+          },
+          "hint": {
+            "pl": "1 = mały, 2 = średni, 3 = duży",
+            "en": "1 = small, 2 = medium, 3 = large"
+          },
+          "required": true
+        },
+        {
+          "key": "PASSWORD",
+          "label": {
+            "pl": "Hasło dla graczy",
+            "en": "Player password"
+          },
+          "hint": {
+            "pl": "Puste = każdy może wejść",
+            "en": "Empty = anyone can join"
+          }
+        },
+        {
+          "key": "MAX_PLAYERS",
+          "label": {
+            "pl": "Liczba graczy",
+            "en": "Player slots"
+          },
+          "required": true
+        }
+      ],
+      "compose": "services:\n  terraria:\n    image: ryshe/terraria:vanilla-latest\n    restart: unless-stopped\n    tty: true\n    stdin_open: true\n    command:\n      - \"-world\"\n      - \"/root/.local/share/Terraria/Worlds/world.wld\"\n      - \"-autocreate\"\n      - \"${WORLD_SIZE}\"\n      - \"-worldname\"\n      - \"${WORLD_NAME}\"\n      - \"-players\"\n      - \"${MAX_PLAYERS}\"\n      - \"-pass\"\n      - \"${PASSWORD}\"\n    ports:\n      - \"7777:7777\"\n    volumes:\n      - terraria-worlds:/root/.local/share/Terraria/Worlds\nvolumes:\n  terraria-worlds:\n",
+      "memory_mb": 1024
+    },
+    {
+      "id": "valheim",
+      "name": "Valheim",
+      "category": "games",
+      "description": {
+        "pl": "Serwer Valheim z kopiami świata. Potrzebuje 4 GB RAM i procesora x86",
+        "en": "Valheim server with world backups. Needs 4 GB of RAM and an x86 CPU"
+      },
+      "icon": "shield",
+      "kind": "compose",
+      "expose_service": "valheim",
+      "container_port": 2456,
+      "env": {
+        "SERVER_NAME": "Deployra",
+        "WORLD_NAME": "Dedicated",
+        "SERVER_PASS": "${RANDOM_SHORT}",
+        "SERVER_PUBLIC": "true"
+      },
+      "fields": [
+        {
+          "key": "SERVER_NAME",
+          "label": {
+            "pl": "Nazwa serwera",
+            "en": "Server name"
+          },
+          "required": true
+        },
+        {
+          "key": "WORLD_NAME",
+          "label": {
+            "pl": "Nazwa świata",
+            "en": "World name"
+          },
+          "required": true
+        },
+        {
+          "key": "SERVER_PASS",
+          "label": {
+            "pl": "Hasło dla graczy",
+            "en": "Player password"
+          },
+          "hint": {
+            "pl": "Najmniej 5 znaków, inaczej gra się nie uruchomi",
+            "en": "At least 5 characters, otherwise the game won't start"
+          },
+          "required": true,
+          "min_length": 5
+        }
+      ],
+      "compose": "services:\n  valheim:\n    image: lloesche/valheim-server:latest\n    restart: unless-stopped\n    stop_grace_period: 2m\n    ports:\n      - \"2456:2456/udp\"\n      - \"2457:2457/udp\"\n    environment:\n      SERVER_NAME: ${SERVER_NAME}\n      WORLD_NAME: ${WORLD_NAME}\n      SERVER_PASS: ${SERVER_PASS}\n      SERVER_PUBLIC: ${SERVER_PUBLIC}\n    volumes:\n      - valheim-config:/config\n      - valheim-server:/opt/valheim\nvolumes:\n  valheim-config:\n  valheim-server:\n",
+      "memory_mb": 4096
+    },
+    {
+      "id": "factorio",
+      "name": "Factorio",
+      "category": "games",
+      "description": {
+        "pl": "Serwer Factorio. Nazwę i hasło ustawisz w pliku config/server-settings.json",
+        "en": "Factorio server. Set its name and password in config/server-settings.json"
+      },
+      "icon": "gear-wide-connected",
+      "kind": "compose",
+      "expose_service": "factorio",
+      "container_port": 34197,
+      "env": {
+        "DLC_SPACE_AGE": "false"
+      },
+      "fields": [
+        {
+          "key": "DLC_SPACE_AGE",
+          "label": {
+            "pl": "Dodatek Space Age",
+            "en": "Space Age expansion"
+          },
+          "hint": {
+            "pl": "true = włączony (muszą go mieć wszyscy gracze), false = wyłączony",
+            "en": "true = on (every player needs it), false = off"
+          },
+          "required": true
+        }
+      ],
+      "compose": "services:\n  factorio:\n    image: factoriotools/factorio:stable\n    restart: unless-stopped\n    stop_grace_period: 2m\n    ports:\n      - \"34197:34197/udp\"\n    environment:\n      DLC_SPACE_AGE: ${DLC_SPACE_AGE}\n    volumes:\n      - factorio-data:/factorio\nvolumes:\n  factorio-data:\n"
+    },
+    {
+      "id": "palworld",
+      "name": "Palworld",
+      "category": "games",
+      "description": {
+        "pl": "Serwer Palworld. Potrzebuje 16 GB RAM, pierwszy start pobiera grę",
+        "en": "Palworld server. Needs 16 GB of RAM, the first start downloads the game"
+      },
+      "icon": "egg",
+      "kind": "compose",
+      "expose_service": "palworld",
+      "container_port": 8211,
+      "env": {
+        "SERVER_NAME": "Deployra",
+        "SERVER_PASSWORD": "${RANDOM_SHORT}",
+        "ADMIN_PASSWORD": "${RANDOM_SHORT}",
+        "PLAYERS": "16"
+      },
+      "fields": [
+        {
+          "key": "SERVER_NAME",
+          "label": {
+            "pl": "Nazwa serwera",
+            "en": "Server name"
+          },
+          "required": true
+        },
+        {
+          "key": "SERVER_PASSWORD",
+          "label": {
+            "pl": "Hasło dla graczy",
+            "en": "Player password"
+          },
+          "hint": {
+            "pl": "Puste = każdy może wejść",
+            "en": "Empty = anyone can join"
+          }
+        },
+        {
+          "key": "ADMIN_PASSWORD",
+          "label": {
+            "pl": "Hasło administratora",
+            "en": "Admin password"
+          },
+          "required": true
+        },
+        {
+          "key": "PLAYERS",
+          "label": {
+            "pl": "Liczba graczy",
+            "en": "Player slots"
+          },
+          "required": true
+        }
+      ],
+      "compose": "services:\n  palworld:\n    image: thijsvanloef/palworld-server-docker:latest\n    restart: unless-stopped\n    stop_grace_period: 30s\n    ports:\n      - \"8211:8211/udp\"\n    environment:\n      PUID: 1000\n      PGID: 1000\n      PORT: 8211\n      COMMUNITY: \"false\"\n      SERVER_NAME: ${SERVER_NAME}\n      SERVER_PASSWORD: ${SERVER_PASSWORD}\n      ADMIN_PASSWORD: ${ADMIN_PASSWORD}\n      PLAYERS: ${PLAYERS}\n    volumes:\n      - palworld-data:/palworld/\nvolumes:\n  palworld-data:\n",
+      "memory_mb": 16384
+    },
+    {
+      "id": "satisfactory",
+      "name": "Satisfactory",
+      "category": "games",
+      "description": {
+        "pl": "Serwer Satisfactory. Potrzebuje 8 GB RAM i procesora x86, pierwszy start pobiera grę",
+        "en": "Satisfactory server. Needs 8 GB of RAM and an x86 CPU, the first start downloads the game"
+      },
+      "icon": "buildings",
+      "kind": "compose",
+      "expose_service": "satisfactory",
+      "container_port": 7777,
+      "env": {
+        "SERVERNAME": "Deployra",
+        "SERVERPASSWORD": "${RANDOM_SHORT}",
+        "SERVERADMINPASSWORD": "${RANDOM_SHORT}",
+        "MAXPLAYERS": "4"
+      },
+      "fields": [
+        {
+          "key": "SERVERNAME",
+          "label": {
+            "pl": "Nazwa serwera",
+            "en": "Server name"
+          },
+          "required": true
+        },
+        {
+          "key": "SERVERPASSWORD",
+          "label": {
+            "pl": "Hasło dla graczy",
+            "en": "Player password"
+          },
+          "hint": {
+            "pl": "Puste = każdy może wejść",
+            "en": "Empty = anyone can join"
+          }
+        },
+        {
+          "key": "SERVERADMINPASSWORD",
+          "label": {
+            "pl": "Hasło administratora",
+            "en": "Admin password"
+          },
+          "required": true
+        },
+        {
+          "key": "MAXPLAYERS",
+          "label": {
+            "pl": "Liczba graczy",
+            "en": "Player slots"
+          },
+          "required": true
+        }
+      ],
+      "compose": "services:\n  satisfactory:\n    image: robtme/satisfactory-server:latest\n    restart: unless-stopped\n    ports:\n      - \"7777:7777/tcp\"\n      - \"7777:7777/udp\"\n      - \"8888:8888/tcp\"\n    environment:\n      PUID: 1000\n      PGID: 1000\n      STEAMBETA: \"false\"\n      SERVERNAME: ${SERVERNAME}\n      SERVERPASSWORD: ${SERVERPASSWORD}\n      SERVERADMINPASSWORD: ${SERVERADMINPASSWORD}\n      MAXPLAYERS: ${MAXPLAYERS}\n    volumes:\n      - satisfactory-config:/config\nvolumes:\n  satisfactory-config:\n",
+      "memory_mb": 8192
+    },
+    {
+      "id": "cs2",
+      "name": "Counter-Strike 2",
+      "category": "games",
+      "description": {
+        "pl": "Serwer CS2. Zajmuje 60 GB dysku, potrzebuje tokenu Steam i procesora x86",
+        "en": "CS2 server. Takes 60 GB of disk, needs a Steam token and an x86 CPU"
+      },
+      "icon": "crosshair",
+      "kind": "compose",
+      "expose_service": "cs2",
+      "container_port": 27015,
+      "env": {
+        "SRCDS_TOKEN": "",
+        "CS2_SERVERNAME": "Deployra",
+        "CS2_PW": "",
+        "CS2_RCONPW": "${RANDOM_SHORT}",
+        "CS2_MAXPLAYERS": "10"
+      },
+      "fields": [
+        {
+          "key": "SRCDS_TOKEN",
+          "label": {
+            "pl": "Token serwera ze Steam",
+            "en": "Steam server token"
+          },
+          "hint": {
+            "pl": "Utwórz go na swoim koncie Steam dla gry 730",
+            "en": "Create it on your Steam account for app 730"
+          },
+          "required": true,
+          "link": "https://steamcommunity.com/dev/managegameservers"
+        },
+        {
+          "key": "CS2_SERVERNAME",
+          "label": {
+            "pl": "Nazwa serwera",
+            "en": "Server name"
+          },
+          "hint": {
+            "pl": "Bez znaku /",
+            "en": "Without the / character"
+          },
+          "required": true
+        },
+        {
+          "key": "CS2_PW",
+          "label": {
+            "pl": "Hasło dla graczy",
+            "en": "Player password"
+          },
+          "hint": {
+            "pl": "Puste = każdy może wejść",
+            "en": "Empty = anyone can join"
+          }
+        },
+        {
+          "key": "CS2_RCONPW",
+          "label": {
+            "pl": "Hasło RCON",
+            "en": "RCON password"
+          },
+          "required": true
+        },
+        {
+          "key": "CS2_MAXPLAYERS",
+          "label": {
+            "pl": "Liczba graczy",
+            "en": "Player slots"
+          },
+          "required": true
+        }
+      ],
+      "compose": "services:\n  cs2:\n    image: joedwards32/cs2:latest\n    restart: unless-stopped\n    tty: true\n    stdin_open: true\n    ports:\n      - \"27015:27015/tcp\"\n      - \"27015:27015/udp\"\n    environment:\n      CS2_PORT: 27015\n      SRCDS_TOKEN: ${SRCDS_TOKEN}\n      CS2_SERVERNAME: ${CS2_SERVERNAME}\n      CS2_PW: ${CS2_PW}\n      CS2_RCONPW: ${CS2_RCONPW}\n      CS2_MAXPLAYERS: ${CS2_MAXPLAYERS}\n    volumes:\n      - cs2-data:/home/steam/cs2-dedicated/\nvolumes:\n  cs2-data:\n",
+      "memory_mb": 2048
+    },
+    {
+      "id": "7dtd",
+      "name": "7 Days to Die",
+      "category": "games",
+      "description": {
+        "pl": "Serwer 7 Days to Die. Nazwę i hasło ustawisz w pliku serverfiles/sdtdserver.xml, potrzebuje procesora x86",
+        "en": "7 Days to Die server. Set its name and password in serverfiles/sdtdserver.xml, needs an x86 CPU"
+      },
+      "icon": "moon-stars",
+      "kind": "compose",
+      "expose_service": "7dtd",
+      "container_port": 26900,
+      "env": {
+        "START_MODE": "1",
+        "VERSION": "stable",
+        "TimeZone": "Europe/Warsaw"
+      },
+      "fields": [],
+      "compose": "services:\n  7dtd:\n    image: vinanrra/7dtd-server:latest\n    restart: unless-stopped\n    ulimits:\n      nofile:\n        soft: 10240\n        hard: 10240\n    ports:\n      - \"26900:26900/tcp\"\n      - \"26900:26900/udp\"\n      - \"26901:26901/udp\"\n      - \"26902:26902/udp\"\n    environment:\n      PUID: 1000\n      PGID: 1000\n      START_MODE: ${START_MODE}\n      VERSION: ${VERSION}\n      TimeZone: ${TimeZone}\n    volumes:\n      - sdtd-saves:/home/sdtdserver/.local/share/7DaysToDie/\n      - sdtd-server:/home/sdtdserver/serverfiles/\n      - sdtd-config:/home/sdtdserver/lgsm/config-lgsm/sdtdserver/\nvolumes:\n  sdtd-saves:\n  sdtd-server:\n  sdtd-config:\n"
+    },
+    {
+      "id": "necesse",
+      "name": "Necesse",
+      "category": "games",
+      "description": {
+        "pl": "Serwer Necesse, zatrzymuje świat, gdy nikt nie gra",
+        "en": "Necesse server, pauses the world when nobody plays"
+      },
+      "icon": "compass",
+      "kind": "compose",
+      "expose_service": "necesse",
+      "container_port": 14159,
+      "env": {
+        "WORLD": "world",
+        "PASSWORD": "${RANDOM_SHORT}",
+        "OWNER": "",
+        "SLOTS": "10"
+      },
+      "fields": [
+        {
+          "key": "WORLD",
+          "label": {
+            "pl": "Nazwa świata",
+            "en": "World name"
+          },
+          "required": true
+        },
+        {
+          "key": "PASSWORD",
+          "label": {
+            "pl": "Hasło dla graczy",
+            "en": "Player password"
+          },
+          "hint": {
+            "pl": "Puste = każdy może wejść",
+            "en": "Empty = anyone can join"
+          }
+        },
+        {
+          "key": "OWNER",
+          "label": {
+            "pl": "Właściciel serwera",
+            "en": "Server owner"
+          },
+          "hint": {
+            "pl": "Nazwa postaci, która dostanie pełne uprawnienia",
+            "en": "Name of the player who gets full permissions"
+          }
+        },
+        {
+          "key": "SLOTS",
+          "label": {
+            "pl": "Liczba graczy",
+            "en": "Player slots"
+          },
+          "required": true
+        }
+      ],
+      "compose": "services:\n  necesse:\n    image: brammys/necesse-server:latest\n    restart: unless-stopped\n    ports:\n      - \"14159:14159/udp\"\n    environment:\n      PAUSE: \"1\"\n      WORLD: ${WORLD}\n      PASSWORD: ${PASSWORD}\n      OWNER: ${OWNER}\n      SLOTS: ${SLOTS}\n    volumes:\n      - necesse-saves:/necesse/saves\nvolumes:\n  necesse-saves:\n"
+    },
+    {
+      "id": "enshrouded",
+      "name": "Enshrouded",
+      "category": "games",
+      "description": {
+        "pl": "Serwer Enshrouded. Potrzebuje 16 GB RAM, 30 GB dysku i procesora x86",
+        "en": "Enshrouded server. Needs 16 GB of RAM, 30 GB of disk and an x86 CPU"
+      },
+      "icon": "cloud-fog2",
+      "kind": "compose",
+      "expose_service": "enshrouded",
+      "container_port": 15637,
+      "env": {
+        "SERVER_NAME": "Deployra",
+        "SERVER_PASSWORD": "${RANDOM_SHORT}",
+        "SERVER_SLOT_COUNT": "16"
+      },
+      "fields": [
+        {
+          "key": "SERVER_NAME",
+          "label": {
+            "pl": "Nazwa serwera",
+            "en": "Server name"
+          },
+          "required": true
+        },
+        {
+          "key": "SERVER_PASSWORD",
+          "label": {
+            "pl": "Hasło dla graczy",
+            "en": "Player password"
+          },
+          "required": true
+        },
+        {
+          "key": "SERVER_SLOT_COUNT",
+          "label": {
+            "pl": "Liczba graczy",
+            "en": "Player slots"
+          },
+          "hint": {
+            "pl": "Od 1 do 16",
+            "en": "From 1 to 16"
+          },
+          "required": true
+        }
+      ],
+      "compose": "services:\n  enshrouded:\n    image: mornedhels/enshrouded-server:latest\n    restart: unless-stopped\n    stop_grace_period: 90s\n    ports:\n      - \"15637:15637/udp\"\n    environment:\n      SERVER_NAME: ${SERVER_NAME}\n      SERVER_SLOT_COUNT: ${SERVER_SLOT_COUNT}\n      SERVER_ROLE_0_NAME: Players\n      SERVER_ROLE_0_PASSWORD: ${SERVER_PASSWORD}\n      SERVER_ROLE_0_CAN_ACCESS_INVENTORIES: \"true\"\n      SERVER_ROLE_0_CAN_EDIT_WORLD: \"true\"\n      SERVER_ROLE_0_CAN_EDIT_BASE: \"true\"\n      SERVER_ROLE_0_CAN_EXTEND_BASE: \"true\"\n      SERVER_ROLE_0_CAN_KICK_BAN: \"false\"\n    volumes:\n      - enshrouded-data:/opt/enshrouded\nvolumes:\n  enshrouded-data:\n",
+      "memory_mb": 16384
     }
   ]
 }

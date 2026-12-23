@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import fnmatch
 import io
+import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.runtimes import KEEP_DIRS, RUNTIMES, Runtime, env_for
 from deployra_common.schemas import AppSpec, VolumeMount
 
-from . import docker_svc, limits, static_sites
+from . import docker_svc, git_build, limits, static_sites
 
 INSTALL_TIMEOUT = 30 * 60
 
@@ -44,6 +46,28 @@ def ensure_files(cfg: Any, job: Job, spec: AppSpec) -> Path:
     if starter:
         job.log(tr("node.runtime.starter", files=", ".join(starter)))
     return path
+
+
+def from_git(ctx: Any, job: Job, spec: AppSpec) -> tuple[Path, str]:
+    """Świeża wersja z repozytorium w katalogu obok: (katalog, commit). Aplikacja dostaje ją dopiero po udanej instalacji zależności,
+    więc zepsuty commit niczego nie wyłącza. `data/` i `.deployra/` pochodzą z repozytorium tylko za pierwszym razem."""
+    cfg, source = ctx.config, spec.source
+    repo, sha = git_build.checkout(job, cfg.builds_dir, cfg.data_dir, spec.slug, source.git_url or "", source.git_branch, source.git_token, source.git_ssh_key)
+    folder = git_build.inside(repo, source.build_context)
+    if not folder.is_dir():
+        raise JobFailed(tr("node.git.no_folder", folder=source.build_context))
+    stage = cfg.sites_dir / f".new-{spec.slug}-{uuid.uuid4().hex[:6]}"
+    shutil.copytree(folder, stage, symlinks=False, ignore=static_sites._bad_links(folder.resolve(), bool(spec.network)))
+    live = app_dir(cfg, spec.slug)
+    live.mkdir(parents=True, exist_ok=True)
+    for name in KEEP_DIRS:
+        if (live / name).is_dir():
+            continue
+        if (stage / name).is_dir():
+            shutil.copytree(stage / name, live / name)
+        else:
+            (live / name).mkdir()
+    return stage, sha
 
 
 def check_required(runtime: Runtime, path: Path) -> None:
@@ -93,13 +117,19 @@ def _mount(cfg: Any, spec: AppSpec, runtime: Runtime) -> VolumeMount:
     return VolumeMount.model_construct(source=str(app_dir(cfg, spec.slug)), target=runtime.mount, read_only=False)
 
 
-def install(ctx: Any, job: Job, spec: AppSpec, client: Any) -> None:
+def install(ctx: Any, job: Job, spec: AppSpec, client: Any, stage: Path | None = None) -> None:
+    """Zależności w jednorazowym kontenerze; ze `stage` instalują się obok, w plikach nowej wersji z Gita."""
     runtime = runtime_of(spec)
     command = (spec.source.install_command or runtime.install).strip()
     if not command:
         return
-    image = runtime.build_image or runtime.run_image()
-    if runtime.build_image:
+    optional = bool(runtime.install_needs)
+    if optional and not spec.source.install_command and not ((stage or app_dir(ctx.config, spec.slug)) / runtime.install_needs).is_file():
+        return
+    # własne polecenie w PHP działa jak dotąd w obrazie aplikacji, a nie w obrazie Composera
+    separate = runtime.build_image if not (optional and spec.source.install_command) else ""
+    image = separate or runtime.run_image()
+    if separate:
         ensure_image(client, job, runtime.build_image, refresh=spec.refresh_image)
     name = f"app-{spec.slug}-install"
     leftover = docker_svc.find_container(client, name)
@@ -108,11 +138,15 @@ def install(ctx: Any, job: Job, spec: AppSpec, client: Any) -> None:
     network = spec.network or ctx.config.docker_network
     docker_svc.ensure_network(client, network)
     mount = _mount(ctx.config, spec, runtime)
+    binds = {mount.source: {"bind": mount.target, "mode": "rw"}}
+    if stage:
+        binds = {str(stage): {"bind": mount.target, "mode": "rw"},
+                 **{str(Path(mount.source) / name): {"bind": f"{mount.target}/{name}", "mode": "rw"} for name in KEEP_DIRS}}  # fmt: skip
     created: list[str] = []
 
     def make(given: dict[str, Any]) -> str:
         host_config = client.api.create_host_config(
-            binds={mount.source: {"bind": mount.target, "mode": "rw"}},
+            binds=binds,
             network_mode=network,
             log_config={"Type": "json-file", "Config": {"max-size": "10m", "max-file": "1"}},
             **(docker_svc.CONFINED if spec.network else {}),
@@ -147,18 +181,24 @@ def install(ctx: Any, job: Job, spec: AppSpec, client: Any) -> None:
         raise JobFailed(tr("node.runtime.install_failed", code=code))
 
 
-def prepare(ctx: Any, job: Job, spec: AppSpec, client: Any) -> str:
-    """Pliki, obraz i zależności — zwraca obraz, z którego wystartuje aplikacja."""
+def prepare(ctx: Any, job: Job, spec: AppSpec, client: Any) -> tuple[str, str | None]:
+    """Pliki, obraz i zależności — zwraca obraz, z którego wystartuje aplikacja, i commit (gdy pliki są z Gita)."""
     runtime = runtime_of(spec)
-    path = ensure_files(ctx.config, job, spec)
-    check_required(runtime, path)
-    if runtime.base:
-        image = ensure_base(client, job, runtime, refresh=spec.refresh_image)
-    else:
-        image = runtime.image
-        ensure_image(client, job, image, refresh=spec.refresh_image)
-    install(ctx, job, spec, client)
-    return image
+    stage, sha = from_git(ctx, job, spec) if spec.source.git_url else (None, None)
+    try:
+        check_required(runtime, stage or ensure_files(ctx.config, job, spec))
+        if runtime.base:
+            image = ensure_base(client, job, runtime, refresh=spec.refresh_image)
+        else:
+            image = runtime.image
+            ensure_image(client, job, image, refresh=spec.refresh_image)
+        install(ctx, job, spec, client, stage)
+        if stage:
+            static_sites.refill(app_dir(ctx.config, spec.slug), stage, KEEP_DIRS)
+    finally:
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
+    return image, sha
 
 
 def container_extras(cfg: Any, spec: AppSpec) -> dict[str, Any]:

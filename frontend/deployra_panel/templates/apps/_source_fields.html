@@ -72,24 +72,7 @@
   <div class="hint small muted">{{ t("apps.compose_port_hint") }}</div>
   {% if upload_field and not guest_wizard %}{% set files_off = "kind !== 'compose'" %}{% include "partials/stack_files.html" %}{% endif %}
 </div>
-<div class="stack" x-show="kind === 'git'" x-data="{ gstatic: {{ 'true' if src and src.git_static_dir else 'false' }} }">
-  <div class="form-grid">
-    <div class="field full"><label>{{ t("apps.repository") }}</label><input class="input mono" name="git_url" value="{{ src.git_url if src and src.git_url else '' }}" placeholder="https://github.com/user/repo.git" :required="kind === 'git'"></div>
-    <div class="field"><label>{{ t("apps.branch") }}</label><input class="input mono" name="git_branch" value="{{ src.git_branch if src else 'main' }}"></div>
-    <div class="field"><label>{{ t("apps.git_token") }}</label><input class="input" name="git_token" type="password" autocomplete="off" placeholder="{{ t('apps.set_leave_empty') if src and src.git_token else t('apps.optional') }}"></div>
-    <div class="field full"><label>{{ t("apps.ssh_key") }}</label><textarea class="textarea" name="git_ssh_key" style="min-height: 60px" placeholder="{{ t('apps.set_leave_empty') if src and src.git_ssh_key else '-----BEGIN OPENSSH PRIVATE KEY-----' }}"></textarea></div>
-  </div>
-  <label class="check"><input type="checkbox" x-model="gstatic"><span class="sw"></span><span>{{ t("apps.git_static") }}</span></label>
-  <div class="form-grid" x-show="!gstatic">
-    <div class="field"><label>Dockerfile</label><input class="input mono" name="dockerfile" value="{{ src.dockerfile if src else 'Dockerfile' }}"></div>
-    <div class="field"><label>{{ t("apps.build_context") }}</label><input class="input mono" name="build_context" value="{{ src.build_context if src else '.' }}"></div>
-    <div class="field"><label>{{ t("apps.app_port") }}</label><input class="input" name="container_port" type="number" min="1" max="65535" value="{{ spec.container_port if spec and spec.container_port else '' }}" placeholder="3000" :disabled="kind !== 'git' || gstatic"></div>
-  </div>
-  <div class="form-grid" x-show="gstatic">
-    <div class="field"><label>{{ t("apps.static_dir") }}</label><input class="input mono" name="git_static_dir" value="{{ src.git_static_dir if src and src.git_static_dir else '' }}" placeholder="{{ t('apps.static_dir_placeholder') }}" :disabled="!gstatic"></div>
-  </div>
-  <div class="hint small muted">{{ t("apps.build_hint") }}</div>
-</div>
+{% include "apps/_git_fields.html" %}
 <div x-show="kind === 'static'" class="stack">
   <div class="callout"><i class="bi bi-file-earmark-zip"></i><div class="small">{{ t("apps.static_hint") }}</div></div>
   {% if upload_field %}<div class="field"><label>{{ t("apps.files_zip") }}</label><input class="input" type="file" name="file" accept=".zip" :disabled="kind !== 'static'"></div>{% endif %}

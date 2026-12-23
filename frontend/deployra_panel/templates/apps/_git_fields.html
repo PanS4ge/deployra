@@ -1,0 +1,75 @@
+{# Źródło „Git”: repozytorium, sposób uruchomienia (Dockerfile / środowisko / strona) i rozpoznawanie. Wymaga w x-data formularza: kind, cport, gmode.
+   W kreatorze konta na węzeł (`guest_wizard`) bez kont Git i rozpoznawania. #}
+{% set rtsrc = src if src and src.runtime else None %}
+{% set accounts = [] if guest_wizard else GIT_ACCOUNTS(panel) %}
+<div class="stack" x-show="kind === 'git'" x-data="gitSource({{ {
+    'account': (app.git or {}).get('account') if app is defined and app else none, 'app': app.id if app is defined and app else none,
+    'url': src.git_url if src and src.git_url else '', 'branch': (src.git_branch if src else '') or 'main', 'dir': (src.build_context if src else '') or '.',
+    'runtime': (src.runtime if rtsrc else 'php'), 'entry': (src.entry or '') if rtsrc else '', 'start': (src.start_command or '') if rtsrc else '',
+    'install': (src.install_command or '') if rtsrc else '', 'sdir': (src.git_static_dir or '') if src else '',
+  } | tojson | forceescape }})">
+  {% if accounts and has(user, P.ALLOW_SETTINGS) %}
+  <div class="form-grid">
+    <div class="field"><label for="git-account">{{ t("git.account") }}</label>
+      <select class="select" id="git-account" name="git_account" x-model="account" @change="loadRepos('')" :disabled="kind !== 'git'">
+        <option value="">{{ t("git.no_account_option") }}</option>
+        {% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+      </select></div>
+    <div class="field" x-show="account" x-cloak style="position: relative" @click.outside="open = false"><label for="git-search">{{ t("git.pick_repo") }}</label>
+      <input class="input" id="git-search" type="search" autocomplete="off" x-model="q" @focus="open = true; if (!repos.length) loadRepos(q)" @input.debounce.300ms="open = true; loadRepos(q)" placeholder="{{ t('git.search_repo') }}">
+      <div class="pick-menu" x-show="open" x-cloak>
+        <div class="small muted" style="padding: 8px 10px" x-show="loading">{{ t("common.loading") }}</div>
+        <div class="small muted" style="padding: 8px 10px" x-show="!loading && !repos.length">{{ t("git.no_repos") }}</div>
+        <template x-for="r in repos" :key="r.name"><button type="button" class="pick-opt" @click="choose(r)"><i class="bi" :class="r.private ? 'bi-lock' : 'bi-git'"></i><span x-text="r.name"></span></button></template>
+      </div></div>
+  </div>
+  {% elif not guest_wizard and has(user, P.ALLOW_SETTINGS) %}
+  <div class="small muted"><i class="bi bi-lightbulb"></i> {{ t("git.connect_hint") }} <a href="/settings/git">{{ t("git.connect") }}</a></div>
+  {% endif %}
+  <div class="form-grid">
+    <div class="field full"><label for="git-url">{{ t("apps.repository") }}</label>
+      <div class="row" style="gap: 8px"><input class="input mono" id="git-url" name="git_url" x-model="url" placeholder="https://github.com/user/repo.git" :required="kind === 'git'" style="flex: 1; min-width: 0">
+        {% if not guest_wizard %}<button type="button" class="btn" @click="inspect()" :disabled="!url || busy"><i class="bi" :class="busy ? 'bi-arrow-repeat spinning' : 'bi-magic'"></i> {{ t("git.inspect") }}</button>{% endif %}</div>
+      <div class="hint" x-show="note" x-cloak x-text="note" :style="bad && 'color: var(--err)'"></div></div>
+    <div class="field"><label for="git-branch">{{ t("apps.branch") }}</label><input class="input mono" id="git-branch" name="git_branch" x-model="branch" list="git-branches">
+      <datalist id="git-branches"><template x-for="b in branches" :key="b"><option :value="b"></option></template></datalist></div>
+    <div class="field" x-show="!account"><label for="git-token">{{ t("apps.git_token") }}</label><input class="input" id="git-token" name="git_token" type="password" autocomplete="off" placeholder="{{ t('apps.set_leave_empty') if src and src.git_token else t('apps.optional') }}"></div>
+  </div>
+  <details x-show="!account" {{ "open" if src and src.git_ssh_key }}>
+    <summary class="small muted" style="cursor: pointer"><i class="bi bi-key"></i> {{ t("apps.ssh_key") }}</summary>
+    <textarea class="textarea" name="git_ssh_key" style="min-height: 60px; margin-top: 8px" placeholder="{{ t('apps.set_leave_empty') if src and src.git_ssh_key else '-----BEGIN OPENSSH PRIVATE KEY-----' }}"></textarea>
+  </details>
+  <div class="field"><label>{{ t("git.how") }}</label>
+    <input type="hidden" name="git_mode" :value="gmode" :disabled="kind !== 'git'">
+    <div class="seg">
+      {% for value, icon in [("dockerfile", "box"), ("runtime", "terminal"), ("static", "file-earmark-code")] %}
+      <label><input type="radio" value="{{ value }}" x-model="gmode" @change="if (gmode === 'runtime') useRuntime(rt)"><span><i class="bi bi-{{ icon }}"></i> {{ t("git.mode_" ~ value) }}</span></label>
+      {% endfor %}
+    </div></div>
+  <div class="form-grid">
+    <div class="field" x-show="gmode === 'dockerfile'"><label for="git-dockerfile">Dockerfile</label><input class="input mono" id="git-dockerfile" name="dockerfile" value="{{ src.dockerfile if src else 'Dockerfile' }}"></div>
+    <div class="field" x-show="gmode === 'runtime'" x-cloak><label for="git-runtime">{{ t("git.runtime") }}</label>
+      <select class="select" id="git-runtime" name="runtime" x-model="rt" @change="useRuntime(rt)" :disabled="kind !== 'git' || gmode !== 'runtime'">
+        {% for r in RUNTIMES() %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}
+      </select></div>
+    <div class="field" x-show="gmode !== 'static'"><label for="git-dir" x-text="gmode === 'runtime' ? {{ t('git.app_dir') | jsonattr }} : {{ t('apps.build_context') | jsonattr }}">{{ t("apps.build_context") }}</label><input class="input mono" id="git-dir" name="build_context" x-model="dir"></div>
+    <div class="field" x-show="gmode !== 'static'"><label for="git-port">{{ t("apps.app_port") }}</label>
+      <input class="input" id="git-port" name="container_port" type="number" min="1" max="65535" x-model="cport" :placeholder="gmode === 'runtime' ? {{ t('apps.no_port') | jsonattr }} : '3000'" :disabled="kind !== 'git' || gmode === 'static'" :required="kind === 'git' && gmode === 'dockerfile'">
+      <div class="hint" x-show="gmode === 'runtime'">{{ t("apps.listen_port_hint_runtime") }}</div></div>
+    <div class="field" x-show="gmode === 'runtime' && (rts[rt] || {}).entry" x-cloak><label for="git-entry">{{ t("apps.entry_file") }}</label>
+      <input class="input mono" id="git-entry" name="entry" x-model="gentry" maxlength="200" :placeholder="(rts[rt] || {}).entry || ''" :disabled="kind !== 'git' || gmode !== 'runtime'"></div>
+    <div class="field" x-show="gmode === 'static'" x-cloak><label for="git-sdir">{{ t("apps.static_dir") }}</label><input class="input mono" id="git-sdir" name="git_static_dir" x-model="sdir" placeholder="{{ t('apps.static_dir_placeholder') }}" :disabled="kind !== 'git' || gmode !== 'static'"></div>
+  </div>
+  <details x-show="gmode === 'runtime'" x-cloak :open="!!(gstart || ginstall)">
+    <summary class="small muted" style="cursor: pointer"><i class="bi bi-terminal"></i> {{ t("apps.commands") }}</summary>
+    <div class="form-grid" style="margin-top: 12px">
+      <div class="field full"><label for="git-start">{{ t("apps.start_command") }}</label><input class="input mono" id="git-start" name="start_command" x-model="gstart" :placeholder="(rts[rt] || {}).start" :disabled="kind !== 'git' || gmode !== 'runtime'"></div>
+      <div class="field full"><label for="git-install">{{ t("apps.install_command") }}</label><input class="input mono" id="git-install" name="install_command" x-model="ginstall" :placeholder="(rts[rt] || {}).install || '—'" :disabled="kind !== 'git' || gmode !== 'runtime'"></div>
+    </div>
+  </details>
+  <div class="hint small muted" x-show="gmode === 'dockerfile'">{{ t("apps.build_hint") }}</div>
+  <div class="hint small muted" x-show="gmode === 'runtime'" x-cloak>{{ t("git.runtime_hint") }}</div>
+  {% if not guest_wizard and not spec %}
+  <label class="check"><input type="checkbox" name="git_auto" value="1" checked :disabled="kind !== 'git'"><span class="sw"></span><span>{{ t("git.auto") }}</span></label>
+  {% endif %}
+</div>

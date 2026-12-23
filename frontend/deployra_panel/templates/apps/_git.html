@@ -1,0 +1,68 @@
+{# Karta „Git” na stronie aplikacji: automatyczne wdrażanie, podgląd pull requestów, webhook. #}
+{% from "_macros.html" import status_badge, copy_pill with context %}
+<div class="card-head compact"><h3><i class="bi bi-git"></i> Git</h3><span class="spacer"></span>
+  {% if main %}<span class="badge violet">PR #{{ app.preview.number }}</span>
+  {% elif conf.auto %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("git.auto_on") }}</span>
+  {% elif conf.auto is none and conf.account is none %}<span class="badge">Webhook</span>
+  {% else %}<span class="badge">{{ t("git.auto_off") }}</span>{% endif %}
+</div>
+<div class="card-body stack">
+  <div class="small"><span class="mono" style="overflow-wrap: anywhere">{{ spec.source.git_url }}</span> <span class="badge"><i class="bi bi-signpost-split"></i> {{ spec.source.git_branch }}</span>{% if conf.sha %} <span class="muted mono" title="{{ conf.sha }}">{{ conf.sha[:8] }}</span>{% endif %}</div>
+  {% if main %}
+  <div class="small">{{ t("git.is_preview") }} <a href="/apps/{{ main.id }}">{{ main.name }}</a>{% if app.preview.url %} · <a href="{{ app.preview.url }}" target="_blank" rel="noopener">{{ app.preview.title or ("PR #" ~ app.preview.number) }} <i class="bi bi-box-arrow-up-right small"></i></a>{% endif %}</div>
+  <div class="small muted">{{ t("git.preview_note") }}</div>
+  {% else %}
+  <form class="stack" hx-post="/apps/{{ app.id }}/git" hx-swap="none" x-data="{ previews: {{ 'true' if conf.previews else 'false' }}, account: '{{ conf.account or '' }}' }">
+    {% if accounts and has(user, P.ALLOW_SETTINGS) %}
+    <div class="field"><label for="git-acc">{{ t("git.account") }}</label>
+      <select class="select" id="git-acc" name="git_account" x-model="account"><option value="">{{ t("git.no_account_option") }}</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
+    {% endif %}
+    <label class="check"><input type="checkbox" name="auto" value="1" {{ "checked" if conf.auto }}><span class="sw"></span><span>{{ t("git.auto") }}</span></label>
+    {% if not app.owner_id %}
+    {% if accounts %}
+    <label class="check" :style="!account && 'opacity: .5'"><input type="checkbox" name="previews" value="1" x-model="previews" :disabled="!account"><span class="sw"></span><span>{{ t("git.previews") }}</span></label>
+    <div class="stack" x-show="previews && account" x-cloak>
+      <div class="small muted">{{ t("git.previews_hint", max=max_previews) }}</div>
+      <div class="field"><label for="git-domain">{{ t("git.preview_domain") }}</label><input class="input mono" id="git-domain" name="domain" value="{{ domain }}" placeholder="example.com">
+        <div class="hint">{{ t("git.preview_domain_hint", slug=app.slug) }}</div></div>
+      <details {{ "open" if env }}><summary class="small muted" style="cursor: pointer"><i class="bi bi-braces"></i> {{ t("git.preview_env") }}</summary>
+        <textarea class="textarea mono" name="env" style="min-height: 80px; margin-top: 8px" spellcheck="false" placeholder="DATABASE_URL=…">{{ env }}</textarea>
+        <div class="hint">{{ t("git.preview_env_hint") }}</div></details>
+    </div>
+    {% elif has(user, P.ALLOW_SETTINGS) %}
+    <div class="small muted"><i class="bi bi-lightbulb"></i> {{ t("git.account_other") if any_accounts else t("git.previews_need_account") }} <a href="/settings/git">{{ t("git.connect") }}</a></div>
+    {% endif %}
+    {% endif %}
+    <div class="row" style="justify-content: flex-end; gap: 8px; flex-wrap: wrap">
+      {% if conf.auto is not none %}<button type="button" class="btn sm ghost" hx-post="/apps/{{ app.id }}/git/check" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-repeat"></i> {{ t("git.check_now") }}</button>{% endif %}
+      <button class="btn sm primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") }}</button>
+    </div>
+  </form>
+  {% if conf.poll_error %}<div class="callout warn small"><i class="bi bi-exclamation-triangle"></i><div>{{ t("git.last_check_failed") }} {{ conf.poll_error }}</div></div>{% endif %}
+  {% if conf.auto or conf.previews %}
+  <div class="small muted">{% if conf.hook_ok_at %}<i class="bi bi-lightning-charge"></i> {{ t("git.hook_works") }} {{ conf.hook_ok_at | ago }}
+    {% elif conf.hook %}<i class="bi bi-hourglass-split"></i> {{ t("git.hook_waiting", minutes=minutes) }}
+    {% else %}<i class="bi bi-clock-history"></i> {{ t("git.polling", minutes=minutes) }}{% if conf.checked_at %} {{ t("git.checked") }} {{ conf.checked_at | ago }}.{% endif %}{% if conf.error %} {{ conf.error }}{% endif %}{% endif %}</div>
+  {% endif %}
+  {% if previews %}
+  <div class="stack" style="gap: 8px">
+    <b class="small">{{ t("git.open_previews") }}</b>
+    {% for p in previews %}
+    <div class="row between" style="gap: 8px; flex-wrap: wrap">
+      <span style="min-width: 0"><a href="/apps/{{ p.id }}">#{{ p.preview.number }} {{ p.preview.title or p.preview.branch }}</a>{% for d in p.domains[:1] %}<br><a class="small mono" style="overflow-wrap: anywhere" href="https://{{ d }}" target="_blank" rel="noopener">{{ d }} <i class="bi bi-box-arrow-up-right"></i></a>{% endfor %}</span>
+      {{ status_badge(p.status) }}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <details {{ "open" if conf.auto is none and conf.account is none }}>
+    <summary class="small muted" style="cursor: pointer"><i class="bi bi-link-45deg"></i> {{ t("git.manual_hook") }}</summary>
+    <div class="stack small" style="margin-top: 10px">
+      <div class="field"><label>Payload URL</label>{{ copy_pill(hook_url) }}</div>
+      <div class="field"><label>Secret</label>{{ copy_pill(hook_secret) }}</div>
+      <div class="dim">{{ t("apps.webhook_hint", branch=spec.source.git_branch) }}</div>
+      <div><button class="btn sm ghost" hx-post="/apps/{{ app.id }}/webhook/rotate" hx-swap="none" hx-confirm="{{ t('apps.rotate_confirm') }}"><i class="bi bi-arrow-repeat"></i> {{ t("apps.rotate") }}</button></div>
+    </div>
+  </details>
+  {% endif %}
+</div>

@@ -11,7 +11,7 @@ from ..deps import current_user
 from ..i18n import t
 from ..services import bank, databases
 from ..web import redirect, render, toast
-from .databases import browser_page, sql_result
+from .databases import browser_page, row_action, sql_result
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
@@ -87,6 +87,11 @@ def delete_connection(conn_id: int, request: Request, panel: Panel = Depends(get
 @router.get("/bank/{key}")
 async def browser(key: str, request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
     return await browser_page(request, panel, await _source(panel, user, key), "/bank", True)
+
+
+@router.post("/bank/{key}/row/{op}")
+async def row(key: str, op: str, request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    return await row_action(request, panel, await _source(panel, user, key), op)
 
 
 @router.post("/bank/{key}/sql")

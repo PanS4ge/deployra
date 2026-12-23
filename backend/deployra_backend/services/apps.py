@@ -320,13 +320,13 @@ def _settle_failed(client: Any, slug: str) -> None:
         client.api.stop(found["Id"])
 
 
-def _prepare_runtime(ctx: Any, job: Job, spec: AppSpec, client: Any) -> str:
+def _prepare_runtime(ctx: Any, job: Job, spec: AppSpec, client: Any) -> tuple[str, str | None]:
     """`runtime.prepare`; gdy instalacja zależności się nie uda, a aplikacja nie ma jeszcze kontenera, zostaje nieuruchomiony
     kontener z jej plikami — bez niego nie dałoby się poprawić np. package.json w przeglądarce plików."""
     try:
         return runtime.prepare(ctx, job, spec, client)
     except JobFailed:
-        if not any(docker_svc.find_container(client, name) for name in (container_name(spec.slug), failed_name(spec.slug))):
+        if not spec.source.git_url and not any(docker_svc.find_container(client, name) for name in (container_name(spec.slug), failed_name(spec.slug))):
             try:
                 box = _container_spec(ctx, spec, runtime.runtime_of(spec).run_image(), None, name=failed_name(spec.slug))
                 docker_svc.run_container(client, box, start=False)
@@ -538,7 +538,8 @@ def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: di
     client = ctx.docker_for(spec.endpoint)
     endpoint = ctx.endpoints.get(spec.endpoint)
     if kind == "runtime":
-        image, extra = _prepare_runtime(ctx, job, spec, client), {"runtime": spec.source.runtime}
+        image, sha = _prepare_runtime(ctx, job, spec, client)
+        extra = {"runtime": spec.source.runtime, "sha": sha}
     elif kind == "image":
         image = docker_svc.pull_image(client, job, spec.source.image)
         extra = {"previous_image": previous.get("image")}
@@ -583,7 +584,8 @@ def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: di
     record = {**base, **extra, "image": image, "host_port": host_port, "container": cid}
     ctx.state.mutate("apps", lambda apps: {**apps, spec.slug: {**apps.get(spec.slug, {}), "handover": record}})
     job.log(tr("node.app.handover_ready", host_port=host_port))
-    return {"host_port": host_port, "upstream_host": base["upstream_host"], "handover": True, "container_port": spec.container_port}
+    return {"host_port": host_port, "upstream_host": base["upstream_host"], "handover": True, "container_port": spec.container_port,
+            "sha": extra.get("sha")}  # fmt: skip
 
 
 def commit_handover(ctx: Any, job: Job, slug: str) -> dict:
@@ -699,11 +701,11 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
 
     if kind == "runtime" and not spec.container_port:  # proces w tle (bot, skrypt) — bez portu i domeny
         ports.release(ctx.state, spec.slug)
-        image = _prepare_runtime(ctx, job, spec, client)
+        image, sha = _prepare_runtime(ctx, job, spec, client)
         cid = replace_container(ctx, job, spec, image, None)
-        return _record(ctx, spec.slug, **base, host_port=None, image=image, runtime=spec.source.runtime, container=cid)
+        return _record(ctx, spec.slug, **base, host_port=None, image=image, runtime=spec.source.runtime, sha=sha, container=cid)
 
-    internal = spec.internal and bool(spec.network)  # bez portu hosta dosięgnie jej tylko własna sieć konta
+    internal = spec.internal  # bez portu hosta dosięgną jej tylko aplikacje z tej samej sieci (konta albo wspólnej)
     if internal:
         spec = spec.model_copy(update={"zero_downtime": False, "host_port": None})
         ports.release(ctx.state, spec.slug)
@@ -729,9 +731,9 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
 
     report: dict = {}
     if kind == "runtime":
-        image = _prepare_runtime(ctx, job, spec, client)
+        image, sha = _prepare_runtime(ctx, job, spec, client)
         cid = replace_container(ctx, job, spec, image, host_port, report)
-        return {**_record(ctx, spec.slug, **base, host_port=host_port, image=image, runtime=spec.source.runtime, container=cid),
+        return {**_record(ctx, spec.slug, **base, host_port=host_port, image=image, runtime=spec.source.runtime, sha=sha, container=cid),
                 **report}
 
     if kind == "image":

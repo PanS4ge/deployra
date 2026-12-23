@@ -92,17 +92,19 @@
   {% endif %}
   {% if editable and "D" in perms %}{% set src = spec.source %}
   <div class="card">
-    <div class="card-head"><h3><i class="bi bi-{{ 'git' if src.kind == 'git' else 'terminal' }}"></i> {{ t("nav.settings") }}</h3></div>
+    <div class="card-head"><h3><i class="bi bi-{{ 'git' if src.git_url else 'terminal' }}"></i> {{ t("nav.settings") }}</h3></div>
     <form class="card-body stack" hx-post="/servers/{{ row.id }}/source" hx-swap="none">
       <div class="form-grid">
-        {% if src.kind == "git" %}
+        {% if src.git_url %}
         <div class="field full"><label>{{ t("apps.repository") }}</label><input class="input mono" name="git_url" value="{{ src.git_url }}" required></div>
         <div class="field"><label>{{ t("apps.branch") }}</label><input class="input mono" name="git_branch" value="{{ src.git_branch }}"></div>
         <div class="field"><label>{{ t("apps.git_token") }}</label><input class="input" name="git_token" type="password" autocomplete="off" placeholder="{{ t('apps.set_leave_empty') if src.git_token else t('apps.optional') }}"></div>
-        {% if src.git_static_dir %}<div class="field"><label>{{ t("apps.static_dir") }}</label><input class="input mono" name="git_static_dir" value="{{ src.git_static_dir }}" required></div>
+        {% if src.kind == "runtime" %}<div class="field"><label>{{ t("git.app_dir") }}</label><input class="input mono" name="build_context" value="{{ src.build_context }}"></div>
+        {% elif src.git_static_dir %}<div class="field"><label>{{ t("apps.static_dir") }}</label><input class="input mono" name="git_static_dir" value="{{ src.git_static_dir }}" required></div>
         {% else %}<div class="field"><label>Dockerfile</label><input class="input mono" name="dockerfile" value="{{ src.dockerfile }}"></div>
         <div class="field"><label>{{ t("apps.build_context") }}</label><input class="input mono" name="build_context" value="{{ src.build_context }}"></div>{% endif %}
-        {% else %}
+        {% endif %}
+        {% if src.kind == "runtime" %}
         {% if runtime and runtime.entry %}<div class="field full"><label>{{ t("apps.entry_file") }}</label><input class="input mono" name="entry" value="{{ src.entry or '' }}" placeholder="{{ runtime.entry }}" maxlength="200"><div class="hint">{{ t("apps.entry_file_hint") }}</div></div>{% endif %}
         <div class="field full"><label>{{ t("apps.start_command") }}</label><input class="input mono" name="start_command" value="{{ src.start_command or '' }}" placeholder="{{ runtime.start if runtime }}"></div>
         <div class="field full"><label>{{ t("apps.install_command") }}</label><input class="input mono" name="install_command" value="{{ src.install_command or '' }}" placeholder="{{ (runtime.install if runtime) or '—' }}"></div>

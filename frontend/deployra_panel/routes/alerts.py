@@ -11,7 +11,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import alerts, notify
+from ..services import alerts, notify, watchdog
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -27,7 +27,7 @@ def page(request: Request, panel: Panel = Depends(get_panel), user: dict = SETTI
         channel["values"] = {f.name: ("" if f.kind == "secret" else config.get(f.name, "")) for f in notify.KINDS[channel["kind"]]["fields"]}
         channel["secrets"] = [f.name for f in notify.KINDS[channel["kind"]]["fields"] if f.kind == "secret" and config.get(f.name)]
     return render(request, "settings/alerts.html", title=t("settings.tab_alerts"), tab="alerts", channels=channels, kinds=notify.KINDS,
-                  rules=alerts.RULES, config=alerts.settings(panel), history=alerts.recent(panel))  # fmt: skip
+                  rules=alerts.RULES, config=alerts.settings(panel), history=alerts.recent(panel), watch=watchdog.view(panel))  # fmt: skip
 
 
 def _values(form) -> dict[str, str]:
@@ -74,6 +74,18 @@ async def test_channel(channel_id: int, panel: Panel = Depends(get_panel), user:
     message = notify.Message(t("notify.test_title"), t("notify.test_text", user=user["email"]), "info")
     error = await notify.send_to_channel(panel, channel_id, message)
     return toast(t("notify.test_failed", error=error), "err", status=502) if error else toast(t("notify.test_sent"))
+
+
+@router.post("/settings/alerts/watchdog")
+async def save_watchdog(request: Request, panel: Panel = Depends(get_panel), user: dict = SETTINGS):
+    await watchdog.save(panel, await request.form())
+    return redirect(request, "/settings/alerts", t("watchdog.saved"))
+
+
+@router.post("/settings/alerts/watchdog/test")
+async def test_watchdog(panel: Panel = Depends(get_panel), user: dict = SETTINGS):
+    errors = await watchdog.test(panel)
+    return toast(t("notify.test_failed", error="; ".join(errors)[:600]), "err", status=502) if errors else toast(t("notify.test_sent"))
 
 
 @router.post("/settings/alerts/rules")

@@ -21,7 +21,7 @@ from ..i18n import catalog, t
 from ..deps import current_user, require
 from ..permissions import GROUPS, LABELS, RISKY, Permission, encode, grantable, has, parse
 from ..security import SESSION_COOKIE
-from ..services import access, bank, cloudflared, db_backups, db_move, dns, guest
+from ..services import access, bank, cloudflared, db_backups, db_move, dns, guest, sleep
 from ..services.persistent_jobs import ARCHIVE_CHOICES
 from ..web import redirect, render, toast
 
@@ -37,6 +37,7 @@ def general(request: Request, panel: Panel = Depends(get_panel), user: dict = De
         request, "settings/general.html", title=t("nav.settings"), tab="general",
         s=panel.db.settings(), db=panel.db.dialect,
         apps=panel.db.all("apps"), sites=panel.db.all("sites"), archive_days=panel.jobs.archive_days(), archive_choices=ARCHIVE_CHOICES,
+        sleep_conf=sleep.config(panel), sleep_scopes=sleep.SCOPES, sleep_minutes=sleep.MINUTES, sleep_label=sleep.label,
     )
 
 
@@ -68,6 +69,8 @@ async def save_general(request: Request, panel: Panel = Depends(get_panel), user
     if days.isdigit() and int(days) in ARCHIVE_CHOICES:
         panel.db.set_setting("jobs_archive_days", int(days))
         panel.jobs.auto_archive()
+    if form.get("sleep_scope"):
+        await sleep.save_config(panel, str(form["sleep_scope"]), sleep.parse_minutes(form.get("sleep_minutes")) or sleep.DEFAULT_MINUTES)
     from ..services import proxy_state
 
     await proxy_state.push(panel)
@@ -147,8 +150,9 @@ def users_page(request: Request, panel: Panel = Depends(get_panel), user: dict =
     request.state.require_2fa = bool(panel.db.setting("require_2fa"))
     if not any(has(user, p) for p in USER_ADMIN):  # bez zarządzania kontami: tylko własne konto (zmiana hasła, imienia)
         rows = [r for r in rows if r["id"] == user["id"]]
+    zones, hidden = guest.known_domains(panel), panel.db.setting("hidden_domains") or []
     return render(request, "settings/users.html", title=t("nav.users"), tab="users", users=rows, labels=LABELS, risky=RISKY,
-                  parse=parse, grantable=grantable, groups=GROUPS, zones=guest.known_domains(panel),
+                  parse=parse, grantable=grantable, groups=GROUPS, zones=zones, hidden=[d for d in zones if d in hidden],
                   nodes=panel.db.fetchall("SELECT id, name, info FROM nodes WHERE status = 'paired' ORDER BY name"))  # fmt: skip
 
 
@@ -230,15 +234,29 @@ async def save_user(request: Request, panel: Panel = Depends(get_panel), user: d
     values["permissions"] = encode(final)
     if password:
         values["password_hash"] = await run_in_threadpool(hash_password, password)
+    if not target or target["id"] != user["id"]:
+        values["must_change_password"] = int(bool(form.get("must_change_password")))
     if target:
         panel.db.update("users", target["id"], **values)
-        if password and target["id"] != user["id"]:
-            panel.sessions.destroy_for_user(target["id"])  # zmiana hasła wylogowuje inne sesje tego konta
+        forced = values.get("must_change_password") and not target.get("must_change_password")
+        if (password or forced) and target["id"] != user["id"]:
+            panel.sessions.destroy_for_user(target["id"])  # zmiana hasła (albo jej wymuszenie) wylogowuje sesje tego konta
         elif password:  # własne hasło: zostaje tylko ta sesja
             panel.sessions.destroy_others(target["id"], user.get("sid"))
     else:
         panel.db.insert("users", undeletable=0, created_at=now(), **values)
     return redirect(request, "/settings/users", t("msg.user_saved"))
+
+
+@router.post("/settings/users/domains")
+def hide_domain(panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_MODIFYING_USERS)), domain: str = Form(""), hide: str = Form("")):
+    """Ukrycie albo przywrócenie domeny na liście w przydziale konta. Bez przeładowania, żeby nie zgubić otwartego formularza."""
+    domain = domain.strip().lower()
+    try:
+        guest.hide_domain(panel, domain, bool(hide))
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+    return toast(t("guest.domain_hidden" if hide else "guest.domain_back", domain=domain))
 
 
 @router.post("/settings/users/{user_id}/2fa/reset")
@@ -347,7 +365,7 @@ def backup_page(request: Request, panel: Panel = Depends(get_panel), user: dict 
     db_schedules = db_backups.schedules(panel)
     running = [s["id"] for s in db_schedules if db_backups.is_running(s["id"])]
     return render(request, "settings/backup.html", title=t("settings.tab_backup"), tab="backup", config=config,
-                  db_schedules=db_schedules, db_running=running)  # fmt: skip
+                  db_schedules=db_schedules, db_running=running, db_checking=[s["id"] for s in db_schedules if db_backups.is_checking(s["id"])])  # fmt: skip
 
 
 @router.post("/settings/backup/storage")

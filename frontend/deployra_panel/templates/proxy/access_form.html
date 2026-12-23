@@ -86,12 +86,12 @@
   {% endif %}
   <form class="card-body row" style="gap: 8px; flex-wrap: wrap; align-items: flex-end; border-top: 1px solid var(--border)"
         hx-post="/proxy/access/{{ acl.id }}/accounts" hx-swap="none"
-        x-data="{ gen() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'; const r = crypto.getRandomValues(new Uint32Array(18)); return Array.from(r, v => a[v % a.length]).join(''); } }">
+        x-data>
     <div class="field" style="flex: 1; min-width: 140px; margin: 0"><label>{{ t("fwd.username") }}</label><input class="input" name="username" required maxlength="64" autocomplete="off"></div>
     <div class="field" style="flex: 1; min-width: 140px; margin: 0"><label>{{ t("common.name") }}</label><input class="input" name="name" maxlength="60"></div>
     <div class="field" style="flex: 1.3; min-width: 200px; margin: 0"><label>{{ t("fwd.password") }}</label>
       <div class="row" style="gap: 6px; flex-wrap: nowrap"><input class="input mono" name="password" x-ref="pw" minlength="8" required autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" style="flex: 1; min-width: 0">
-      <button type="button" class="btn sm ghost" title="{{ t('access.generate') }}" @click="$refs.pw.value = gen()"><i class="bi bi-magic"></i></button></div>
+      <button type="button" class="btn sm ghost" title="{{ t('access.generate') }}" @click="$refs.pw.value = randomPassword()"><i class="bi bi-magic"></i></button></div>
     </div>
     <button class="btn primary"><span class="spin"></span><i class="bi bi-person-plus"></i> {{ t("access.add_account") }}</button>
   </form>

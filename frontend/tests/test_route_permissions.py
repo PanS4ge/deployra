@@ -42,11 +42,12 @@ VIEW_ANY_ACCOUNT = {
     # asystent AI: rozmowa dla każdego pełnego konta, a każde narzędzie sprawdza uprawnienia osoby, która pyta
     ("GET", "/ai/messages"), ("POST", "/ai/chat"), ("POST", "/ai/reset"),
     ("GET", "/session/token"),  # własny token CSRF zalogowanej przeglądarki
+    ("GET", "/login/password"), ("POST", "/login/password"),  # własne hasło zamiast tymczasowego; tylko swoje konto i tylko raz
     # własne konto: bez uprawnień do kont widać i zmienia się tylko siebie (sprawdzane w trasie)
     ("GET", "/settings/users"), ("POST", "/settings/users/save"),
     # bank danych konta: tylko własne połączenia i bazy aplikacji z konsolą (`services/bank.py`)
     ("GET", "/bank"), ("GET", "/bank/discovered"), ("POST", "/bank/connections"), ("POST", "/bank/connections/test"), ("POST", "/bank/connections/{conn_id}"),
-    ("POST", "/bank/connections/{conn_id}/login"), ("POST", "/bank/connections/{conn_id}/delete"), ("GET", "/bank/{key}"), ("POST", "/bank/{key}/sql"),
+    ("POST", "/bank/connections/{conn_id}/login"), ("POST", "/bank/connections/{conn_id}/delete"), ("GET", "/bank/{key}"), ("POST", "/bank/{key}/sql"), ("POST", "/bank/{key}/row/{op}"),
     ("GET", "/account"), ("POST", "/account/password"), ("POST", "/account/2fa/start"), ("POST", "/account/2fa/enable"),
     ("POST", "/account/2fa/backup"), ("POST", "/account/2fa/disable"), ("POST", "/account/sessions/{value}/revoke"),
     ("POST", "/account/sessions/revoke-others"),

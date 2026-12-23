@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from typing import Any
 
 import httpx
@@ -24,7 +25,7 @@ from deployra_common.runtimes import RUNTIMES
 from ..context import Panel, get_panel
 from ..deps import current_user, ws_session
 from ..i18n import t
-from ..services import access, deploy, dns, guest, own_domain, relay, resources
+from ..services import access, deploy, disk_care, dns, guest, own_domain, relay, resources, sleep
 from ..web import redirect, render, templates, toast
 from .jobs import job_sse, line_html
 
@@ -54,6 +55,13 @@ def _need(row: dict[str, Any], perm: str) -> None:
         raise HTTPException(403, t("servers.no_perm", what=t(f"servers.perm.{access.NAMES[perm]}")))
 
 
+def _room(panel: Panel, app: dict[str, Any] | None) -> None:
+    """Pełny limit dysku właściciela zamyka dogrywanie plików (kasowanie dalej działa)."""
+    owner = panel.db.get("users", app["owner_id"]) if app and app.get("owner_id") else None
+    if owner:
+        disk_care.check_room(panel, owner)
+
+
 async def _state(panel: Panel, target: access.Target) -> dict[str, Any] | None:
     try:
         items = await panel.node_client(target.node).get(_p("/api/containers", target.ep))
@@ -77,7 +85,16 @@ async def servers(request: Request, panel: Panel = Depends(get_panel), user: dic
         elif latest:
             row["usage"] = next((c for c in latest.get("containers") or [] if c.get("name") == row["container"]), None)
     return render(request, "servers/list.html", title=t("servers.my_servers"), rows=rows, can_create=guest.can_create(panel, user),
-                  address=guest.address)  # fmt: skip
+                  address=guest.address, disk=disk_care.state(panel, user))  # fmt: skip
+
+
+@router.post("/servers/disk")
+async def measure_disk(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(_with_quota)):
+    """„Przelicz” po skasowaniu plików: nie trzeba czekać na kontrolę co godzinę."""
+    now = disk_care.state(panel, user)
+    if now and time.time() - (now["at"] or 0) > 60:
+        await disk_care.accounts(panel, [user], fresh=True)
+    return redirect(request, "/servers")
 
 
 @router.get("/servers/new")
@@ -218,6 +235,12 @@ async def power(action: str, row: dict = Depends(_grant), panel: Panel = Depends
         raise HTTPException(400, t("servers.bad_action"))
     target = access.target(panel, row)
     client = panel.node_client(target.node)
+    app = panel.db.get("apps", row["app_id"]) if row.get("app_id") else None
+    if app and app["status"] == sleep.ASLEEP and action in ("start", "restart"):
+        sleep.start_wake(panel, app["id"])
+        return toast(t("sleep.waking"), extra={"server-changed": True})
+    if app:
+        await sleep.container_action(panel, app, action)
     if target.stack:  # aplikacja compose — cały stack (zadanie na węźle)
         await client.post(_p(f"/api/stacks/{target.stack}/{'stop' if action == 'kill' else action}", target.ep))
     else:
@@ -295,6 +318,9 @@ async def upload(request: Request, file: UploadFile, row: dict = Depends(_grant)
     app = row["app"]
     if not app or app["kind"] not in ("static", "runtime"):
         raise HTTPException(400, t("msg.upload_static_only"))
+    if deploy.load(panel, app)[0].source.git_url:  # następne wdrożenie i tak wzięłoby pliki z Gita
+        raise HTTPException(400, t("git.files_from_repo"))
+    _room(panel, app)
     from .apps import _publish, _save_upload, start_deploy
 
     try:
@@ -441,4 +467,6 @@ async def server_file_action(request: Request, action: str, row: dict = Depends(
                "mkdir": docker.container_file_mkdir, "rename": docker.container_file_rename}.get(action)  # fmt: skip
     if not handler:
         raise HTTPException(404)
+    if action in ("write", "upload", "mkdir"):
+        _room(panel, row.get("app"))
     return await _with_files(request, row, panel, user, handler, node_id=row["node"]["id"])

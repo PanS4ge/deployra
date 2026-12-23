@@ -263,11 +263,73 @@
     </div>
   </div>
 
+  {% if kind == "proxy" %}
+  {% set g = site.guard or {} %}
+  <div class="card" x-data="{
+      mode: '{{ g.country_mode if g.countries else '' }}', codes: {{ (g.countries or []) | tojson | forceescape }}, all: {{ countries | tojson | forceescape }}, pick: '',
+      name(code) { try { return new Intl.DisplayNames([document.documentElement.lang || 'en'], {type: 'region'}).of(code) } catch { return code } },
+      left() { return this.all.filter(c => !this.codes.includes(c)).map(c => [c, this.name(c)]).sort((a, b) => a[1].localeCompare(b[1])) },
+      add() { if (this.pick && !this.codes.includes(this.pick)) this.codes.push(this.pick); this.pick = '' },
+    }">
+    <div class="card-head"><h3><i class="bi bi-shield-check"></i> {{ t("guard.title") }}</h3></div>
+    <div class="card-body form-grid">
+      <div class="stack">
+        <div class="field"><label for="guard-mode">{{ t("guard.countries") }}</label>
+          <select class="select" id="guard-mode" name="guard_mode" x-model="mode">
+            <option value="">{{ t("guard.mode_none") }}</option>
+            <option value="allow">{{ t("guard.mode_allow") }}</option>
+            <option value="block">{{ t("guard.mode_block") }}</option>
+          </select>
+        </div>
+        <input type="hidden" name="guard_countries" :value="codes.join(',')">
+        <div class="stack" style="gap: 8px" x-show="mode" x-cloak>
+          <select class="select" x-model="pick" @change="add()" aria-label="{{ t('guard.add_country') }}">
+            <option value="">{{ t("guard.add_country") }}</option>
+            <template x-for="c in left()" :key="c[0]"><option :value="c[0]" x-text="c[1]"></option></template>
+          </select>
+          <div class="row" style="gap: 6px; flex-wrap: wrap">
+            <template x-for="c in codes" :key="c"><button type="button" class="badge info" style="cursor: pointer" @click="codes = codes.filter(x => x !== c)" title="{{ t('common.delete') }}"><span x-text="name(c)"></span> <i class="bi bi-x"></i></button></template>
+          </div>
+          <div class="hint">{{ t("guard.countries_hint") }}</div>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="field"><label for="guard-rate">{{ t("guard.rate") }}</label>
+          <input class="input" id="guard-rate" name="guard_rate" type="number" min="1" max="10000" value="{{ g.rate or '' }}" placeholder="{{ t('guard.no_limit') }}">
+          <div class="hint">{{ t("guard.rate_hint") }}</div></div>
+        <div class="field"><label for="guard-burst">{{ t("guard.burst") }}</label>
+          <input class="input" id="guard-burst" name="guard_burst" type="number" min="0" max="100000" value="{{ g.burst if g.burst is defined else 50 }}">
+          <div class="hint">{{ t("guard.burst_hint") }}</div></div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="row" style="justify-content: flex-end">
     <a class="btn ghost" href="/proxy">{{ t("common.cancel") }}</a>
     <button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") }}</button>
   </div>
 </form>
+{% if site.id and kind == "proxy" %}
+<form class="card" style="margin-top: 16px" id="maintenance" hx-post="/proxy/hosts/{{ site.id }}/maintenance{{ '?off=1' if site.maintenance }}" hx-swap="none">
+  <div class="card-head"><h3><i class="bi bi-cone-striped"></i> {{ t("guard.pause") }}</h3><span class="spacer"></span>
+    {% if site.maintenance %}<span class="badge warn">{{ t("guard.pause_active") }}</span>{% endif %}</div>
+  <div class="card-body stack">
+    {% if site.maintenance %}
+    <div class="small">{{ t("guard.pause_now") }}{% if site.maintenance.text %} „{{ site.maintenance.text }}”{% endif %}{% if site.maintenance.ip %} {{ t("guard.pause_except", ip=site.maintenance.ip) }}{% endif %}</div>
+    <div><button class="btn primary"><span class="spin"></span><i class="bi bi-play"></i> {{ t("guard.pause_end") }}</button></div>
+    {% else %}
+    <div class="small muted">{{ t("guard.pause_intro") }}</div>
+    <div class="field"><label for="pause-text">{{ t("guard.pause_text") }}</label>
+      <textarea class="textarea" id="pause-text" name="text" maxlength="500" style="min-height: 60px" placeholder="{{ t('guard.pause_placeholder') }}"></textarea></div>
+    <div class="row between" style="flex-wrap: wrap; gap: 10px">
+      <label class="check"><input type="checkbox" name="skip_me" value="1" checked><span class="sw"></span><span>{{ t("guard.pause_skip_me") }}</span></label>
+      <button class="btn"><span class="spin"></span><i class="bi bi-cone-striped"></i> {{ t("guard.pause_start") }}</button>
+    </div>
+    {% endif %}
+  </div>
+</form>
+{% endif %}
 {% if site.id %}
 <div class="card" style="margin-top: 16px" id="diagnose">
   <div class="card-head">

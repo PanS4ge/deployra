@@ -13,13 +13,16 @@
         {% for s in sources %}
         <tr>
           <td><a class="name" href="/databases/{{ s.key }}?app={{ app.id }}"><i class="bi bi-{{ 'box' if s.kind == 'container' else 'globe2' }}"></i> {{ s.title }}</a>
-            {% if s.extra.detected %} <span class="badge info">{{ t("db.detected") }}</span>{% endif %}</td>
+            {% if s.extra.detected %} <span class="badge info">{{ t("db.detected") }}</span>{% endif %}
+            {% if s.conn %}{% set others = s.conn.apps | rejectattr("id", "equalto", app.id) | map(attribute="name") | list %}{% set me = s.conn.apps | selectattr("id", "equalto", app.id) | first %}
+            {% if others %}<div class="small muted">{{ t("db.shared_with", names=others | join(", ")) }}</div>{% endif %}
+            {% if me and me.problem %}<div class="small" style="color: var(--warn)"><i class="bi bi-exclamation-triangle"></i> {{ me.problem }}</div>{% endif %}{% endif %}</td>
           <td class="mono small">{{ s.address }}{% if s.target.database %} <span class="muted">/ {{ s.target.database }}</span>{% endif %}</td>
           <td>{{ s.node.name }}</td>
           <td><div class="actions">
             <a class="btn sm" href="/databases/{{ s.key }}?app={{ app.id }}"><i class="bi bi-table"></i> {{ t("db.open") }}</a>
-            {% if s.conn and has(user, P.ALLOW_DATABASES_WRITE) %}
-            <button class="btn sm ghost icon danger" hx-post="/databases/connections/{{ s.conn.id }}/delete" hx-vals='{"next": "/apps/{{ app.id }}/database?manage=1"}' hx-swap="none"
+            {% if s.conn and s.conn.container != "app-" ~ app.slug and has(user, P.ALLOW_DATABASES_WRITE) %}
+            <button class="btn sm ghost icon danger" hx-post="/databases/connections/{{ s.conn.id }}/unlink" hx-vals='{"app_id": "{{ app.id }}", "next": "/apps/{{ app.id }}/database?manage=1"}' hx-swap="none"
                     hx-confirm="{{ t('db.unlink_confirm', name=s.title) }}" title="{{ t('db.unlink') }}" aria-label="{{ t('db.unlink') }}"><i class="bi bi-link-45deg"></i></button>
             {% endif %}
           </div></td>
@@ -33,6 +36,20 @@
   {% endif %}
 </div>
 
+{% if choices and has(user, P.ALLOW_DATABASES_WRITE) %}
+<form class="card" x-data="{ conn: '{{ found or choices[0].id }}' }" @submit.prevent="htmx.ajax('POST', '/databases/connections/' + conn + '/link', { source: $el, swap: 'none', values: { app_id: '{{ app.id }}', next: '/apps/{{ app.id }}/database?manage=1' } })">
+  <div class="card-head"><h3><i class="bi bi-bank"></i> {{ t("db.link_bank") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("db.link_bank_found") if found else t("db.link_bank_hint") }}</div>
+    <div class="row" style="gap: 10px; flex-wrap: wrap">
+      <select class="select" x-model="conn" aria-label="{{ t('db.link_bank') }}" style="max-width: 420px">
+        {% for c in choices %}<option value="{{ c.id }}" {{ "selected" if c.id == found }}>{{ c.name }} · {{ c.container or c.host }}{{ " / " ~ c.dbname if c.dbname }}</option>{% endfor %}
+      </select>
+      <button class="btn primary"><span class="spin"></span><i class="bi bi-link-45deg"></i> {{ t("db.link") }}</button>
+    </div>
+  </div>
+</form>
+{% endif %}
 {% if has(user, P.ALLOW_DATABASES_WRITE) %}
 <div class="card" x-data="{ open: {{ 'false' if sources else 'true' }} }">
   <div class="card-head">

@@ -201,7 +201,7 @@ def test_plain_access_list_unchanged_and_redirect_site_protected():
     acl = AccessList(id=7, users=[AccessUser(username="u", htpasswd="$apr1$x$y")])
     site = Site(id=11, domains=["d.example.com"], upstream=UP, access_list_id=7)
     conf = nginx_driver.render_site(site, acl, cert_ready=False, ipv6=False, auth=None)
-    assert "auth_request" not in conf and "__deployra" not in conf and "return 503" not in conf
+    assert "auth_request" not in conf and "__deployra_auth" not in conf and "return 503" not in conf
     # przekierowanie z logowaniem: lokalizacja przekierowania też chroniona, bez nagłówka X-Deployra-User
     red = Site(id=12, kind="redirect", domains=["r.example.com"], redirect={"domain": "new.example.com", "code": 301})
     conf = nginx_driver.render_site(red, AccessList(id=8, deployra_login=True), cert_ready=False, ipv6=False, auth=PanelAuth(**PANEL))
@@ -326,3 +326,48 @@ def test_access_list_v2_login_lives_on_the_app_host():
     assert 'proxy_set_header X-Deployra-Gw "' + "a" * 48 + '";' in conf and "proxy_set_header X-Real-IP $remote_addr;" in conf
     assert "return 302 /__deployra_auth/login?rd=$deployra_rd;" in conf
     assert "deploy.example.com/login" not in conf  # domena panelu nie jest potrzebna
+
+
+# --- strony bramki, uśpienie, przerwa techniczna, kraje i limit zapytań ------------------------------------------
+
+
+def test_dead_app_shows_a_page_instead_of_raw_502():
+    conf = nginx_driver.render_site(Site(id=1, domains=["a.example.com"], upstream=UP), None, cert_ready=False, ipv6=False)
+    assert "error_page 502 504 =503 /__deployra/down.html;" in conf and "snippets/pages.conf;" in conf
+    own = Site(id=1, domains=["a.example.com"], upstream=UP, advanced="error_page 502 /moja.html;")
+    assert "/__deployra/down.html" not in nginx_driver.render_site(own, None, cert_ready=False, ipv6=False)
+    pages = nginx_driver.pages_snippet()
+    assert "alias /etc/nginx/deployra/snippets/page-down.html;" in pages and "page-maintenance" not in pages
+    assert "X-Deployra-App" in nginx_driver.page_html("sleep") and "/__deployra/wake" in nginx_driver.page_html("sleep")
+
+
+def test_sleeping_app_is_woken_only_past_the_access_list():
+    acl = AccessList(id=3, clients=[AccessClient(address="192.168.1.0/24")])
+    site = Site(id=7, domains=["app.example.com"], upstream=UP, asleep=True, access_list_id=3)
+    conf = nginx_driver.render_site(site, acl, cert_ready=False, ipv6=False)
+    assert "proxy_pass" not in conf
+    for start in ("location = /__deployra/wake {", "location / {"):
+        body = conf.split(start)[1].split("\n    }")[0]
+        assert "allow 192.168.1.0/24;" in body and "deny all;" in body and "try_files" in body and "return" not in body
+
+
+def test_maintenance_country_and_rate_limit():
+    site = Site(id=7, domains=["app.example.com"], upstream=UP, maintenance={"text": "Wracamy o <b>18</b>", "ip": "203.0.113.5"},
+                guard={"countries": ["ru", "CN"], "rate": 5, "burst": 30})  # fmt: skip
+    state = ProxyState(sites=[site])
+    files = nginx_driver.render(state, lambda _: False, False, networks=lambda codes: {c: [f"198.51.100.{i}/32"] for i, c in enumerate(codes)})
+    conf = files["http/site-7.conf"]
+    assert "limit_req_zone $binary_remote_addr zone=deployra_site_7:5m rate=5r/s;" in conf.split("server {")[0]
+    assert "map $deployra_country $deployra_geo_7 {\n    default 0;\n    LAN 0;\n    RU 1;\n    CN 1;\n}" in conf
+    assert "limit_req zone=deployra_site_7 burst=30 nodelay;" in conf and "limit_req_status 429;" in conf
+    assert 'if ($remote_addr = "203.0.113.5") {' in conf and "return 521;" in conf and "return 451;" in conf
+    assert "Wracamy o &lt;b&gt;18&lt;/b&gt;" in files["http/site-7-maintenance.html"]
+    assert "198.51.100.0/32 CN;" in files["http/00-geo.conf"] and "192.168.0.0/16 LAN;" in files["http/00-geo.conf"]
+
+
+def test_only_listed_countries_and_missing_database_lets_everyone_in():
+    site = Site(id=7, domains=["app.example.com"], upstream=UP, guard={"country_mode": "allow", "countries": ["PL"]})
+    ready = nginx_driver.render(ProxyState(sites=[site]), lambda _: False, False, networks=lambda codes: {"PL": ["198.51.100.0/24"]})
+    assert "default 1;\n    LAN 0;\n    PL 0;" in ready["http/site-7.conf"]
+    waiting = nginx_driver.render(ProxyState(sites=[site]), lambda _: False, False)
+    assert "http/00-geo.conf" not in waiting and "deployra_geo_7" not in waiting["http/site-7.conf"]

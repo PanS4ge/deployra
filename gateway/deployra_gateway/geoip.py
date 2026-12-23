@@ -78,11 +78,60 @@ class GeoIP:
             self._cache.popitem(last=False)
         return out
 
+    # --- sieci krajów dla nginx (blokada krajów na hoście) ------------------------------------------
+
+    @property
+    def nets_dir(self) -> Path:
+        return self.dir / "nets"
+
+    def _stamp(self) -> str:
+        try:
+            stat = self.path("country").stat()
+        except OSError:
+            return ""
+        return f"{stat.st_mtime_ns}-{stat.st_size}"
+
+    def networks_ready(self) -> bool:
+        try:
+            return bool(self._stamp()) and (self.nets_dir / "stamp").read_text(encoding="utf-8") == self._stamp()
+        except OSError:
+            return False
+
+    def build_networks(self) -> bool:
+        """Rozkłada bazę krajów na pliki `nets/<KOD>.txt`. Trwa kilkanaście sekund, więc robi się raz na wersję bazy, w tle."""
+        stamp, reader = self._stamp(), self._reader("country") if self.enabled else None
+        if reader is None or not stamp:
+            return False
+        nets: dict[str, list[str]] = {}
+        for network, record in reader:
+            code = str(((record or {}).get("country") or {}).get("iso_code") or "") if isinstance(record, dict) else ""
+            if len(code) == 2:
+                nets.setdefault(code, []).append(str(network))
+        self.nets_dir.mkdir(parents=True, exist_ok=True)
+        (self.nets_dir / "stamp").unlink(missing_ok=True)
+        for code, items in nets.items():
+            (self.nets_dir / f"{code}.txt").write_text("\n".join(items), encoding="utf-8")
+        (self.nets_dir / "stamp").write_text(stamp, encoding="utf-8")
+        return True
+
+    def networks(self, codes: list[str]) -> dict[str, list[str]] | None:
+        """Kod kraju → sieci; None, gdy bazy jeszcze nie ma (wtedy host działa bez blokady krajów)."""
+        if not self.nets_dir.joinpath("stamp").is_file():
+            return None
+        out = {}
+        for code in codes:
+            try:
+                out[code] = self.nets_dir.joinpath(f"{code}.txt").read_text(encoding="utf-8").split()
+            except OSError:
+                out[code] = []
+        return out
+
     def status(self) -> dict[str, Any]:
         files = {kind: self.path(kind) for kind in KINDS}
         return {
             "enabled": self.enabled,
             **{kind: path.is_file() for kind, path in files.items()},
+            "networks": self.nets_dir.joinpath("stamp").is_file(),
             "updated": max((path.stat().st_mtime for path in files.values() if path.is_file()), default=None),
         }
 

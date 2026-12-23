@@ -66,12 +66,14 @@ class Message:
     level: str = "info"
     event: str = "test"
     data: dict[str, Any] = field(default_factory=dict)
+    prepared: bool = False  # ułożona na zapas (bramka wyśle ją później), więc bez czasu zdarzenia
 
     def plain(self) -> str:
         return f"{LEVEL_ICONS.get(self.level, '')} {self.title}\n{self.text}".strip()
 
     def payload(self) -> dict[str, Any]:
-        return {"event": self.event, "title": self.title, "text": self.text, "level": self.level, "data": self.data, "ts": time.time()}
+        return {"event": self.event, "title": self.title, "text": self.text, "level": self.level, "data": self.data,
+                "ts": None if self.prepared else time.time()}  # fmt: skip
 
 
 # --- kanały w bazie ----------------------------------------------------------------------------
@@ -153,47 +155,55 @@ def guess_kind(url: str) -> str:
 # --- wysyłka ------------------------------------------------------------------------------------
 
 
-async def send(kind: str, config: dict[str, str], message: Message, client: httpx.AsyncClient) -> None:
-    if config.get("url"):  # adres podany przez użytkownika — bez usług metadanych chmury
-        from .netguard import check_url
-
-        await check_url(config["url"])
+def prepare(kind: str, config: dict[str, str], message: Message) -> dict[str, Any]:
+    """Gotowe żądanie POST kanału: {url, headers, content}. Tak samo wysyła je panel i bramka, gdy panel padnie (services/watchdog.py)."""
+    headers: dict[str, str] = {}
+    body: dict[str, Any] = {}
     if kind == "webhook":
-        body = json.dumps(message.payload(), ensure_ascii=False).encode()
-        headers = {"Content-Type": "application/json", "User-Agent": "Deployra"}
+        url, headers, body = config["url"], {"User-Agent": "Deployra"}, {"content": json.dumps(message.payload(), ensure_ascii=False).encode()}
+        headers["Content-Type"] = "application/json"
         if config.get("secret"):
-            headers["X-Deployra-Signature"] = "sha256=" + hmac.new(config["secret"].encode(), body, hashlib.sha256).hexdigest()
-        response = await client.post(config["url"], content=body, headers=headers)
+            headers["X-Deployra-Signature"] = "sha256=" + hmac.new(config["secret"].encode(), body["content"], hashlib.sha256).hexdigest()
     elif kind == "discord":
         embed = {"title": message.title[:256], "description": message.text[:4000], "color": LEVEL_COLORS.get(message.level, 0x8B5CF6)}
-        response = await client.post(config["url"], json={"username": "Deployra", "embeds": [embed]})
+        url, body = config["url"], {"json": {"username": "Deployra", "embeds": [embed]}}
     elif kind == "slack":
-        response = await client.post(config["url"], json={"text": f"*{message.title}*\n{message.text}"})
+        url, body = config["url"], {"json": {"text": f"*{message.title}*\n{message.text}"}}
     elif kind == "telegram":
         text = f"<b>{html.escape(message.title)}</b>\n{html.escape(message.text)}"
-        response = await client.post(f"https://api.telegram.org/bot{config['token']}/sendMessage",
-                                     json={"chat_id": config["chat_id"], "text": text, "parse_mode": "HTML"})  # fmt: skip
+        url = f"https://api.telegram.org/bot{config['token']}/sendMessage"
+        body = {"json": {"chat_id": config["chat_id"], "text": text, "parse_mode": "HTML"}}
     elif kind == "ntfy":
         # publikacja JSON-em na adres serwera — nagłówki HTTP nie zniosą polskich znaków w tytule
         parts = urlsplit(config["url"])
         base, _, topic = parts.path.rstrip("/").rpartition("/")
         headers = {"Authorization": f"Bearer {config['token']}"} if config.get("token") else {}
         tags = {"ok": ["white_check_mark"], "warn": ["warning"], "err": ["rotating_light"]}.get(message.level, ["information_source"])
-        body = {"topic": topic, "title": message.title, "message": message.text, "priority": 4 if message.level == "err" else 3, "tags": tags}
-        response = await client.post(f"{parts.scheme}://{parts.netloc}{base}/", json=body, headers=headers)
+        url = f"{parts.scheme}://{parts.netloc}{base}/"
+        body = {"json": {"topic": topic, "title": message.title, "message": message.text, "priority": 4 if message.level == "err" else 3, "tags": tags}}
     elif kind == "gotify":
-        response = await client.post(config["url"].rstrip("/") + "/message", headers={"X-Gotify-Key": config["token"]},
-                                     json={"title": message.title, "message": message.text, "priority": 8 if message.level == "err" else 5})  # fmt: skip
+        url, headers = config["url"].rstrip("/") + "/message", {"X-Gotify-Key": config["token"]}
+        body = {"json": {"title": message.title, "message": message.text, "priority": 8 if message.level == "err" else 5}}
     elif kind == "pushover":
-        response = await client.post("https://api.pushover.net/1/messages.json", data={
-            "token": config["token"], "user": config["user"], "title": message.title[:250], "message": message.text[:1000],
-            "priority": 1 if message.level == "err" else 0,
-        })  # fmt: skip
-    elif kind == "email":
-        await asyncio.to_thread(_send_mail, config, message)
-        return
+        url = "https://api.pushover.net/1/messages.json"
+        body = {"data": {"token": config["token"], "user": config["user"], "title": message.title[:250], "message": message.text[:1000],
+                         "priority": 1 if message.level == "err" else 0}}  # fmt: skip
     else:
         raise ValueError(t("notify.bad_kind"))
+    request = httpx.Request("POST", url, headers=headers, **body)
+    return {"url": url, "headers": {"Content-Type": request.headers["Content-Type"], **headers}, "content": request.content}
+
+
+async def send(kind: str, config: dict[str, str], message: Message, client: httpx.AsyncClient) -> None:
+    if config.get("url"):  # adres podany przez użytkownika — bez usług metadanych chmury
+        from .netguard import check_url
+
+        await check_url(config["url"])
+    if kind == "email":
+        await asyncio.to_thread(_send_mail, config, message)
+        return
+    request = prepare(kind, config, message)
+    response = await client.post(request["url"], content=request["content"], headers=request["headers"])
     if response.status_code >= 400:
         raise RuntimeError(f"HTTP {response.status_code} {response.reason_phrase}".strip())  # bez treści: nie czytamy cudzych odpowiedzi
 
