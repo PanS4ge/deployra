@@ -1,4 +1,6 @@
 import hashlib
+import json
+import os
 import tarfile
 
 import pytest
@@ -9,7 +11,7 @@ from deployra_backend.app import create_app
 from deployra_backend.config import Config
 from deployra_backend.context import Context
 from deployra_backend.fake_docker import FakeDocker
-from deployra_backend.services import transfer
+from deployra_backend.services import compose, transfer
 from deployra_common.hmac_auth import sign
 
 
@@ -172,3 +174,43 @@ def test_refreshed_copy_replaces_files_without_leaving_backups(ctx, monkeypatch)
     monkeypatch.undo()
     transfer.import_bundle(ctx, job, "www", bundle("4"))
     assert len(list(root.parent.glob(".bak-www-*"))) == 1  # zwykłe przenosiny dalej odkładają poprzednie pliki
+
+
+@pytest.mark.parametrize("clone", [False, True])
+@pytest.mark.parametrize(("part", "kind"), [("files", "runtime"), ("stack", "compose")])
+def test_moved_files_keep_owner_and_permissions(ctx, monkeypatch, part, kind, clone):
+    """PostgreSQL (uid 999) w folderze stacka po przenosinach ma swoje pliki, a nie pliki roota."""
+    seen = {}
+
+    def chown(self, member, path, numeric_owner):  # prawdziwa zmiana właściciela wymaga roota i Linuksa
+        seen[member.name] = (member.uid, member.gid, member.uname, member.mode)
+
+    monkeypatch.setattr(tarfile.TarFile, "chown", chown)
+    job = type("J", (), {"log": lambda self, text: None})()
+    inner = ctx.config.srv_dir / "bundle"
+    inner.mkdir(parents=True)
+    with tarfile.open(inner / f"{part}.tar.gz", "w:gz") as tar:
+        for name, folder, mode, uid in ((".", True, 0o755, 0), ("./pgdata", True, 0o700, 999), ("./pgdata/PG_VERSION", False, 0o600, 999),
+                                        ("./shared", True, 0o2775, 33), ("./shared/a.txt", False, 0o664, 33), ("./run", False, 0o6755, 0)):  # fmt: skip
+            info = tarfile.TarInfo(name)
+            info.type, info.mode, info.uid, info.gid, info.uname = tarfile.DIRTYPE if folder else tarfile.REGTYPE, mode, uid, uid, "obcy"
+            tar.addfile(info)
+    (inner / "manifest.json").write_text(json.dumps({"slug": "db", "kind": kind, part: True}), encoding="utf-8")
+    tid = transfer.new_id()
+    transfer.transfer_dir(ctx.config).mkdir(parents=True, exist_ok=True)
+    with tarfile.open(transfer.bundle_path(ctx.config, tid), "w") as tar:
+        tar.add(inner, arcname=".")
+    slug = "db-2" if clone else "db"
+    if clone:
+        transfer.import_copy(ctx, job, slug, tid, "db", {})
+    else:
+        transfer.import_bundle(ctx, job, slug, tid)
+
+    owned = {name.removeprefix("./"): what for name, what in seen.items()}
+    assert owned["pgdata"] == (999, 999, None, 0o700) and owned["pgdata/PG_VERSION"] == (999, 999, None, 0o600)
+    assert owned["shared"] == (33, 33, None, 0o2775) and owned["shared/a.txt"] == (33, 33, None, 0o664)  # nazwa z innego serwera nic tu nie znaczy
+    assert owned["run"] == (0, 0, None, 0o755)  # bez setuid i setgid
+    root = ctx.config.sites_dir / slug if part == "files" else compose.stacks_root(ctx.config.stacks_dir, "local") / slug
+    assert (root / "pgdata" / "PG_VERSION").is_file()
+    if os.name == "posix":
+        assert (root / "pgdata").stat().st_mode & 0o7777 == 0o700 and (root / "shared" / "a.txt").stat().st_mode & 0o7777 == 0o664

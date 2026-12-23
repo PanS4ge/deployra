@@ -77,15 +77,23 @@ def _tar_dir(source: Path, target: Path, skip: tuple[str, ...] = ()) -> None:
         tar.add(source, arcname=".", filter=keep)
 
 
-def _keep_owner(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
-    """Filtr „data”, ale z właścicielem plików: aplikacja działająca jako np. uid 1000 ma móc pisać w swojej kopii."""
+def _app_data(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+    """Filtr „data”, ale z właścicielem i uprawnieniami: aplikacja działająca jako np. uid 1000 ma dalej móc pisać w swoich
+    plikach, a PostgreSQL nie ruszy, gdy jego folder nie ma `0700`. Setuid znika, setgid zostaje tylko na folderach."""
     safe = tarfile.data_filter(member, path)
-    return safe.replace(uid=member.uid, gid=member.gid, deep=False)
+    return safe.replace(uid=member.uid, gid=member.gid, mode=member.mode & (0o3777 if member.isdir() else 0o1777), deep=False)
 
 
-def _untar(archive: Path, target: Path, owner: bool = False) -> None:
+def _untar(archive: Path, target: Path) -> None:
+    """Paczka z drugiego węzła: manifest i archiwa, które czyta tylko sam węzeł."""
     with tarfile.open(archive) as tar:
-        tar.extractall(target, filter=_keep_owner if owner else "data")
+        tar.extractall(target, filter="data")
+
+
+def _untar_app(archive: Path, target: Path) -> None:
+    """Folder aplikacji albo stacka z paczki."""
+    with tarfile.open(archive) as tar:
+        tar.extractall(target, filter=_app_data)
 
 
 def _set_aside(path: Path, job: Job, quiet: bool = False) -> Path | None:
@@ -233,11 +241,11 @@ def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str, replace: bool
             job.log(tr("node.transfer.unpacking_files"))
             site = static_sites.site_dir(cfg.sites_dir, slug)
             make_room(site)
-            _untar(work / "files.tar.gz", site)
+            _untar_app(work / "files.tar.gz", site)
         if manifest.get("stack"):
             stack = compose.stacks_root(cfg.stacks_dir, "local") / slug
             make_room(stack)
-            _untar(work / "stack.tar.gz", stack)
+            _untar_app(work / "stack.tar.gz", stack)
         client = ctx.docker
         for volume in manifest.get("volumes") or []:
             name = volume["name"]
@@ -298,7 +306,7 @@ def import_copy(ctx: Any, job: Job, slug: str, transfer_id: str, source: str, na
                 _set_aside(folder, job)
                 folder.mkdir(parents=True)
                 folders.append(folder)
-                _untar(work / f"{part}.tar.gz", folder, owner=True)
+                _untar_app(work / f"{part}.tar.gz", folder)
                 (folder / _PAIRED).unlink(missing_ok=True)
                 if part == "stack" and not (folder / compose.OVERRIDE_FILE).exists():  # znak, że folder należy do aplikacji
                     (folder / compose.OVERRIDE_FILE).write_text("services: {}\n", encoding="utf-8")
