@@ -1222,7 +1222,8 @@
     "map": "Map",
     "security": "Vulnerabilities",
     "databases": "Databases",
-    "marketplace": "Hangar"
+    "marketplace": "Hangar",
+    "share": "File sharing"
   },
   "marketplace": {
     "title": "Hangar",
@@ -3111,7 +3112,8 @@
       "ssh_open": "WebSSH: start",
       "ssh_close": "WebSSH: end",
       "terminal": "container terminal",
-      "access_login": "access list: sign-in"
+      "access_login": "access list: sign-in",
+      "file_download": "shared file download"
     }
   },
   "vbackup": {
@@ -4502,6 +4504,73 @@
       "no_stop": "You don't have permission to stop the original",
       "disk": "Not enough space on node {node}: {free} free, about {need} needed",
       "panel_disk": "Not enough space on the panel's disk, which the copy goes through"
+    }
+  },
+  "share": {
+    "title": "File sharing",
+    "new": "New file link",
+    "pick": "Choose a file or drop it here",
+    "domain": "Link domain",
+    "panel_address": "panel address",
+    "other_domain": "Another domain…",
+    "other_domain_hint": "Deployra sets it up on the gateway and issues the certificate. Without Cloudflare in the settings, point its DNS to the gateway yourself.",
+    "domain_example": "e.g. files.example.com",
+    "node": "Node that stores the file",
+    "how_long": "Valid for",
+    "hours": "{n} h",
+    "day": "1 day",
+    "days": "{n} days",
+    "until_deleted": "until I delete it",
+    "max": "Download limit",
+    "unlimited": "no limit",
+    "password": "Download password",
+    "no_password": "no password",
+    "random": "Generate",
+    "create": "Upload and create link",
+    "sending": "Uploading, keep this page open.",
+    "ready": "The link to {name} is ready",
+    "copy": "Copy link",
+    "password_apart": "Send it separately, the link does not contain it.",
+    "no_nodes": "Add a node to store the files first",
+    "list": "Shared files",
+    "empty": "There are no links yet",
+    "file": "File",
+    "link": "Link",
+    "downloads": "Downloads",
+    "expires": "Expires",
+    "never": "never",
+    "state_uploading": "uploading",
+    "state_expired": "expired",
+    "state_used": "download limit reached",
+    "state_closed": "waiting to be removed from the node",
+    "gone_at": "The file will be removed at {when}",
+    "delete_confirm": "Delete the link and the file {name}? This cannot be undone.",
+    "created": "Link ready.",
+    "cert_soon": "The certificate for {domain} is being issued, so the link will work in a moment.",
+    "deleted": "Link and file deleted",
+    "deleted_later": "The link no longer works. The node is not responding, so the file will be removed from it later.",
+    "err": {
+      "domain": "the domain {domain} cannot be used here",
+      "wildcard": "enter a specific domain, without an asterisk",
+      "no_gateway": "A separate domain needs a connected gateway",
+      "limit": "the download limit is a number from 1 to 1000000",
+      "time": "choose how long the link should work",
+      "password": "the password must have {min} to 128 characters",
+      "empty": "choose a file that is not empty",
+      "old_node": "Node {node} cannot store files yet. Update it to version {version}.",
+      "finished": "this upload is already finished",
+      "changed": "the file did not arrive in full or changed on the way, upload it again",
+      "gone": "This link no longer exists"
+    },
+    "pub": {
+      "gone": "This link no longer works",
+      "gone_text": "It has expired, reached its download limit, or the address is incomplete. Ask for a new link.",
+      "password": "Password",
+      "download": "Download",
+      "started": "The download will start shortly. If it does not, use the button.",
+      "bad_password": "Wrong password",
+      "too_many": "Too many attempts. Try again in an hour.",
+      "node_silent": "The server with the file is not responding right now. Try again in a few minutes."
     }
   }
 }

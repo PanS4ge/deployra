@@ -52,6 +52,7 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Zapasowy węzeł** | zatrzymana kopia aplikacji czeka na drugim serwerze; gdy główny przestaje odpowiadać, domena sama przełącza się na nią, a potem wraca. Dla aplikacji bez wolumenów i bez compose |
 | **Bank danych** | bazy MySQL/MariaDB, PostgreSQL i MongoDB w jednym miejscu: z pakietu hostingu, z aplikacji i zakładane jednym kliknięciem z losowym loginem. Podgląd tabel, edycja wierszy, jedna baza dla kilku aplikacji. Każde konto widzi tylko swoje, administrator wszystkie |
 | **Powiadomienia na telefon** | alerty jako zwykłe powiadomienia przeglądarki, także gdy panel jest zamknięty, bez dodatkowej aplikacji i konta |
+| **Udostępnianie plików** | wrzucasz plik i dostajesz link do pobrania na wybranej domenie: z hasłem, limitem pobrań i datą końca. Plik leży na wybranym węźle i sam znika |
 | **API** | `/api/v1` z tokenami, które robią tylko to, co zaznaczysz (podgląd, wdrażanie, start i stop, logi) i tylko na wybranych aplikacjach, z gotowym przykładem dla GitHub Actions |
 | **Kopie zapasowe** | stan panelu i **bazy danych aplikacji** (PostgreSQL, MySQL/MariaDB, MongoDB) według harmonogramu na S3/R2/MinIO, SFTP, FTP albo dysk — z retencją, pobieraniem, przywracaniem i **testem kopii bazy** w tymczasowym kontenerze |
 | **Porządek na dysku** | węzeł sam usuwa stary cache budowania i nieużywane obrazy, które da się pobrać ponownie; wolumeny, kontenery i poprzednia wersja aplikacji zostają. Konta znajomych mogą mieć limit dysku |
@@ -419,6 +420,19 @@ Skąd biorą się bazy:
 Hasła połączeń są zaszyfrowane kluczem panelu. Uprawnienia: **Przeglądanie baz danych** (podgląd) i **Zapytania SQL i połączenia
 z bazami** (konsola, edycja danych, dodawanie i edycja połączeń). PostgreSQL, MongoDB i edycja danych wymagają węzła 5.2.0 lub
 nowszego.
+
+## Udostępnianie plików
+
+**Narzędzia → Udostępnianie**: wybierasz plik i dostajesz link. Kto na niego wejdzie, ten od razu pobiera plik, bez konta w panelu.
+
+- **Domena**: adres panelu, domena, która już jest w proxy (link ma wtedy postać `domena/_dl/…`, a strona działa dalej jak działała),
+  albo nowa domena tylko na pliki. Nową Deployra sama ustawia na bramce i wystawia jej certyfikat.
+- **Węzeł**: plik leży na serwerze, który wskażesz, i idzie przez bramkę, więc nie zajmuje portu węzła.
+- **Czas i limit**: od godziny do 90 dni albo do ręcznego usunięcia, z dowolnym limitem pobrań. Podgląd linku w komunikatorze nie liczy
+  się jako pobranie, a przerwane pobieranie można wznowić. Po końcu plik sam znika z węzła.
+- **Hasło**: własne albo wylosowane.
+
+Domeny z listą dostępu nie da się wybrać. Węzeł musi mieć wersję 5.2.3 lub nowszą, a Twoje konto uprawnienie do proxy.
 
 ## Panel na własnym MySQL
 

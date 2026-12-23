@@ -24,7 +24,7 @@ from . import clock, i18n
 from .context import Panel
 from .deps import Forbidden, LoginRequired
 from .security import SESSION_COOKIE
-from .services import access
+from .services import access, file_links
 from .web import is_htmx, render, toast
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -115,7 +115,7 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
         cookie_lang, accept = request.cookies.get(i18n.LANG_COOKIE), request.headers.get("accept-language")
         i18n_core.current.set(i18n.resolve(None, cookie_lang, panel.default_language, accept))
         clock.current.set(clock.zone(request.cookies.get(clock.COOKIE)))
-        if path.startswith("/static/") or path.startswith("/hooks/") or path.startswith("/api/v1") or path in ("/healthz", "/favicon.ico", "/sw.js"):
+        if path.startswith("/static/") or path.startswith("/hooks/") or path.startswith(file_links.PREFIX) or path.startswith("/api/v1") or path in ("/healthz", "/favicon.ico", "/sw.js"):
             return await call_next(request)
 
         # Token API / MCP (nagłówek Bearer albo ?token=) działa tylko dla /mcp — reszta panelu wymaga sesji (i CSRF)

@@ -498,6 +498,13 @@
     },
     "disk": {
       "no_cache_prune": "nie udało się wyczyścić cache budowania"
+    },
+    "share": {
+      "bad_id": "nieprawidłowy identyfikator pliku",
+      "bad_offset": "kawałek pliku nie pasuje do tego, co już dotarło",
+      "missing": "Tego pliku nie ma już na węźle",
+      "no_space": "Za mało miejsca na dysku węzła: do wzięcia {free}, plik ma {need}",
+      "too_big": "Plik jest za duży, ten węzeł przyjmuje najwyżej {limit}"
     }
   },
   "srv": {

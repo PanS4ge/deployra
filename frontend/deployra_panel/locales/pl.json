@@ -1222,7 +1222,8 @@
     "map": "Mapa",
     "security": "Podatności",
     "databases": "Bank danych",
-    "marketplace": "Hangar"
+    "marketplace": "Hangar",
+    "share": "Udostępnianie"
   },
   "marketplace": {
     "title": "Hangar",
@@ -3111,7 +3112,8 @@
       "ssh_open": "WebSSH: start",
       "ssh_close": "WebSSH: koniec",
       "terminal": "terminal kontenera",
-      "access_login": "lista dostępu: logowanie"
+      "access_login": "lista dostępu: logowanie",
+      "file_download": "pobranie udostępnionego pliku"
     }
   },
   "vbackup": {
@@ -4502,6 +4504,73 @@
       "no_stop": "Nie masz uprawnień do zatrzymania oryginału",
       "disk": "Za mało miejsca na węźle {node}: wolne {free}, potrzeba około {need}",
       "panel_disk": "Za mało miejsca na dysku panelu, przez który idzie kopia"
+    }
+  },
+  "share": {
+    "title": "Udostępnianie plików",
+    "new": "Nowy link do pliku",
+    "pick": "Wybierz plik albo upuść go tutaj",
+    "domain": "Domena linku",
+    "panel_address": "adres panelu",
+    "other_domain": "Inna domena…",
+    "other_domain_hint": "Deployra sama ustawi ją na bramce i wystawi certyfikat. Bez Cloudflare w ustawieniach skieruj jej DNS na bramkę samodzielnie.",
+    "domain_example": "np. pliki.example.com",
+    "node": "Węzeł, na którym leży plik",
+    "how_long": "Jak długo działa",
+    "hours": "{n} godz.",
+    "day": "1 dzień",
+    "days": "{n} dni",
+    "until_deleted": "dopóki go nie usunę",
+    "max": "Limit pobrań",
+    "unlimited": "bez limitu",
+    "password": "Hasło do pobrania",
+    "no_password": "bez hasła",
+    "random": "Wylosuj",
+    "create": "Wyślij i utwórz link",
+    "sending": "Wysyłam plik, nie zamykaj tej strony.",
+    "ready": "Link do {name} jest gotowy",
+    "copy": "Kopiuj link",
+    "password_apart": "Podaj je osobno, link go nie zawiera.",
+    "no_nodes": "Najpierw dodaj węzeł, na którym będą leżeć pliki",
+    "list": "Udostępnione pliki",
+    "empty": "Nie ma jeszcze żadnego linku",
+    "file": "Plik",
+    "link": "Link",
+    "downloads": "Pobrania",
+    "expires": "Wygasa",
+    "never": "nigdy",
+    "state_uploading": "wysyłanie",
+    "state_expired": "wygasł",
+    "state_used": "limit pobrań wyczerpany",
+    "state_closed": "czeka na skasowanie z węzła",
+    "gone_at": "Plik zniknie {when}",
+    "delete_confirm": "Usunąć link i plik {name}? Tego nie da się cofnąć.",
+    "created": "Link gotowy.",
+    "cert_soon": "Certyfikat dla {domain} właśnie się wystawia, więc link zadziała za chwilę.",
+    "deleted": "Usunięto link i plik",
+    "deleted_later": "Link już nie działa. Węzeł nie odpowiada, więc plik zniknie z niego później.",
+    "err": {
+      "domain": "domeny {domain} nie można tu użyć",
+      "wildcard": "podaj konkretną domenę, bez gwiazdki",
+      "no_gateway": "Do osobnej domeny potrzebna jest połączona bramka",
+      "limit": "limit pobrań to liczba od 1 do 1000000",
+      "time": "wybierz, jak długo link ma działać",
+      "password": "hasło musi mieć od {min} do 128 znaków",
+      "empty": "wybierz plik, który nie jest pusty",
+      "old_node": "Węzeł {node} nie umie jeszcze trzymać plików. Zaktualizuj go do wersji {version}.",
+      "finished": "to wysyłanie jest już zakończone",
+      "changed": "plik nie dotarł w całości albo zmienił się w trakcie, wyślij go jeszcze raz",
+      "gone": "Nie ma już takiego linku"
+    },
+    "pub": {
+      "gone": "Ten link już nie działa",
+      "gone_text": "Wygasł, wykorzystano limit pobrań albo adres jest niepełny. Poproś o nowy link.",
+      "password": "Hasło",
+      "download": "Pobierz",
+      "started": "Pobieranie zaraz się zacznie. Jeśli nie, kliknij przycisk.",
+      "bad_password": "Złe hasło",
+      "too_many": "Za dużo prób. Spróbuj ponownie za godzinę.",
+      "node_silent": "Serwer z plikiem chwilowo nie odpowiada. Spróbuj za kilka minut."
     }
   }
 }

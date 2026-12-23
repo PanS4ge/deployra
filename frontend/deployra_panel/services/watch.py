@@ -252,6 +252,7 @@ async def archive_jobs(panel: Any) -> None:
 async def tick(panel: Any, hourly: bool) -> None:
     from .migrate import sweep_leftovers
     from .disk_care import tick as disks
+    from .file_links import tick as shared_files
     from .git_deploy import tick as git_commits
     from .node_costs import tick as node_bills
     from .own_domain import tick as own_domains
@@ -259,7 +260,7 @@ async def tick(panel: Any, hourly: bool) -> None:
     from .standby import tick as standby_nodes
     from .wireguard import expire_tick as wireguard_expiry, keep_up as wireguard_up, watch_tick as wireguard_clients
 
-    for check in ([standby_nodes, sleeping_apps, git_commits, gateways, panel_backup, crash_loops, wireguard_up, wireguard_expiry, wireguard_clients, own_domains] + ([archive_jobs, certificates, auto_certificates, sweep_leftovers, disks, node_bills] if hourly else [])):
+    for check in ([standby_nodes, sleeping_apps, git_commits, gateways, panel_backup, crash_loops, wireguard_up, wireguard_expiry, wireguard_clients, own_domains, shared_files] + ([archive_jobs, certificates, auto_certificates, sweep_leftovers, disks, node_bills] if hourly else [])):
         try:
             await check(panel)
         except Exception as exc:  # noqa: BLE001 — jedna kontrola nie zatrzymuje pozostałych

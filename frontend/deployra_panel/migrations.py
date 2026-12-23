@@ -607,9 +607,22 @@ def v48(dialect: str) -> list[str]:
     return [f"ALTER TABLE users ADD COLUMN must_change_password {_types(dialect)['int']} NOT NULL DEFAULT 0"]
 
 
+def v49(dialect: str) -> list[str]:
+    """Pliki udostępniane linkiem; sam plik leży na węźle (`file_id`)."""
+    k = _types(dialect)
+    i, s, x, n, r, tail = k["id"], k["str"], k["text"], k["int"], k["real"], k["tail"]
+    return [
+        f"""CREATE TABLE file_links (
+            id {i}, token {s} NOT NULL UNIQUE, name {x} NOT NULL, size {r} NOT NULL, uploaded {r} NOT NULL DEFAULT 0, node_id {n} NOT NULL,
+            file_id {s} NOT NULL, domain {s}, new_domain {n} NOT NULL DEFAULT 0, password {x}, max_downloads {n}, downloads {n} NOT NULL DEFAULT 0,
+            hours {n}, expires_at {r}, last_at {r}, ready {n} NOT NULL DEFAULT 0, closed {n} NOT NULL DEFAULT 0, user_id {n}, created_at {s}
+        ){tail}""",
+    ]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
     (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38), (39, v39), (40, v40), (41, v41), (42, v42), (43, v43), (44, v44), (45, v45), (46, v46),
-    (47, v47), (48, v48),
+    (47, v47), (48, v48), (49, v49),
 ]

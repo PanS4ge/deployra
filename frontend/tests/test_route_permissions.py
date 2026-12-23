@@ -16,6 +16,8 @@ PUBLIC = {
     ("POST", "/hooks/git/{app_id}"), ("GET", "/hooks/wg/{token}"), ("POST", "/mcp"), ("GET", "/mcp/sse"), ("POST", "/mcp/messages"),
     ("GET", "/status/{token}"),  # publiczna strona statusu: tylko nazwa, stan i historia wybranych monitorów
     ("GET", "/minecraft/download/DeployraBridge.jar"), ("POST", "/minecraft/bridge/pair"), ("POST", "/minecraft/bridge/poll"),
+    # pobieranie udostępnionych plików: losowy token w adresie, hasło i limit w trasie
+    ("GET", "/_dl/{token}"), ("POST", "/_dl/{token}"), ("GET", "/_dl/{token}/file"), ("GET", "/_dl/{path:path}"),
 }
 
 # własne sprawdzenie w środku: WebSockety (sesja + uprawnienie + Origin) i „Moje serwery” (przypisanie + jego uprawnienia)

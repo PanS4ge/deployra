@@ -37,7 +37,8 @@ def record(panel: Any, action: str, *, user: dict | None = None, email: str | No
 def from_request(panel: Any, request: Any, status: int) -> None:
     """Wpis z middleware dla żądania zmieniającego stan."""
     path = request.url.path
-    if request.method in ("GET", "HEAD", "OPTIONS") or path.startswith(SKIP_PREFIXES) or path.endswith("/row/form"):  # to ostatnie tylko czyta
+    if request.method in ("GET", "HEAD", "OPTIONS") or path.startswith(SKIP_PREFIXES) or path.endswith("/row/form") or \
+            (path.startswith("/share/") and path.endswith("/part")):  # formularz wiersza tylko czyta, a kawałków jednego pliku bywają setki
         return
     user = getattr(request.state, "user", None)
     if not user:

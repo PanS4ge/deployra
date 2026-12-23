@@ -498,6 +498,13 @@
     },
     "disk": {
       "no_cache_prune": "could not clear the build cache"
+    },
+    "share": {
+      "bad_id": "invalid file identifier",
+      "bad_offset": "this part of the file does not match what has already arrived",
+      "missing": "This file is no longer on the node",
+      "no_space": "Not enough disk space on the node: {free} available, the file is {need}",
+      "too_big": "The file is too big, this node accepts at most {limit}"
     }
   },
   "srv": {

@@ -34,6 +34,7 @@ class Panel:
         self.limiter = LoginLimiter(self.db)
         # logowanie kontami list dostępu: 20 błędów na godzinę z adresu = ban na bramce, rosnące opóźnienie per konto
         self.fwd_limiter = LoginLimiter(self.db, limit=20, window=3600, free=5, scope="fwd")
+        self.file_limiter = LoginLimiter(self.db, limit=20, window=3600, free=5, scope="file")  # hasła do udostępnionych plików
         self._trusted: tuple[float, set[str]] = (0.0, set())
         self.jobs = PersistentJobRegistry(self.db, origin=f"panel {__version__}")
         self.updates = UpdateAgent(config.update_dir)

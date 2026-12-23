@@ -52,6 +52,7 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Standby node** | a stopped copy of the app waits on another server; when the main one stops responding, the domain switches to it on its own and later goes back. For apps without volumes and without compose |
 | **Databases** | MySQL/MariaDB, PostgreSQL and MongoDB databases in one place: from your hosting plan, from apps and created in one click with a random login. Table viewer, row editing, one database for several apps. Each account sees only its own, the administrator sees all |
 | **Phone notifications** | alerts as regular browser notifications, also when the panel is closed, with no extra app or account |
+| **File sharing** | drop a file and get a download link on the domain you choose: with a password, a download limit and an end date. The file is stored on the node you pick and removed on its own |
 | **API** | `/api/v1` with tokens that can do only what you tick (view, deploy, start and stop, logs) and only for the apps you choose, with a ready GitHub Actions example |
 | **Backups** | panel state and **app databases** (PostgreSQL, MySQL/MariaDB, MongoDB) on a schedule to S3/R2/MinIO, SFTP, FTP or disk — with retention, download, restore and a **database backup test** in a temporary container |
 | **Disk space** | the node removes old build cache and unused images that can be downloaded again; volumes, containers and the previous version of each app stay. Friends' accounts can have a disk limit |
@@ -422,6 +423,19 @@ Where databases come from:
 Connection passwords are encrypted with the panel key. Permissions: **Browsing databases** (read) and **SQL queries and database
 connections** (console, editing data, adding and editing connections). PostgreSQL, MongoDB and editing data need node version 5.2.0
 or newer.
+
+## File sharing
+
+**Tools → File sharing**: pick a file and get a link. Whoever opens it downloads the file right away, without a panel account.
+
+- **Domain**: the panel's address, a domain already in the proxy (the link is then `domain/_dl/…` and the site keeps working as before),
+  or a new domain just for files. Deployra sets the new one up on the gateway and issues its certificate.
+- **Node**: the file is stored on the server you pick and goes through the gateway, so it takes no port on the node.
+- **Time and limit**: from an hour to 90 days or until you delete it, with any download limit. A link preview in a messenger does not count
+  as a download, and an interrupted download can be resumed. When the link ends, the file is removed from the node on its own.
+- **Password**: your own or a generated one.
+
+Domains with an access list cannot be picked. The node must be version 5.2.3 or newer, and your account needs the proxy permission.
 
 ## Panel on your own MySQL
 

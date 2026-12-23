@@ -444,6 +444,9 @@ async def add_direct_node(panel: Any, name: str, url: str, code: str, proxy_addr
 
 
 async def remove_node(panel: Any, node: dict) -> None:
+    from . import file_links
+
+    await file_links.leave_node(panel, node)
     client = panel.hub_client()
     if node["transport"] == "tunnel" and client and node.get("peer_id"):
         try:

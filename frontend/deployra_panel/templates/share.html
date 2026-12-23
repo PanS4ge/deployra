@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% from "_macros.html" import empty with context %}
+{% block content %}
+{% if made %}
+<div class="card share-made">
+  <div class="card-body stack">
+    <div><b><i class="bi bi-check-circle"></i> {{ t("share.ready", name=made.name) }}</b></div>
+    <div class="row">
+      <input class="input mono" style="flex: 1; min-width: 200px" readonly value="{{ made.url }}" aria-label="{{ t('share.link') }}" onfocus="this.select()">
+      <button type="button" class="btn primary" data-copy="{{ made.url }}"><i class="bi bi-clipboard"></i> {{ t("share.copy") }}</button>
+    </div>
+    {% if made.password %}
+    <div class="row small">
+      <span class="muted">{{ t("common.password") }}:</span> <code>{{ made.password }}</code>
+      <button type="button" class="btn sm ghost" data-copy="{{ made.password }}"><i class="bi bi-clipboard"></i> {{ t("common.copy") }}</button>
+      <span class="muted">{{ t("share.password_apart") }}</span>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-share"></i> {{ t("share.new") }}</h3></div>
+  {% if nodes %}
+  <form class="card-body stack" x-data="shareFile({{ chunk }})" @submit.prevent="send($el)" @beforeunload.window="sending && $event.preventDefault()" hx-boost="false">
+    <label class="share-drop" :class="{ over: dragging, busy: sending }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="dragging = false; pick($event.dataTransfer.files)">
+      <input type="file" class="visually-hidden" @change="pick($event.target.files)" :disabled="sending" aria-label="{{ t('share.pick') }}">
+      <i class="bi" :class="file ? 'bi-file-earmark-check' : 'bi-cloud-arrow-up'"></i>
+      <span x-show="!file">{{ t("share.pick") }}</span>
+      <span x-show="file" x-cloak><b x-text="file && file.name"></b> <span class="muted" x-text="size()"></span></span>
+    </label>
+    <div class="form-grid">
+      <div class="field">
+        <label for="share-domain">{{ t("share.domain") }}</label>
+        <select class="select" id="share-domain" name="domain" x-model="domain" :disabled="sending">
+          <option value="">{{ panel_host }} ({{ t("share.panel_address") }})</option>
+          {% for d in domains %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+          {% if gateway %}<option value="new">{{ t("share.other_domain") }}</option>{% endif %}
+        </select>
+        <template x-if="domain === 'new'">
+          <input class="input" name="new_domain" placeholder="{{ t('share.domain_example') }}" aria-label="{{ t('share.other_domain') }}" required autocapitalize="none" spellcheck="false" :disabled="sending">
+        </template>
+        <div class="hint" x-show="domain === 'new'" x-cloak>{{ t("share.other_domain_hint") }}</div>
+      </div>
+      <div class="field">
+        <label for="share-node">{{ t("share.node") }}</label>
+        <select class="select" id="share-node" name="node_id" :disabled="sending">{% for n in nodes %}<option value="{{ n.id }}">{{ n.name }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="share-hours">{{ t("share.how_long") }}</label>
+        <select class="select" id="share-hours" name="hours" :disabled="sending">
+          {% for hours in (1, 6, 24, 72, 168, 720, 2160) %}<option value="{{ hours }}" {{ 'selected' if hours == 24 }}>{{ t("share.hours", n=hours) if hours < 24 else t("share.day") if hours == 24 else t("share.days", n=hours // 24) }}</option>{% endfor %}
+          <option value="">{{ t("share.until_deleted") }}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="share-max">{{ t("share.max") }}</label>
+        <input class="input" id="share-max" name="max_downloads" type="number" min="1" max="1000000" inputmode="numeric" placeholder="{{ t('share.unlimited') }}" :disabled="sending">
+      </div>
+      <div class="field full">
+        <label for="share-password">{{ t("share.password") }}</label>
+        <div class="row" style="flex-wrap: nowrap">
+          <input class="input mono" id="share-password" name="password" x-model="password" minlength="4" maxlength="128" placeholder="{{ t('share.no_password') }}" autocomplete="off" autocapitalize="none" spellcheck="false" :disabled="sending">
+          <button type="button" class="btn nowrap" @click="password = randomPassword(12)" :disabled="sending"><i class="bi bi-dice-5"></i> {{ t("share.random") }}</button>
+        </div>
+      </div>
+    </div>
+    <div x-show="sending" x-cloak class="stack" style="gap: 6px" role="status">
+      <div class="meter"><span :style="`width: ${percent()}%`"></span></div>
+      <div class="small muted">{{ t("share.sending") }} <span x-text="percent() + '%'"></span></div>
+    </div>
+    <div class="row">
+      <button class="btn primary" :disabled="!file || sending"><i class="bi bi-link-45deg"></i> {{ t("share.create") }}</button>
+      <button type="button" class="btn ghost" x-show="sending" x-cloak @click="cancel()">{{ t("common.cancel") }}</button>
+    </div>
+  </form>
+  {% else %}
+  {{ empty("hdd-network", t("share.no_nodes")) }}
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-head"><h3>{{ t("share.list") }}</h3></div>
+  {% if links %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>{{ t("share.file") }}</th><th>{{ t("share.link") }}</th><th>{{ t("share.downloads") }}</th><th>{{ t("share.expires") }}</th><th>{{ t("common.password") }}</th><th></th></tr></thead>
+      <tbody>
+      {% for link in links %}
+        <tr>
+          <td><span class="name">{{ link.name }}</span><div class="small muted">{{ link.size | bytes }} · {{ link.node }}</div></td>
+          <td class="wide">
+            {% if link.state == "active" %}<a class="mono small" href="{{ link.url }}" target="_blank" rel="noopener" hx-boost="false">{{ link.url.split("://", 1)[1] }}</a>
+            {% else %}<span class="badge {{ 'info' if link.state == 'uploading' else 'warn' }}">{{ t("share.state_" ~ link.state) }}</span>
+            {% if link.state in ("expired", "used") and link.gone_at > now() %}<div class="small muted">{{ t("share.gone_at", when=link.gone_at | dt) }}</div>{% endif %}{% endif %}
+          </td>
+          <td>{{ link.downloads }}{% if link.max_downloads %} / {{ link.max_downloads }}{% endif %}</td>
+          <td class="small">{% if link.expires_at %}<span title="{{ link.expires_at | dt }}">{{ link.expires_at | ago }}</span>{% elif link.state == "uploading" %}—{% else %}{{ t("share.never") }}{% endif %}</td>
+          <td>{% if link.password %}<button type="button" class="btn sm ghost" data-copy="{{ link.password }}" title="{{ t('common.click_to_copy') }}"><i class="bi bi-key"></i> {{ t("common.copy") }}</button>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="actions">
+            {% if link.state == "active" %}<button type="button" class="btn sm" data-copy="{{ link.url }}"><i class="bi bi-clipboard"></i> {{ t("share.copy") }}</button>{% endif %}
+            <button class="btn sm ghost icon danger" hx-post="/share/{{ link.id }}/delete" hx-swap="none" hx-confirm="{{ t('share.delete_confirm', name=link.name) }}" data-danger title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}"><i class="bi bi-trash"></i></button>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ empty("share", t("share.empty")) }}
+  {% endif %}
+</div>
+{% endblock %}

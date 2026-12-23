@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from deployra_common.schemas import AccessClient, AccessList, AccessUser, ProxyLocation, ProxyState, Site, Stream, Upstream
 
 from ..i18n import t
-from . import forward_auth, node_ingress
+from . import file_links, forward_auth, node_ingress
 
 
 def resolve_target(panel: Any, target: dict | None, nodes: dict[int, dict]) -> Upstream | None:
@@ -29,7 +29,8 @@ def resolve_target(panel: Any, target: dict | None, nodes: dict[int, dict]) -> U
     return Upstream(scheme=target.get("scheme", "http"), host=host, port=int(target["port"]), path=target.get("path") or "")
 
 
-def site_model(panel: Any, row: dict, nodes: dict[int, dict], asleep: bool = False) -> Site | None:
+def site_model(panel: Any, row: dict, nodes: dict[int, dict], asleep: bool = False,
+               files: tuple[set[str], Upstream | None] = (set(), None)) -> Site | None:  # fmt: skip
     try:
         upstream = resolve_target(panel, row.get("target"), nodes) if row["kind"] == "proxy" else None
         if row["kind"] == "proxy" and upstream is None:
@@ -44,6 +45,10 @@ def site_model(panel: Any, row: dict, nodes: dict[int, dict], asleep: bool = Fal
             upstream = via[0]
             if not any(loc.path == "/" for loc in locations):
                 locations.insert(0, ProxyLocation(path="/", upstream=upstream, advanced=via[1]))
+        if row["kind"] == "proxy":
+            if files[1] and file_links.only_files(row):  # adres panelu mógł się zmienić od założenia hosta
+                upstream = files[1].model_copy(update={"path": file_links.PREFIX})
+            file_links.add_location(row, locations, *files)
         tunnel = row.get("ingress") == "cloudflare"  # HTTPS kończy się na krawędzi Cloudflare
         return Site(
             id=row["id"],
@@ -94,7 +99,9 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
     from . import sleep
 
     asleep = sleep.asleep_sites(panel, site_rows)
-    sites = [s for s in (site_model(panel, row, nodes, row["id"] in asleep) for row in site_rows) if s]
+    shared = file_links.used_domains(panel)
+    files = (shared, file_links.panel_upstream(panel) if shared or any(file_links.only_files(s) for s in site_rows) else None)
+    sites = [s for s in (site_model(panel, row, nodes, row["id"] in asleep, files) for row in site_rows) if s]
     streams = []
     for row in db.all("streams"):
         host = row["upstream_host"]

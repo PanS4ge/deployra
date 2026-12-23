@@ -16,7 +16,7 @@ PAGES: list[tuple[str, str, str, Permission | None]] = [
     ("nav.traffic_page", "/traffic", "shield-shaded", None), ("nav.security", "/security", "bug", None), ("checkup.title", "/security/checkup", "shield-check", Permission.ALLOW_SETTINGS), ("nav.proxy", "/proxy", "signpost-split", None),
     ("nav.dns", "/dns", "globe2", None), ("nav.certs", "/certs", "shield-lock", None), ("nav.tunnel", "/tunnel", "diagram-3", None),
     ("search.wireguard", "/wireguard", "shield-lock-fill", Permission.ALLOW_MODIFY_DOCKERS), ("nav.logs", "/logs", "search", Permission.ALLOW_SEEKING_CONTAINER),
-    ("nav.databases", "/databases", "database", Permission.ALLOW_DATABASES), ("nav.jobs", "/jobs", "activity", None),
+    ("nav.databases", "/databases", "database", Permission.ALLOW_DATABASES), ("nav.jobs", "/jobs", "activity", None), ("nav.share", "/share", "share", Permission.ALLOW_PROXY),
     ("apps.new", "/apps/new", "plus-lg", Permission.ALLOW_DEPLOYMENT), ("account.title", "/account", "person-gear", None),
     ("nav.users", "/settings/users", "people", None), ("settings.tab_general", "/settings", "gear", Permission.ALLOW_SETTINGS),
     ("settings.tab_alerts", "/settings/alerts", "bell", Permission.ALLOW_SETTINGS), ("settings.tab_dns", "/settings/dns", "cloud", Permission.ALLOW_SETTINGS),

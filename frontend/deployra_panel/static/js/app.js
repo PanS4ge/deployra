@@ -453,6 +453,64 @@
     count.textContent = last < first ? "" : text.replace("#1", first).replace("#2", last).replace("#3", spaced);
   });
 
+  // ---------- Udostępnianie pliku ----------
+  // Plik idzie kawałkami, więc duży mieści się w limitach bramki i Cloudflare, a zerwane połączenie powtarza tylko jeden kawałek.
+  document.addEventListener("alpine:init", () => {
+    Alpine.data("shareFile", (chunk) => ({
+      file: null, dragging: false, sending: false, sent: 0, password: "", domain: "", xhr: null, link: 0,
+      percent() { return this.file && this.file.size ? Math.min(100, Math.round((this.sent / this.file.size) * 100)) : 0; },
+      size() { const s = this.file ? this.file.size : 0; return s >= 1073741824 ? (s / 1073741824).toFixed(2) + " GB" : s >= 1048576 ? (s / 1048576).toFixed(1) + " MB" : Math.ceil(s / 1024) + " KB"; },
+      pick(list) { if (list && list.length && !this.sending) this.file = list[0]; },
+      post(url, body, onProgress) {
+        return new Promise((ok, fail) => {
+          const xhr = this.xhr = new XMLHttpRequest();
+          xhr.open("POST", url);
+          xhr.setRequestHeader("X-CSRF-Token", document.querySelector("meta[name=csrf-token]").content);
+          xhr.setRequestHeader("HX-Request", "true");
+          if (onProgress) xhr.upload.onprogress = (ev) => onProgress(ev.loaded);
+          xhr.onload = () => (xhr.status < 400 ? ok(xhr) : fail(xhr));
+          xhr.onerror = xhr.onabort = () => fail(xhr);
+          xhr.send(body);
+        });
+      },
+      async part(offset) {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return await this.post(`/share/${this.link}/part?offset=${offset}`, this.file.slice(offset, offset + chunk), (n) => { this.sent = offset + n; });
+          } catch (xhr) {
+            if (!this.sending || attempt >= 4 || (xhr.status && xhr.status < 500)) throw xhr;
+            await new Promise((next) => setTimeout(next, 1000 * 2 ** attempt));
+          }
+        }
+      },
+      async send(form) {
+        if (this.sending || !this.file) return;
+        const data = new FormData(form);
+        data.set("name", this.file.name);
+        data.set("size", this.file.size);
+        Object.assign(this, {sending: true, sent: 0, link: 0});
+        try {
+          this.link = JSON.parse((await this.post("/share", data)).responseText).id;
+          for (let offset = 0; offset < this.file.size; offset += chunk) {
+            if (!this.sending) return;
+            await this.part(offset);
+          }
+          const done = await this.post(`/share/${this.link}/done`);
+          this.sending = false;
+          followHtmx(done);
+        } catch (xhr) {
+          if (!this.sending) return;  // anulowane
+          this.sending = false;
+          if (xhr instanceof XMLHttpRequest && xhr.status) followHtmx(xhr); else window.toast(I18N.offline, "err");
+          this.drop();
+        }
+      },
+      cancel() { this.sending = false; if (this.xhr) this.xhr.abort(); this.drop(); },
+      drop() { if (this.link) this.post(`/share/${this.link}/delete`).catch(() => {}); this.link = 0; },
+      destroy() { if (this.sending) this.cancel(); },
+    }));
+  });
+
   // ---------- Losowe hasło ----------
   // Bez znaków, które łatwo pomylić przy przepisywaniu (0/O, 1/l/I).
   window.randomPassword = (length = 18) => {
