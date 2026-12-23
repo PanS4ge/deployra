@@ -141,6 +141,50 @@ def test_download_limit_counts_browsers_and_allows_resume(admin, panel, node, gu
     assert back.status_code == 303 and back.headers["location"] == f"../{token}"
 
 
+CURL = {"User-Agent": "curl/8.19.0"}
+
+
+def test_curl_gets_file_right_away(admin, panel, node, guest):
+    _upload(admin, max_downloads="2")
+    token, first = _row(panel)["token"], guest()
+    got = first.get(f"/_dl/{token}", headers=CURL)
+    assert got.status_code == 200 and got.content == DATA and 'filename="raport.pdf"' in got.headers["content-disposition"]
+    assert _row(panel)["downloads"] == 1 and panel.db.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'file_download'") == 1
+    part = first.get(f"/_dl/{token}", headers={**CURL, "Range": "bytes=45-"})  # wget ponawia z ciasteczkiem: to wciąż to samo pobranie
+    assert part.status_code == 206 and part.content == DATA[45:] and _row(panel)["downloads"] == 1
+    assert guest().get(f"/_dl/{token}", headers={"User-Agent": "Wget/1.24.5"}).content == DATA and _row(panel)["downloads"] == 2
+    gone = guest().get(f"/_dl/{token}", headers=CURL)
+    assert gone.status_code == 404 and gone.headers["content-type"].startswith("text/plain") and gone.text == guest().get("/_dl/nie-ma", headers=CURL).text
+
+
+def test_previews_still_do_not_use_the_limit(admin, panel, node, guest):
+    _upload(admin, max_downloads="1")
+    for agent in ("Mozilla/5.0", "TelegramBot (like TwitterBot)", "Mozilla/5.0 (compatible; Discordbot/2.0) curl/8", ""):
+        page = guest().get(f"/_dl/{_row(panel)['token']}", headers={"User-Agent": agent})
+        assert page.headers["content-type"].startswith("text/html") and _row(panel)["downloads"] == 0
+
+
+def test_curl_with_password(admin, panel, node, guest):
+    _upload(admin, password="tajne-haslo")
+    address = f"/_dl/{_row(panel)['token']}"
+    ask = guest().get(address, headers=CURL)
+    assert ask.status_code == 401 and "--data-urlencode" in ask.text and "<html" not in ask.text
+    assert guest().post(address, data={"password": "zle"}, headers=CURL).status_code == 401 and _row(panel)["downloads"] == 0
+    got = guest().post(address, data={"password": "tajne-haslo"}, headers=CURL)
+    assert got.status_code == 200 and got.content == DATA and _row(panel)["downloads"] == 1
+    html = admin.get("/share?new=1", headers={"HX-Request": ""}).text
+    assert "curl -fLOJ --data-urlencode &#34;password=HASLO&#34; &#34;https://deploy.example.com" in html
+
+
+def test_curl_does_not_lose_download_when_node_is_silent(admin, panel, node, guest):
+    _upload(admin, max_downloads="1")
+    token, node.down = _row(panel)["token"], True
+    silent = guest().get(f"/_dl/{token}", headers=CURL)
+    assert silent.status_code == 503 and silent.headers["content-type"].startswith("text/plain") and _row(panel)["downloads"] == 0
+    node.down = False
+    assert guest().get(f"/_dl/{token}", headers=CURL).content == DATA
+
+
 def test_pass_of_one_link_does_not_open_another(admin, panel, node, guest):
     _upload(admin)
     one = _row(panel)

@@ -4531,6 +4531,10 @@
     "ready": "The link to {name} is ready",
     "copy": "Copy link",
     "password_apart": "Send it separately, the link does not contain it.",
+    "curl": "Copy curl command",
+    "curl_hint": "For downloading in a terminal. In PowerShell type curl.exe instead of curl.",
+    "curl_hint_password": "Replace {word} with the password.",
+    "curl_secret": "PASSWORD",
     "no_nodes": "Add a node to store the files first",
     "list": "Shared files",
     "empty": "There are no links yet",
@@ -4563,6 +4567,7 @@
       "gone": "This link no longer exists"
     },
     "pub": {
+      "curl_password": "This link has a password. Add to the command: --data-urlencode \"password=PASSWORD\"",
       "gone": "This link no longer works",
       "gone_text": "It has expired, reached its download limit, or the address is incomplete. Ask for a new link.",
       "password": "Password",

@@ -431,6 +431,7 @@ nowszego.
 - **Czas i limit**: od godziny do 90 dni albo do ręcznego usunięcia, z dowolnym limitem pobrań. Podgląd linku w komunikatorze nie liczy
   się jako pobranie, a przerwane pobieranie można wznowić. Po końcu plik sam znika z węzła.
 - **Hasło**: własne albo wylosowane.
+- **Terminal**: `curl -fLOJ LINK` od razu zapisuje plik pod jego nazwą. Gotowa komenda jest przy każdym linku, także z miejscem na hasło.
 
 Domeny z listą dostępu nie da się wybrać. Węzeł musi mieć wersję 5.2.3 lub nowszą, a Twoje konto uprawnienie do proxy.
 

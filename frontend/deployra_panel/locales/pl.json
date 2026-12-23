@@ -4531,6 +4531,10 @@
     "ready": "Link do {name} jest gotowy",
     "copy": "Kopiuj link",
     "password_apart": "Podaj je osobno, link go nie zawiera.",
+    "curl": "Kopiuj komendę curl",
+    "curl_hint": "Do pobrania w terminalu. W PowerShellu wpisz curl.exe zamiast curl.",
+    "curl_hint_password": "Zamiast {word} wpisz hasło.",
+    "curl_secret": "HASLO",
     "no_nodes": "Najpierw dodaj węzeł, na którym będą leżeć pliki",
     "list": "Udostępnione pliki",
     "empty": "Nie ma jeszcze żadnego linku",
@@ -4563,6 +4567,7 @@
       "gone": "Nie ma już takiego linku"
     },
     "pub": {
+      "curl_password": "Ten link ma hasło. Dodaj do komendy: --data-urlencode \"password=HASLO\"",
       "gone": "Ten link już nie działa",
       "gone_text": "Wygasł, wykorzystano limit pobrań albo adres jest niepełny. Poproś o nowy link.",
       "password": "Hasło",

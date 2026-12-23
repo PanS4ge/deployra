@@ -434,6 +434,8 @@ or newer.
 - **Time and limit**: from an hour to 90 days or until you delete it, with any download limit. A link preview in a messenger does not count
   as a download, and an interrupted download can be resumed. When the link ends, the file is removed from the node on its own.
 - **Password**: your own or a generated one.
+- **Terminal**: `curl -fLOJ LINK` saves the file under its own name right away. Each link has a ready command to copy, with a place for the
+  password.
 
 Domains with an access list cannot be picked. The node must be version 5.2.3 or newer, and your account needs the proxy permission.
 

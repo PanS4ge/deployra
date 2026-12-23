@@ -156,6 +156,12 @@ def url(panel: Any, link: dict[str, Any], panel_url: str) -> str:
     return f"{'https' if secure else 'http'}://{domain}{'/' if only_files(site) else PREFIX}{link['token']}"
 
 
+def curl(address: str, password: bool) -> str:
+    """Komenda do pobrania w terminalu. Zamiast hasła jest słowo do podmiany, bo hasło podaje się osobno."""
+    secret = f'--data-urlencode "password={t("share.curl_secret")}" ' if password else ""
+    return f'curl -fLOJ {secret}"{address}"'
+
+
 def state(link: dict[str, Any]) -> str:
     if link.get("closed"):
         return "closed"
@@ -171,8 +177,8 @@ def state(link: dict[str, Any]) -> str:
 def listing(panel: Any, panel_url: str) -> list[dict[str, Any]]:
     nodes = {n["id"]: n["name"] for n in panel.db.fetchall("SELECT id, name FROM nodes")}
     rows = panel.db.fetchall("SELECT * FROM file_links ORDER BY id DESC")
-    return [{**r, "state": state(r), "node": nodes.get(r["node_id"], "?"), "url": url(panel, r, panel_url),
-             "password": panel.sealer.unseal(r["password"]), "gone_at": gone_at(r)} for r in rows]  # fmt: skip
+    return [{**r, "state": state(r), "node": nodes.get(r["node_id"], "?"), "url": (address := url(panel, r, panel_url)),
+             "curl": curl(address, bool(r["password"])), "password": panel.sealer.unseal(r["password"]), "gone_at": gone_at(r)} for r in rows]  # fmt: skip
 
 
 def gone_at(link: dict[str, Any]) -> float:

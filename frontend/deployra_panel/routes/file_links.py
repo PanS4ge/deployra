@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from loguru import logger
 
 from deployra_common.client import RemoteError
@@ -75,9 +75,16 @@ async def delete(request: Request, link: dict = Depends(_link), panel: Panel = D
 # --- pobieranie ----------------------------------------------------------------------------------------
 
 
+def _terminal(request: Request) -> bool:
+    """curl i wget nie klikną przycisku na stronie, więc dostają od razu plik, a błędy zwykłym tekstem."""
+    return request.headers.get("user-agent", "").lower().startswith(("curl/", "wget/"))
+
+
 def _page(request: Request, link: dict[str, Any] | None, *, status: int = 200, error: str | None = None, ready: bool = False,
           action: str = "") -> Response:  # fmt: skip
     """Strona pobierania. Skrypt startuje pobieranie sam, a podgląd linku w komunikatorze (bez skryptów) nie zużywa limitu."""
+    if _terminal(request):
+        return PlainTextResponse(f"{error or t('share.pub.gone') + '. ' + t('share.pub.gone_text')}\n", status_code=status)
     nonce = secrets.token_urlsafe(16)
     response = templates.TemplateResponse(
         request, "share_public.html",
@@ -96,12 +103,31 @@ def _gone(request: Request) -> Response:
     return _page(request, None, status=404)
 
 
+def _give_pass(request: Request, panel: Panel, link: dict[str, Any], response: Response) -> Response:
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    # bez `path`: przeglądarka sama zawęzi ciasteczko do katalogu linku, a aplikacja z tej domeny go nie zobaczy
+    response.set_cookie(file_links.cookie_name(link), file_links.make_pass(panel, link), max_age=file_links.PASS_TTL, path=None, httponly=True,
+                        samesite="lax", secure=secure)  # fmt: skip
+    return response
+
+
+async def _take(request: Request, panel: Panel, link: dict[str, Any]) -> bool:
+    if not await run_in_threadpool(file_links.take, panel, link):  # ktoś właśnie wziął ostatnie pobranie
+        return False
+    await run_in_threadpool(audit.record, panel, "file_download", ip=client_ip(request, panel.trusted_proxies()), target=link["name"])
+    return True
+
+
 @public.get("/_dl/{token}")
-def landing(token: str, request: Request, panel: Panel = Depends(get_panel)):
-    link = file_links.by_token(panel, token)
+async def landing(token: str, request: Request, panel: Panel = Depends(get_panel)):
+    link = await run_in_threadpool(file_links.by_token, panel, token)
     ready = bool(link) and file_links.has_pass(panel, link, request.cookies.get(file_links.cookie_name(link)))
     if not link or (file_links.state(link) != "active" and not ready):
         return _gone(request)
+    if _terminal(request):
+        if link["password"] and not ready:
+            return _page(request, link, status=401, error=t("share.pub.curl_password"))
+        return await _file(request, panel, link, count=not ready)
     return _page(request, link, ready=ready)
 
 
@@ -113,7 +139,7 @@ async def begin(token: str, request: Request, password: str = Form(""), panel: P
         return _gone(request)
     cookie, target = file_links.cookie_name(link), RedirectResponse(f"{token}/file", status_code=303)  # względny, bo link bywa pod „/” i pod „/_dl/”
     if file_links.has_pass(panel, link, request.cookies.get(cookie)):  # ponowienie w tej samej przeglądarce
-        return target
+        return await _file(request, panel, link) if _terminal(request) else target
     if file_links.state(link) != "active":
         return _gone(request)
     ip = client_ip(request, panel.trusted_proxies())
@@ -127,13 +153,11 @@ async def begin(token: str, request: Request, password: str = Form(""), panel: P
         if not file_links.check_password(panel, link, password):
             return _page(request, link, status=401, error=t("share.pub.bad_password"))
         await run_in_threadpool(limiter.release, ticket)
-    if not await run_in_threadpool(file_links.take, panel, link):  # ktoś właśnie wziął ostatnie pobranie
+    if _terminal(request):  # bez przekierowania, bo curl domyślnie nie trzyma ciasteczek i zgubiłby przepustkę
+        return await _file(request, panel, link, count=True)
+    if not await _take(request, panel, link):
         return _gone(request)
-    await run_in_threadpool(audit.record, panel, "file_download", ip=ip, target=link["name"])
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-    # bez `path`: przeglądarka sama zawęzi ciasteczko do katalogu linku, a aplikacja z tej domeny go nie zobaczy
-    target.set_cookie(cookie, file_links.make_pass(panel, link), max_age=file_links.PASS_TTL, path=None, httponly=True, samesite="lax", secure=secure)
-    return target
+    return _give_pass(request, panel, link, target)
 
 
 @public.get("/_dl/{token}/file")
@@ -141,6 +165,11 @@ async def download(token: str, request: Request, panel: Panel = Depends(get_pane
     link = await run_in_threadpool(file_links.by_token, panel, token)
     if not link or not file_links.has_pass(panel, link, request.cookies.get(file_links.cookie_name(link))):
         return RedirectResponse(f"../{token}", status_code=303) if link else _gone(request)
+    return await _file(request, panel, link)
+
+
+async def _file(request: Request, panel: Panel, link: dict[str, Any], *, count: bool = False) -> Response:
+    """Plik prosto z węzła. `count` liczy pobranie i daje przepustkę, ale dopiero gdy węzeł zaczął oddawać plik."""
     node = panel.node(link["node_id"])
     wanted = {k: v for k in ("range", "if-range") if (v := request.headers.get(k))}
     try:
@@ -150,7 +179,17 @@ async def download(token: str, request: Request, panel: Panel = Depends(get_pane
         if isinstance(exc, RemoteError) and exc.status == 416:
             return Response(status_code=416, headers={"Content-Range": f"bytes */{int(link['size'])}"})
         logger.warning(f"plik linku #{link['id']}: {type(exc).__name__}: {exc}")
-        return _page(request, link, status=503, error=t("share.pub.node_silent"), ready=True, action=f"../{token}")
+        return _page(request, link, status=503, error=t("share.pub.node_silent"), ready=True, action=f"../{link['token']}")
+
+    if count:
+        taken = False
+        try:
+            taken = await _take(request, panel, link)
+        finally:
+            if not taken:
+                await source.__aexit__(None, None, None)
+        if not taken:
+            return _gone(request)
 
     async def body():
         try:
@@ -160,8 +199,9 @@ async def download(token: str, request: Request, panel: Panel = Depends(get_pane
             await source.__aexit__(None, None, None)
 
     headers = {k: v for k in ("content-length", "content-range", "accept-ranges", "etag", "last-modified") if (v := answer.headers.get(k))}
-    return StreamingResponse(body(), status_code=answer.status_code, media_type="application/octet-stream", headers={
+    response = StreamingResponse(body(), status_code=answer.status_code, media_type="application/octet-stream", headers={
         **headers, "Content-Disposition": file_links.disposition(link["name"]), "X-Accel-Buffering": "no", "X-Robots-Tag": "noindex"})  # fmt: skip
+    return _give_pass(request, panel, link, response) if count else response
 
 
 @public.get("/_dl/{path:path}")
