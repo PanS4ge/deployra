@@ -153,3 +153,50 @@ def test_account_management_routes(admin, acl):
     assert panel.db.get("access_accounts", syn["id"]) is None
     other = panel.db.insert("access_lists", name="Inna", satisfy_any=0, pass_auth=0, users=[], clients=[], created_at=now())
     assert admin.post(f"/proxy/access/{other}/accounts/{acl['account']}/delete").status_code == 404  # konto innej listy
+
+
+def test_shared_passphrase_opens_the_site_without_an_account(admin, acl):
+    panel, acl_id = acl["panel"], acl["acl"]
+    form = {"id": str(acl_id), "name": "Pliki", "login_mode": "deployra"}
+
+    def enter(client, phrase):
+        return client.post("/auth/forward/login", data={"passphrase": phrase, "csrf": form_csrf(client), "rd": "/folder"})
+
+    assert 'name="passphrase"' not in gateway(admin, panel).get("/auth/forward/login").text
+    assert enter(gateway(admin, panel), "wspolne-haslo").status_code == 401  # lista bez wspólnego hasła
+    assert admin.post("/proxy/access/save", data={**form, "passphrase": "krotkie"}).status_code == 400
+    assert admin.post("/proxy/access/save", data={**form, "passphrase": "wspolne-haslo", "require_totp": "1"}).status_code == 400
+    assert admin.post("/proxy/access/save", data={**form, "passphrase": "wspolne-haslo"}).status_code < 300
+    assert "wspolne-haslo" not in panel.db.get("access_lists", acl_id)["passphrase"]
+    assert "scrypt" not in admin.get(f"/proxy/access/{acl_id}").text  # skrót nie trafia na stronę
+
+    client = gateway(admin, panel)
+    assert enter(client, "zle-haslo").status_code == 401
+    response = enter(client, "wspolne-haslo")
+    assert response.status_code == 303 and response.headers["location"] == "/folder"
+    raw = session_cookie(response)
+    assert verify(admin, raw).headers["X-Deployra-User"] == access_accounts.SHARED
+    mama = session_cookie(login(gateway(admin, panel)))  # konto działa obok
+
+    admin.post("/proxy/access/save", data=form)  # puste pole = bez zmian
+    assert verify(admin, raw).status_code == 204
+    admin.post("/proxy/access/save", data={**form, "passphrase": "inne-haslo-2"})
+    assert verify(admin, raw).status_code == 401 and verify(admin, mama).status_code == 204  # wypadają tylko wejścia na stare hasło
+    raw = session_cookie(enter(gateway(admin, panel), "inne-haslo-2"))
+    admin.post("/proxy/access/save", data={**form, "passphrase_off": "1"})
+    assert verify(admin, raw).status_code == 401 and panel.db.get("access_lists", acl_id)["passphrase"] is None
+
+
+def test_login_page_lets_the_browser_send_its_origin(admin, acl):
+    """Przy „no-referrer” Chrome wysyła „Origin: null” i nikt nie mógł się zalogować („Formularz wygasł”)."""
+    page = gateway(admin, acl["panel"]).get("/auth/forward/login")
+    assert page.headers["Referrer-Policy"] == "same-origin"
+
+
+def test_login_page_without_accounts_points_to_the_panel_login(admin, acl):
+    panel = acl["panel"]
+    access_accounts.delete(panel, acl["account"])
+    panel.db.update("access_lists", acl["acl"], allow_panel=1)
+    panel.db.set_setting("panel_domain", "panel.example.com")
+    page = gateway(admin, panel).get("/auth/forward/login").text
+    assert 'name="username"' not in page and "https://panel.example.com/login?" in page

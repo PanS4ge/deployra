@@ -284,3 +284,54 @@ def test_recreate_peer_adds_net_admin_even_when_image_unchanged(tmp_path, monkey
     assert new["Config"]["Env"] == ["DEPLOYRA_LANG=pl"]
     assert f"{gw_repo}:3.2.9" in engine.images  # tego samego obrazu nie usuwamy
     assert read_kv(config.data_dir / "update" / "peers" / "deployra-gateway" / "status")["state"] == "done"
+
+
+def _running(config, step="pulling", version="9.9.9", age=0):
+    directory = config.data_dir / "update"
+    directory.mkdir(parents=True, exist_ok=True)
+    text = f"state=running\nversion={version}\nstep={step}\nmessage=\nupdated={int(time.time()) - age}\n"
+    (directory / "status").write_text(text, encoding="utf-8")
+
+
+def test_interrupted_update_is_reported_and_can_be_retried(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOYRA_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("DEPLOYRA_UPDATE_DIR", str(tmp_path / "sidecar"))
+    monkeypatch.setenv("DEPLOYRA_CONTAINER", "deployra-backend")
+    config = Config()
+    engine = Engine(config.data_dir)
+    agent = update_agent(config, lambda: SimpleNamespace(api=engine))
+
+    helper = engine._add("deployra-backend-update", "sha256:old", {"Image": "x"}, {})
+    _running(config)
+    assert agent.info()["state"] == "running"  # pomocnik pracuje
+    engine.remove_container(helper)
+    _running(config, step="launching")
+    assert agent.info()["state"] == "running"  # pomocnik dopiero powstaje
+    _running(config, step="launching", age=self_update.LAUNCH_SECONDS + 5)
+    assert agent.info()["step"] == "interrupted"
+
+    _running(config)  # serwer się zrestartował, pomocnika nie ma
+    info = agent.info()
+    assert info["state"] == "error" and info["step"] == "interrupted" and info["target"] == "9.9.9"
+    _running(config)
+    assert agent.request("9.9.9")["step"] == "launching"  # ponowienie od razu, bez czekania pół godziny
+
+    engine.remove_container("deployra-backend-update")
+    _running(config, step="verifying", version=__version__)
+    assert agent.info()["state"] == "done"  # nowa wersja już działa
+
+
+def test_interrupted_check_needs_docker(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOYRA_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("DEPLOYRA_UPDATE_DIR", str(tmp_path / "sidecar"))
+    monkeypatch.setenv("DEPLOYRA_CONTAINER", "deployra-backend")
+    config = Config()
+    engine = Engine(config.data_dir)
+    agent = update_agent(config, lambda: SimpleNamespace(api=engine))
+    _running(config)
+
+    def broken(**_):
+        raise RuntimeError("docker is starting")
+
+    monkeypatch.setattr(engine, "containers", broken)
+    assert agent.info()["state"] == "running"

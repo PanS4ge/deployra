@@ -265,6 +265,7 @@ tunel z tokenem bramki — bez niego panel odrzuca żądania, więc hasła da si
 - strona logowania bez JavaScriptu, ze ścisłym CSP, tokenem CSRF i sprawdzaniem `Origin`.
 
 Aplikacja dostaje nagłówek `X-Deployra-User` (login konta albo e-mail konta panelu); od klienta ten nagłówek jest zawsze czyszczony.
+**Wspólne hasło** listy wpuszcza bez konta (nagłówek ma wtedy wartość `(passphrase)`); nie łączy się z wymaganym 2FA.
 Opcja **Konta panelu też mogą wchodzić** (z zawężeniem do wybranych) zostawia logowanie kontem panelu — wtedy potrzebna jest domena
 panelu. Starsze listy z hasłami Basic przechodzą na konta same przy starcie panelu.
 

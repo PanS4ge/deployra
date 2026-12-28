@@ -16,11 +16,21 @@
     </div>
 
     <template x-if="mode === 'deployra'"><div class="field full stack" style="gap: 10px">
+      <div class="field">
+        <label>{{ t("access.passphrase") }}{% if acl.passphrase %} <span class="badge ok">{{ t("access.passphrase_set") }}</span>{% endif %}</label>
+        <div class="row" style="gap: 6px; flex-wrap: nowrap"><input class="input mono" name="passphrase" x-ref="phrase" minlength="8" maxlength="200" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" style="flex: 1; min-width: 0" placeholder="{{ t('access.passphrase_keep') if acl.passphrase else t('access.passphrase_none') }}">
+        <button type="button" class="btn sm ghost" title="{{ t('access.generate') }}" @click="$refs.phrase.value = randomPassword()"><i class="bi bi-magic"></i></button></div>
+        <div class="hint">{{ t("access.passphrase_hint") }}</div>
+        {% if acl.passphrase %}<label class="check"><input type="checkbox" name="passphrase_off" value="1"><span class="sw"></span><span>{{ t("access.passphrase_off") }}</span></label>{% endif %}
+      </div>
       <label class="check"><input type="checkbox" name="require_totp" value="1" {{ "checked" if acl.require_totp }}><span class="sw"></span><span>{{ t("access.require_totp") }}</span></label>
       <label class="check"><input type="checkbox" name="allow_panel" value="1" x-model="panel"><span class="sw"></span><span>{{ t("access.allow_panel") }}</span></label>
       <div class="field" x-show="panel">
         <label>{{ t("access.login_users") }}</label>
-        <select class="select" name="login_users" multiple style="min-height: 100px">{% for u in panel_users or [] %}<option value="{{ u.id }}" {{ "selected" if u.id in (acl.login_users or []) }}>{{ u.email }}</option>{% endfor %}</select>
+        <div class="stack" style="gap: 8px; max-height: 220px; overflow: auto">{% for u in panel_users or [] %}
+          <label class="check"><input type="checkbox" name="login_users" value="{{ u.id }}" {{ "checked" if u.id in (acl.login_users or []) }}><span class="sw"></span><span>{{ u.email }}</span></label>{% endfor %}
+        </div>
+        <div class="hint">{{ t("access.login_users_hint") }}</div>
       </div>
       <div class="field" style="max-width: 220px"><label>{{ t("access.session_hours") }}</label><input class="input" name="session_hours" type="number" min="1" max="720" value="{{ acl.session_hours or 12 }}"></div>
     </div></template>

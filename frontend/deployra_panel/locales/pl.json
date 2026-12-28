@@ -1,6 +1,14 @@
 {
   "_language": "Polski",
   "access": {
+    "login_users_hint": "Włącz tylko te osoby, które mają wchodzić. Gdy nikt nie jest włączony, wejdzie każde konto panelu.",
+    "passphrase": "Wspólne hasło (wejście bez konta)",
+    "passphrase_set": "ustawione",
+    "passphrase_keep": "zostaw puste, żeby nie zmieniać",
+    "passphrase_none": "puste = wejście tylko z kontem",
+    "passphrase_hint": "Kto zna to hasło, wejdzie na stronę bez loginu. Najmniej 8 znaków. Zmiana wylogowuje tych, którzy weszli na stare.",
+    "passphrase_off": "Usuń wspólne hasło",
+    "passphrase_totp": "Wspólne hasło omija 2FA. Wyłącz wymaganie 2FA albo usuń wspólne hasło.",
     "all": "wszystkie warunki",
     "any": "dowolny warunek",
     "delete_confirm": "Usunąć listę {name}?",
@@ -2118,6 +2126,9 @@
     "panel_goes_on": "Panel aktualizuje się mimo to. Do ponowienia później: {names}",
     "skip_stuck": "⚠ {name}: Docker nie odpowiada, pomijam. Zrestartuj go na serwerze i ponów",
     "notify_partial": "Panel zaktualizowany do {version}. Do ponowienia: {names}",
+    "held": "{name}: zostaje w wersji {version} (tak wybrano)",
+    "held_toast": "{name} zostaje w obecnej wersji. Następne wydanie zaproponuję normalnie.",
+    "not_waiting": "Ten węzeł nie czeka już na ponowienie.",
     "retry_note": "⚠ Do ponowienia w Ustawienia → Aktualizacje: {names}"
   },
   "updater": {
@@ -2215,6 +2226,12 @@
     "confirm_refresh": "Odświeżyć obraz {image} dla „{name}”? Kontener powstanie od nowa tylko, gdy obraz się zmienił (chwila przerwy).",
     "newer_local": "nowszy obraz pobrany",
     "newer_local_hint": "Na węźle jest już nowszy obraz z tym tagiem — odśwież, aby go użyć.",
+    "stay": "Zostań przy {version}",
+    "stay_old": "Zostań przy obecnej wersji",
+    "held": "zostaje",
+    "held_hint": "Aktualizacja wszystkiego pomija ten węzeł do następnego wydania. Możesz go zaktualizować przyciskiem w tym wierszu.",
+    "ssh_hint": "Możesz też zaktualizować go sam: zaloguj się na ten serwer przez SSH i wklej:",
+    "ssh_note": "Gdy pobieranie się przerwie, wklej polecenie jeszcze raz. Jeśli nowa wersja nie wstanie, wróci poprzednia. Na serwerze bez sudo usuń słowo sudo, a jeśli kontener węzła ma inną nazwę niż deployra-backend, popraw ją.",
     "retry_title": "Do ponowienia: {count}",
     "retry": "Ponów",
     "retry_hint": "Zostały w starej wersji, bo nie odpowiadały albo aktualizacja się nie udała."
@@ -2970,6 +2987,10 @@
     "blocked": "Adres {host} jest zablokowany (usługa metadanych chmury albo link-local)"
   },
   "fwd": {
+    "passphrase": "Hasło do strony",
+    "enter": "Wejdź",
+    "or_account": "albo zaloguj się kontem",
+    "bad_passphrase": "Złe hasło.",
     "title": "Zaloguj się",
     "username": "Login",
     "password": "Hasło",

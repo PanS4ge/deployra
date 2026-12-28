@@ -33,8 +33,11 @@ def page(request: Request, panel: Panel = Depends(get_panel), user: dict = SETTI
 @router.get("/settings/updates/components")
 async def components(request: Request, panel: Panel = Depends(get_panel), user: dict = SETTINGS):
     items = await updates.components(panel)
-    return render(request, "partials/update_components.html", items=items, target=updates.target_version(panel),
-                  pending=updates.pending(panel), describe=updates.describe, retry=updates.retry_list(panel, items))  # fmt: skip
+    target, retry = updates.target_version(panel), updates.retry_list(panel, items)
+    by_ssh = [(i, updates.ssh_command(panel, i, target)) for i in retry if i["key"].startswith("node-")]
+    held = {i["key"] for i in items if i.get("behind") and updates.held(panel, i["key"], target)}
+    return render(request, "partials/update_components.html", items=items, target=target, pending=updates.pending(panel),
+                  describe=updates.describe, retry=retry, by_ssh=by_ssh, held=held)  # fmt: skip
 
 
 @router.post("/settings/updates")
@@ -76,6 +79,15 @@ async def start(request: Request, target: str = Form(""), only: str = Form(""), 
     job = updates.start(panel, target or None, keys)
     panel.db.set_setting("update_snooze", None)
     return redirect(request, f"/jobs/{job.id}", t("upd.started"))
+
+
+@router.post("/settings/updates/hold")
+def hold(key: str = Form(...), panel: Panel = Depends(get_panel), user: dict = SETTINGS):
+    try:
+        name = updates.hold(panel, key)
+    except LookupError as exc:
+        return toast(str(exc), "err", status=400)
+    return refresh(t("upd.held_toast", name=name))
 
 
 @router.post("/updates/snooze")

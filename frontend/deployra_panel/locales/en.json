@@ -1,6 +1,14 @@
 {
   "_language": "English",
   "access": {
+    "login_users_hint": "Turn on only the people who should get in. When nobody is turned on, every panel account can enter.",
+    "passphrase": "Shared password (no account needed)",
+    "passphrase_set": "set",
+    "passphrase_keep": "leave empty to keep it",
+    "passphrase_none": "empty = accounts only",
+    "passphrase_hint": "Anyone who knows this password can open the site without a username. At least 8 characters. Changing it signs out everyone who used the old one.",
+    "passphrase_off": "Remove the shared password",
+    "passphrase_totp": "A shared password bypasses 2FA. Turn off required 2FA or remove the shared password.",
     "all": "all conditions",
     "any": "any condition",
     "delete_confirm": "Delete list {name}?",
@@ -2118,6 +2126,9 @@
     "panel_goes_on": "The panel updates anyway. To retry later: {names}",
     "skip_stuck": "⚠ {name}: Docker is not responding, skipping. Restart it on the server and try again",
     "notify_partial": "Panel updated to {version}. To retry: {names}",
+    "held": "{name}: stays on version {version} (your choice)",
+    "held_toast": "{name} stays on its current version. The next release will be offered as usual.",
+    "not_waiting": "This node is no longer waiting for a retry.",
     "retry_note": "⚠ To retry in Settings → Updates: {names}"
   },
   "updater": {
@@ -2215,6 +2226,12 @@
     "confirm_refresh": "Refresh image {image} for “{name}”? The container is recreated only if the image changed (a brief interruption).",
     "newer_local": "newer image pulled",
     "newer_local_hint": "The node already has a newer image with this tag — refresh to use it.",
+    "stay": "Stay on {version}",
+    "stay_old": "Stay on the current version",
+    "held": "staying",
+    "held_hint": "Updating everything skips this node until the next release. You can still update it with the button in this row.",
+    "ssh_hint": "You can also update it yourself: log in to that server over SSH and paste:",
+    "ssh_note": "If the download breaks, paste the command again. If the new version does not start, the previous one comes back. On a server without sudo, remove the word sudo, and if the node container is not named deployra-backend, change the name.",
     "retry_title": "To retry: {count}",
     "retry": "Retry",
     "retry_hint": "They stayed on the old version because they did not respond or the update failed."
@@ -2970,6 +2987,10 @@
     "blocked": "Address {host} is blocked (cloud metadata service or link-local)"
   },
   "fwd": {
+    "passphrase": "Site password",
+    "enter": "Enter",
+    "or_account": "or sign in with an account",
+    "bad_passphrase": "Wrong password.",
     "title": "Sign in",
     "username": "Username",
     "password": "Password",

@@ -26,6 +26,7 @@ USERNAME = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 MODES = ("none", "deployra", "basic")
 LOCK_AFTER, LOCK_SECONDS = 10, 900
 DEFAULT_SESSION_HOURS = 12
+SHARED = "(passphrase)"  # wejście na wspólne hasło w X-Deployra-User; nawiasów nie może mieć żaden login
 
 
 def panel_user_allowed(acl: dict, user: dict) -> bool:
@@ -164,6 +165,25 @@ def check_totp(panel: Any, account: dict, code: str) -> bool:
     return True
 
 
+# --- wspólne hasło listy (bez konta) --------------------------------------------------------------
+
+
+def hash_passphrase(value: str) -> str:
+    _check_password(value)
+    return hash_password(value)
+
+
+def passphrase_ok(acl: dict, value: str) -> bool:
+    stored = acl.get("passphrase")
+    ok = verify_password(value, stored or dummy_hash())
+    return bool(stored) and ok
+
+
+def revoke_shared(panel: Any, acl_id: int) -> None:
+    """Zmiana albo usunięcie wspólnego hasła kończy sesje, które na nie weszły."""
+    panel.db.execute("DELETE FROM forward_sessions WHERE acl_id = ? AND account_id IS NULL AND user_id IS NULL", [acl_id])
+
+
 def logged_in(panel: Any, account_id: int, ip: str) -> None:
     panel.db.update("access_accounts", account_id, last_login_at=time.time(), last_login_ip=ip[:64])
 
@@ -205,6 +225,10 @@ def session(panel: Any, raw: str | None, host: str) -> dict | None:
         if not account or not account["enabled"] or account["acl_id"] != acl["id"]:
             return None
         who = account["username"]
+    elif not row.get("user_id"):
+        if not acl.get("passphrase"):
+            return None
+        who = SHARED
     else:
         user = panel.db.get("users", row.get("user_id") or 0)
         if not user or not panel_user_allowed(acl, user):

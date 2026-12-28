@@ -64,7 +64,8 @@ def _secure_headers(response: Response) -> Response:
     response.headers["Content-Security-Policy"] = CSP
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    # nie „no-referrer”: przeglądarka wysyła wtedy „Origin: null” i _csrf_ok odrzuca każdy formularz
+    response.headers["Referrer-Policy"] = "same-origin"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response
 
@@ -86,7 +87,8 @@ def _page(request: Request, panel: Panel, host: str, acl: dict, *, status: int =
         panel_login = f"https://{domain}/login?" + urlencode({"next": start})
     response = templates.TemplateResponse(
         request, "auth/forward_login.html",
-        {"t": t, "lang": lang(), "host": host, "csrf": csrf, "rd": rd, "step": step, "panel_login": panel_login, **ctx},
+        {"t": t, "lang": lang(), "host": host, "csrf": csrf, "rd": rd, "step": step, "panel_login": panel_login,
+         "shared": bool(acl.get("passphrase")), "has_accounts": bool(access_accounts.accounts(panel, acl["id"])), **ctx},
         status_code=status,
     )  # fmt: skip
     response.set_cookie(CSRF_COOKIE, csrf, max_age=1800, httponly=True, secure=_https(request), samesite="strict", path="/__deployra_auth")
@@ -164,7 +166,7 @@ def login_page(request: Request, rd: str = "/", panel: Panel = Depends(get_panel
 
 
 @router.post("/auth/forward/login")
-async def login(request: Request, username: str = Form(""), password: str = Form(""), csrf: str = Form(""), rd: str = Form("/"),
+async def login(request: Request, username: str = Form(""), password: str = Form(""), passphrase: str = Form(""), csrf: str = Form(""), rd: str = Form("/"),
                 panel: Panel = Depends(get_panel)):  # fmt: skip
     ctx = _context(request, panel)
     if isinstance(ctx, Response):
@@ -177,6 +179,8 @@ async def login(request: Request, username: str = Form(""), password: str = Form
     if await run_in_threadpool(limiter.blocked, ip):
         await _ban(panel, ip)
         return _page(request, panel, host, acl, status=429, rd=rd, error=t("fwd.too_many"))
+    if passphrase and acl.get("passphrase"):
+        return await _shared_login(request, panel, host, acl, passphrase, ip, rd)
     key = f"{acl['id']}:{username.lower()}"
     wait = await run_in_threadpool(limiter.delay, key)
     if wait:
@@ -201,6 +205,24 @@ async def login(request: Request, username: str = Form(""), password: str = Form
     if acl.get("require_totp"):
         return _page(request, panel, host, acl, status=403, rd=rd, error=t("fwd.totp_required"))
     return await _finish(request, panel, host, acl, account, ip, rd)
+
+
+async def _shared_login(request: Request, panel: Panel, host: str, acl: dict, passphrase: str, ip: str, rd: str) -> Response:
+    """Wspólne hasło listy. Opóźnienie liczy się dla adresu, żeby zgadujący nie spowalniał pozostałych."""
+    from ..services import audit
+
+    limiter, key = panel.fwd_limiter, f"{acl['id']}:{access_accounts.SHARED}:{ip}"
+    wait = await run_in_threadpool(limiter.delay, key)
+    if wait:
+        await asyncio.sleep(wait)
+    if not await run_in_threadpool(access_accounts.passphrase_ok, acl, passphrase[:1024]):
+        await run_in_threadpool(limiter.fail, ip, key)
+        audit.record(panel, "access_login", email=access_accounts.SHARED, ip=ip, target=host, ok=False, reason="bad")
+        return _page(request, panel, host, acl, status=401, rd=rd, error=t("fwd.bad_passphrase"))
+    await run_in_threadpool(limiter.reset, ip, key)
+    raw = await run_in_threadpool(access_accounts.create_session, panel, acl, host, ip, request.headers.get("user-agent"))
+    audit.record(panel, "access_login", email=access_accounts.SHARED, ip=ip, target=host)
+    return _enter(request, acl, raw, rd)
 
 
 @router.post("/auth/forward/totp")
@@ -235,6 +257,10 @@ async def _finish(request: Request, panel: Panel, host: str, acl: dict, account:
     from ..services import audit
 
     audit.record(panel, "access_login", email=account["username"], ip=ip, target=host)
+    return _enter(request, acl, raw, rd)
+
+
+def _enter(request: Request, acl: dict, raw: str, rd: str) -> Response:
     response = RedirectResponse(safe_next(rd), status_code=303)
     _set_session(response, request, raw, int(acl.get("session_hours") or access_accounts.DEFAULT_SESSION_HOURS))
     response.delete_cookie(CSRF_COOKIE, path="/__deployra_auth")

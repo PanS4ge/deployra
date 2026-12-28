@@ -27,13 +27,19 @@ class BackendUpdates:
         return self.sidecar if self.own.mode is None and self.sidecar.mode is not None else self.own
 
     def info(self, log_lines: int = 0) -> dict[str, Any]:
-        out = self._pick().info(log_lines)
+        agent = self._pick()
+        if agent is self.own:
+            self.updater.settle()
+        out = agent.info(log_lines)
         if not out["available"]:
             out["reason"] = self.updater.reason or "no_updater"  # panel pokaże, czego brakuje (socket, wolumen, obraz…)
         return out
 
     def request(self, version: str) -> dict[str, Any]:
-        return self._pick().request(version)
+        agent = self._pick()
+        if agent is self.own:
+            self.updater.settle()  # przerwana aktualizacja nie może blokować ponowienia
+        return agent.request(version)
 
     def peers(self) -> list[dict[str, Any]]:
         return self.updater.peers()

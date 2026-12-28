@@ -414,6 +414,8 @@ def start(panel: Any, target: str | None = None, only: set[str] | None = None, a
     if any(job.kind == "update" and not job.done for job in panel.jobs.list()):
         raise LookupError(t("upd.already_running"))
     version = normalize(target or target_version(panel))
+    if only:  # świadomie wybrany komponent: „zostaje w starej wersji” przestaje obowiązywać
+        release(panel, only)
     title = t("upd.job_title_auto" if auto else "upd.job_title", version=version)
     return panel.jobs.start("update", title, lambda job: run(panel, job, version, only))
 
@@ -428,6 +430,8 @@ async def run(panel: Any, job: Job, target: str, only: set[str] | None = None) -
         if item.get("service"):
             if f"node-{item['service']['node_id']}" not in stuck:
                 services.append(item)
+        elif only is None and held(panel, item["key"], target):
+            job.log(t("upd.held", name=item["name"], version=item["version"] or "?"))
         elif not item["online"]:
             job.log(t("upd.skip_offline", name=item["name"], error=item.get("error") or "offline"))
             later.append(item)
@@ -497,6 +501,53 @@ def retry_list(panel: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return left
 
 
+# --- po nieudanej aktualizacji: polecenie na SSH albo zostanie w obecnej wersji ---
+
+
+def held(panel: Any, key: str, target: str) -> bool:
+    """Administrator zostawił ten węzeł w starej wersji. Dotyczy jednego wydania — następne zostanie zaproponowane."""
+    return same_version((panel.db.setting("update_hold") or {}).get(key), target)
+
+
+def hold(panel: Any, key: str) -> str:
+    """Zostawia węzeł z listy „do ponowienia” w obecnej wersji. Zwraca jego nazwę."""
+    stored = panel.db.setting("update_retry") or {}
+    row = next((r for r in stored.get("items") or [] if r["key"] == key and key.startswith("node-")), None)
+    if not row:
+        raise LookupError(t("upd.not_waiting"))
+    panel.db.set_setting("update_hold", {**(panel.db.setting("update_hold") or {}), key: target_version(panel)})
+    rows = [r for r in stored["items"] if r["key"] != key]
+    panel.db.set_setting("update_retry", {**stored, "items": rows} if rows else None)
+    return row["name"]
+
+
+def release(panel: Any, keys: set[str]) -> None:
+    stored = panel.db.setting("update_hold") or {}
+    if keys & stored.keys():
+        panel.db.set_setting("update_hold", {k: v for k, v in stored.items() if k not in keys} or None)
+
+
+def ssh_command(panel: Any, item: dict[str, Any], target: str) -> str | None:
+    """Ta sama podmiana kontenera co z panelu, ale uruchomiona ręcznie na serwerze. Obraz pobiera się osobno, więc przerwane
+    pobieranie można powtórzyć, a pomocnik działa w tle — zerwane SSH nie zostawi serwera bez węzła."""
+    from .sync import DEFAULT_IMAGES
+
+    images = (panel.db.setting("image_prefix") or DEFAULT_IMAGES).strip().rstrip("-")
+    mode = (item.get("update") or {}).get("mode")
+    if not item["key"].startswith("node-") or mode in ("native", "source") or not re.fullmatch(r"[A-Za-z0-9._:-]+(/[A-Za-z0-9._-]+)+", images):
+        return None
+    version = normalize(target)
+    image = f"{images}-backend:{version}"
+    return "\n".join((
+        f"sudo docker pull {image} && \\",
+        "{ sudo docker rm deployra-backend-update 2>/dev/null; \\",
+        "sudo docker run -d --rm --name deployra-backend-update --network none --label deployra.system=updater \\",
+        f"  --volumes-from deployra-backend {image} \\",
+        f"  python -m deployra_backend.services.self_update deployra-backend {version} && \\",
+        "sudo docker logs -f deployra-backend-update; }",
+    ))
+
+
 async def _refresh_service(panel: Any, job: Job, item: dict[str, Any]) -> bool:
     """Wejście / strony statyczne: węzeł pobiera obraz nginx na nowo; gdy się zmienił, kontener powstaje od nowa."""
     service, name = item["service"], item["name"]
@@ -544,6 +595,7 @@ async def _await_version(job: Job, item: dict[str, Any], target: str, stuck: Any
     limit = REMOTE_TIMEOUT if (item.get("update") or {}).get("mode") in ("source", "native") else IMAGE_TIMEOUT
     deadline = time.monotonic() + limit
     last, offline, done_at = None, False, None
+    returned, gone = False, 0  # wrócił po przerwie; ile razy z rzędu nie było już aktualizatora
     while time.monotonic() < deadline:
         await asyncio.sleep(POLL)
         try:
@@ -553,7 +605,7 @@ async def _await_version(job: Job, item: dict[str, Any], target: str, stuck: Any
                 job.log(t("upd.restarting", name=name))
                 offline = True
             continue
-        offline = False
+        returned, offline = returned or offline, False
         if same_version(data.get("version"), target):
             job.log(t("upd.running_version", name=name, version=target))
             return True
@@ -567,6 +619,11 @@ async def _await_version(job: Job, item: dict[str, Any], target: str, stuck: Any
             return False
         if not same_version(data.get("target"), target):
             continue
+        if returned and not stuck and data.get("state") == "running" and data.get("mode") == "image" and data.get("step") != "launching":
+            gone = gone + 1 if await _updater_gone(client) else 0
+            if gone >= 2:  # za drugim razem: aktualizator mógł właśnie skończyć i zapisać wynik
+                job.log(f"✖ {name}: {t('updater.interrupted')}")
+                return False
         if data.get("state") == "error":
             await _log_tail(job, name, client)
             return False
@@ -577,6 +634,17 @@ async def _await_version(job: Job, item: dict[str, Any], target: str, stuck: Any
                 return False
     job.log(t("upd.wait_timeout", name=name, minutes=limit // 60))
     return False
+
+
+async def _updater_gone(client: Any) -> bool:
+    """Węzeł wrócił w starej wersji, a kontenera aktualizatora już nie ma. Nowsze węzły same zgłaszają przerwanie."""
+    try:
+        containers = await asyncio.wait_for(client.get("/api/containers"), 10)
+    except (RemoteError, httpx.HTTPError, asyncio.TimeoutError):
+        return False
+    if not isinstance(containers, list) or not backend_container(containers):  # niepełna lista albo to nie węzeł
+        return False
+    return not any(c.get("system") == "updater" and c.get("state") not in ("created", "exited", "dead") for c in containers)
 
 
 def helper_spec(containers: list[dict], info: dict, target: str) -> dict[str, Any]:

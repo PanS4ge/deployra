@@ -1,4 +1,5 @@
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -570,3 +571,64 @@ async def test_unreachable_gateway_updated_by_node_and_ingress_refreshed(admin, 
         assert await updates._refresh_service(panel, job, svc)
         assert service_node.posts == ["/api/update/system/ingress"]
     assert synced == [node_id]  # konfigurację wejścia panel wgrywa tylko po odtworzeniu kontenera
+
+
+class RestartedNode:
+    """Węzeł w starej wersji: raz nie odpowiada (restart serwera), potem wraca ze stanem „pobieram obrazy”."""
+
+    def __init__(self, updater: bool, polls: int = 6):
+        self.updater, self.polls, self.asked = updater, polls, 0
+
+    async def get(self, path, **kw):
+        if path == "/api/containers":
+            rows = [{"id": "b", "name": "deployra-backend", "system": "backend", "state": "running"}]
+            return rows + ([{"id": "u", "name": "deployra-backend-update", "system": "updater", "state": "running"}] if self.updater else [])
+        self.asked += 1
+        if self.asked == 2:
+            raise httpx.ConnectError("restart")
+        done = self.updater and self.asked > self.polls
+        return {"version": "9.9.9" if done else "1.0.0", "target": "9.9.9", "state": "running", "step": "pulling", "mode": "image"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("updater", [False, True])
+async def test_interrupted_update_ends_waiting(monkeypatch, updater):
+    from deployra_panel.i18n import t
+
+    monkeypatch.setattr(updates, "POLL", 0)
+    lines = []
+    node = RestartedNode(updater)
+    ok = await updates._await_version(SimpleNamespace(log=lines.append), _item("node-1", "frog", node), "9.9.9")
+    assert ok is updater  # aktualizator pracuje dalej → czekamy na nową wersję
+    assert (f"✖ frog: {t('updater.interrupted')}" in lines) is not updater
+    assert updater or node.asked == 4
+
+
+@pytest.mark.anyio
+async def test_failed_node_offers_ssh_command_or_staying(admin, monkeypatch):
+    panel = admin.app.state.panel
+    frog = FakeRemote("1.0.0")
+    items = [{**_item("node-2", "frog02", frog), "behind": True}]
+
+    async def fake_components(_panel, log_lines=0):
+        return items
+
+    monkeypatch.setattr(updates, "POLL", 0)
+    monkeypatch.setattr(updates, "components", fake_components)
+    panel.db.set_setting("update_latest", {"version": NEWER})
+    panel.db.set_setting("update_retry", {"target": NEWER, "job_id": "x", "items": [{"key": "node-2", "name": "frog02"}]})
+    page = admin.get("/settings/updates/components").text
+    assert f"deployra-backend:{NEWER}" in page and "--volumes-from deployra-backend" in page and "/settings/updates/hold" in page
+    assert updates.ssh_command(panel, {**items[0], "update": {"mode": "native"}}, NEWER) is None  # usługa systemd, nie kontener
+
+    assert admin.post("/settings/updates/hold", data={"key": "gateway"}).status_code == 400
+    assert admin.post("/settings/updates/hold", data={"key": "node-2"}).status_code < 300
+    assert updates.retry_list(panel, items) == [] and updates.held(panel, "node-2", NEWER)
+    assert not updates.held(panel, "node-2", "99.0.1")  # następne wydanie już go obejmie
+    page = admin.get("/settings/updates/components").text
+    assert "--volumes-from" not in page and "zostaje" in page
+    await updates.run(panel, Job("update", "test"), NEWER)
+    assert frog.calls == []  # aktualizacja wszystkiego go pomija
+    updates.release(panel, {"node-2"})
+    await updates.run(panel, Job("update", "test"), NEWER, {"node-2"})
+    assert frog.calls == [NEWER]

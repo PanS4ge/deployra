@@ -270,6 +270,7 @@ token; without it the panel refuses the request, so passwords can only be guesse
 - a JavaScript-free sign-in page with a strict CSP, a CSRF token and an `Origin` check.
 
 The app receives an `X-Deployra-User` header (account username or panel account email); the header is always cleared from clients.
+A list's **shared password** lets people in without an account (the header is then `(passphrase)`); it can't be combined with required 2FA.
 **Panel accounts can sign in too** (optionally only selected ones) keeps panel-account login, which needs the panel domain. Older
 lists with Basic passwords move to accounts automatically when the panel starts.
 

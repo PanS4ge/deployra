@@ -41,6 +41,7 @@ SOCKETS = ("/var/run/docker.sock", "/run/docker.sock")
 PEERS = ("panel", "gateway")  # komponenty bez docker.sock — podmienia je backend z tego samego hosta
 CACHE_SECONDS = 60
 VERIFY_SECONDS = 180
+LAUNCH_SECONDS = 180  # tyle może powstawać pomocnik na przeciążonym serwerze, zanim uznamy, że go nie ma
 # wartości, które kontener dziedziczy po obrazie — nowy obraz ma dać swoje
 INHERITED = ("Cmd", "Entrypoint", "WorkingDir", "User", "ExposedPorts", "Volumes", "Healthcheck", "StopSignal", "Shell", "OnBuild")
 
@@ -145,6 +146,39 @@ class SelfUpdater:
                 raise LookupError(tr("srv.upd.running", version=version))
             api.remove_container(old["Id"], force=True)
 
+    def settle(self) -> None:
+        """Pomocnik zniknął (restart serwera, brak pamięci), a stan został „w toku” — zapisujemy, że aktualizację przerwano."""
+        if read_kv(self.dir / "status").get("state") not in ("queued", "running"):
+            return
+        info = self.me()
+        if info:
+            self._settle(self.dir, info["Name"].lstrip("/"), __version__)
+
+    def _settle(self, directory: Path, name: str, current: str | None = None) -> None:
+        status = read_kv(directory / "status")
+        if status.get("state") not in ("queued", "running"):
+            return
+        try:
+            age = time.time() - float(status.get("updated") or 0)
+        except ValueError:
+            age = LAUNCH_SECONDS
+        if status.get("step") in ("queued", "launching") and age < LAUNCH_SECONDS:
+            return
+        try:
+            found = self.docker().api.containers(all=True, filters={"name": f"^/{name}-update$"})
+        except Exception:  # noqa: BLE001 — Docker nie odpowiada: nie wiemy, więc nie zgadujemy
+            return
+        if any(c.get("State") not in ("created", "exited", "dead") for c in found):
+            return
+        if read_kv(directory / "status") != status:  # pomocnik właśnie skończył i sam zapisał wynik
+            return
+        version = status.get("version", "")
+        if current and same_version(version, current):  # nowa wersja działa, zabrakło tylko sprzątania
+            write_status(directory, "done", version, "done")
+            return
+        append_log(directory, f"✖ {name}-update is gone — the update was interrupted at: {status.get('step')}")
+        write_status(directory, "error", version, "interrupted")
+
     # --- panel i bramka na tym samym hoście Dockera (bez własnego aktualizatora) ---
 
     def peers(self) -> list[dict]:
@@ -161,6 +195,7 @@ class SelfUpdater:
             if component not in PEERS:
                 continue
             name = ((c.get("Names") or ["/"])[0]).lstrip("/")
+            self._settle(self.dir / "peers" / name, name)
             status = read_kv(self.dir / "peers" / name / "status")
             out.append({"id": c["Id"], "name": name, "component": component, "image": c.get("Image"), "state": status.get("state", "idle"),
                         "target": status.get("version"), "step": status.get("step"), "message": status.get("message", ""),

@@ -651,6 +651,13 @@ async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: di
             "login_mode": mode, "deployra_login": int(mode == "deployra"), "login_users": login_users, "allow_panel": int(allow_panel),
             "require_totp": int(bool(form.get("require_totp"))) if mode == "deployra" else 0, "session_hours": hours,
         }  # fmt: skip
+        phrase = str(form.get("passphrase") or "") if mode == "deployra" else ""
+        if mode != "deployra" or form.get("passphrase_off"):
+            values["passphrase"] = None
+        elif phrase:
+            values["passphrase"] = await run_in_threadpool(access_accounts.hash_passphrase, phrase)
+        if values["require_totp"] and values.get("passphrase", (old or {}).get("passphrase")):
+            raise ValueError(t("access.passphrase_totp"))  # wspólne hasło omijałoby wymagany drugi składnik
     except (ValidationError, ValueError) as exc:
         return toast(_errors(exc), "err", status=400)
     if old and old.get("users"):
@@ -658,6 +665,8 @@ async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: di
     acl_id, result = await save_and_push(panel, "access_lists", acl_id, values)
     if old and access_accounts.mode_of(old) != mode:  # zmiana trybu: dotychczasowe sesje logowania Deployra przestają działać
         access_accounts.revoke_acl(panel, acl_id)
+    elif old and "passphrase" in values:
+        access_accounts.revoke_shared(panel, acl_id)
     message, level = proxy_state.push_message(result)
     if old is None:  # nowa lista — od razu do edycji, żeby dodać konta
         return redirect(request, f"/proxy/access/{acl_id}", message, level)
