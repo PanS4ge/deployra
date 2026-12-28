@@ -50,7 +50,7 @@ def all_ports(text: str | None) -> list[int]:
 def free_for_apps(node: dict) -> list[int] | None:
     """Otwarte porty węzła, które można dać aplikacjom: bez portu samego węzła i wspólnego wejścia stron. None = bez ograniczeń."""
     ports = all_ports(node.get("open_ports"))
-    used = {urlparse(node.get("api_url") or "").port or external_wg.NODE_PORT, node.get("ingress_port")}
+    used = {urlparse(node.get("api_url") or "").port or external_wg.NODE_PORT, node.get("ingress_port"), node.get("relay_port")}
     return [p for p in ports if p not in used] if ports else None
 
 

@@ -8,7 +8,7 @@
       @input="const n = $event.target.name, v = $event.target.value; if (n === 'domains') domainsText = v; if (n === 'host') host = v"
       @change="if ($event.target.name === 'cert') cert = $event.target.value"
       x-data="{
-        ttype: '{{ tg.type or 'node' }}',
+        ttype: '{{ 'lan' if tg.relay else (tg.type or 'node') }}',
         ingress: '{{ site.ingress or 'public' }}',
         scheme: '{{ tg.scheme or 'http' }}',
         port: '{{ tg.port or '' }}',
@@ -146,6 +146,7 @@
       <div class="seg">
         <label><input type="radio" name="target_type" value="node" x-model="ttype"><span><i class="bi bi-hdd-network"></i> {{ t("site.node_port") }}</span></label>
         <label><input type="radio" name="target_type" value="address" x-model="ttype"><span><i class="bi bi-router"></i> {{ t("site.any_address") }}</span></label>
+        <label><input type="radio" name="target_type" value="lan" x-model="ttype" @change="scheme = 'http'"><span><i class="bi bi-house-gear"></i> {{ t("site.lan_target") }}</span></label>
       </div>
       <div class="form-grid">
         <div class="field" x-show="ttype === 'node'"><label>{{ t("apps.node") }}</label>
@@ -161,10 +162,11 @@
             </button>
           </div>
         </div>
-        <div class="field" x-show="ttype === 'address'"><label>Host / IP</label><input class="input mono" name="host" value="{{ tg.host or '' }}" placeholder="192.168.1.50"></div>
-        <div class="field" x-show="ttype === 'address'"><label>{{ t("site.via_node") }}</label>
+        <div class="field" x-show="ttype !== 'node'"><label>Host / IP</label><input class="input mono" name="host" value="{{ tg.host or '' }}" placeholder="192.168.1.50"></div>
+        <div class="field" x-show="ttype !== 'node'"><label>{{ t("site.via_node") }}</label>
           <select class="select" name="via_node"><option value="">—</option>{% for n in nodes %}<option value="{{ n.id }}" {{ "selected" if tg.via_node == n.id }}>{{ n.name }}</option>{% endfor %}</select>
-          <div class="hint">{{ t("site.via_node_hint") }}</div>
+          <div class="hint" x-show="ttype === 'address'">{{ t("site.via_node_hint") }}</div>
+          <div class="hint" x-show="ttype === 'lan'">{{ t("site.lan_hint") }}</div>
         </div>
         <div class="field"><label>{{ t("site.scheme") }}</label><select class="select" name="scheme" x-model="scheme"><option value="http">http</option><option value="https">https</option></select></div>
         <div class="field"><label>Port</label><input class="input" name="port" type="number" min="1" max="65535" x-model="port" required></div>

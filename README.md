@@ -283,6 +283,9 @@ Docker bridge. **Route test** in the host form checks each hop: panel → node (
 gateway → target (HTTP as nginx sees it). **Config on gateways** shows what each gateway's nginx has on disk for the host, and saving
 a host names the gateway that didn't accept the config.
 
+The **Node's local network** target (e.g. `192.168.0.29:80`) also works on nodes without a tunnel: the gateway sends traffic to the
+node and a small nginx there passes it on inside its own network. No routes or subnets; http only for now.
+
 ## WebSSH and terminal
 
 The **container terminal** is in the app header (no detour through Files). It survives Cloudflare and nginx idle timeouts (ping every

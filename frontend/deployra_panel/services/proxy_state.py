@@ -17,6 +17,10 @@ def resolve_target(panel: Any, target: dict | None, nodes: dict[int, dict]) -> U
     """Cel w bazie → Upstream z adresem widzianym przez bramkę (IP węzła w tunelu)."""
     if not target:
         return None
+    if node_ingress.is_lan(target):  # sieć lokalna węzła: bramka widzi tylko węzeł
+        node = nodes.get(int(target["via_node"]))
+        port, host = node_ingress.entry_port(node), panel.node_upstream_host(node) if node else None
+        return Upstream(scheme="http", host=host, port=port, path=target.get("path") or "") if port and host else None
     if target.get("type") == "node":
         node = nodes.get(int(target.get("node_id") or 0))
         if not node:

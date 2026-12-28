@@ -275,6 +275,9 @@ internet → bramka brzegowa → hub → węzeł → serwer WG. Przy zapisie hos
 (domyślnie /24) w trzech miejscach: hub (AllowedIPs peera), węzeł (NAT na żywo, bez restartu tunelu) i bramka brzegowa (trasy).
 NAT na węźle nie zakłada interfejsu wyjściowego, więc działa też dla sieci za `wg0` serwera WG albo mostem Dockera.
 
+Cel **Sieć lokalna węzła** (np. `192.168.0.29:80`) działa też na węźle bez tunelu: bramka wysyła ruch do węzła, a mały nginx na nim
+podaje go dalej w swojej sieci. Bez tras i podsieci; na razie tylko po http.
+
 **Test trasy** w formularzu hosta sprawdza każdy odcinek osobno: panel → węzeł (API), węzeł → cel (TCP, z interfejsem, którym idzie
 ruch), bramka → cel (HTTP jak nginx) — i podpowiada, co poprawić. **Konfiguracja na bramkach** pokazuje, co nginx każdej bramki ma
 na dysku dla tego hosta, a zapis hosta mówi, która bramka nie przyjęła konfiguracji.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Any
 
 import httpx
@@ -19,7 +20,7 @@ from ..deps import current_user, require
 from ..permissions import Permission, has
 from ..services import certs as certs_svc, sftp_access
 from ..security import client_ip
-from ..services import dns, proxy_state, site_guard
+from ..services import dns, node_ingress, proxy_state, site_guard
 from ..web import redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -339,6 +340,18 @@ def _target_from(form: Any, prefix: str = "") -> dict:
     host = str(form.get(f"{prefix}host") or "").strip()
     up = Upstream(scheme=scheme, host=host, port=port, path=path)
     via = int(form.get(f"{prefix}via_node") or 0) or None
+    if kind == "lan":
+        if not via:
+            raise ValueError(t("msg.pick_node"))
+        try:
+            address = ipaddress.IPv4Address(up.host)
+        except ValueError:
+            address = None
+        if not address or not address.is_private or address.is_loopback or address.is_unspecified:
+            raise ValueError(t("site.lan_bad_host"))
+        if scheme != "http":
+            raise ValueError(t("site.lan_http_only"))
+        return {"type": "address", "host": up.host, "port": port, "scheme": scheme, "path": path, "via_node": via, "relay": True}
     return {"type": "address", "host": up.host, "port": port, "scheme": scheme, "path": path, "via_node": via}
 
 
@@ -364,7 +377,7 @@ async def _route_through_node(panel: Panel, target: dict | None) -> str | None:
     """Host „adres za węzłem”: brakującą podsieć adresu dopisujemy węzłowi (hub, NAT na węźle, trasy bramki brzegowej)."""
     from ..services import sync
 
-    if not target or target.get("type") != "address" or not target.get("via_node"):
+    if not target or target.get("type") != "address" or not target.get("via_node") or target.get("relay"):
         return None
     node = panel.node(int(target["via_node"]))
     if not node or node.get("transport") != "tunnel":
@@ -415,6 +428,15 @@ async def save_site(request: Request, panel: Panel = Depends(get_panel), user: d
             values["advanced"] = ""
     except (ValidationError, ValueError) as exc:
         return toast(_errors(exc), "err", status=400)
+
+    if kind == "proxy" and node_ingress.is_lan(values["target"]):
+        node = panel.db.get("nodes", values["target"]["via_node"])
+        try:
+            if not node:
+                raise ValueError(t("msg.no_node"))
+            await node_ingress.ensure_relay(panel, node)
+        except ValueError as exc:
+            return toast(str(exc), "err", status=400)
 
     cert_choice = str(form.get("cert") or "")
     new_cert = None

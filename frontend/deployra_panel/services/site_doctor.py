@@ -143,9 +143,9 @@ async def route_steps(panel: Any, site: dict) -> list[dict]:
         except (RemoteError, httpx.HTTPError) as exc:
             hops.append(_step(name, False, getattr(exc, "detail", None) or str(exc), t("route.hint_node")))
         if target.get("type") == "address" and upstream:
-            name = t("route.node_target", node=node["name"], target=f"{upstream.host}:{upstream.port}")
+            name = t("route.node_target", node=node["name"], target=f"{target['host']}:{target['port']}")
             try:
-                probe = await panel.node_client(node).post("/api/net/probe", json={"host": upstream.host, "port": upstream.port})
+                probe = await panel.node_client(node).post("/api/net/probe", json={"host": target["host"], "port": int(target["port"])})
                 hops.append(_step(name, bool(probe.get("ok")), probe.get("error") or (f"{probe.get('ms')} ms" + (f" · {probe['via']}" if probe.get("via") else "")),
                                   None if probe.get("ok") else t("route.hint_target")))  # fmt: skip
             except (RemoteError, httpx.HTTPError) as exc:
