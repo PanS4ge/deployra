@@ -294,7 +294,7 @@ curl -H 'X-Deployra-Key: dpl_key_…' https://app.example.com/api/list
 It can also go into a link: `https://app.example.com/film.mp4?dpl_key=dpl_key_…`. The gateway cuts the key out before the request
 reaches the app. Every visitor can see a key placed in a link or in page code, so limit it to selected addresses there.
 
-Addresses without protection and keys need gateway 5.4.0.
+Addresses without protection and keys need gateway 5.3.2.
 A list's **shared password** lets people in without an account (the header is then `(passphrase)`); it can't be combined with required 2FA.
 **Panel accounts can sign in too** (optionally only selected ones) keeps panel-account login, which needs the panel domain. Older
 lists with Basic passwords move to accounts automatically when the panel starts.
@@ -573,7 +573,7 @@ node version 5.2.0 or newer.
   internet, services that won't come back after a server restart, and what is going to change.
 - **Logs** of all services together, with a filter and a choice of services, plus copying a stack and removing it with its data.
 
-This needs a node in version 5.4.0 or newer. On an older one you can edit, restart, stop and read logs.
+This needs a node in version 5.3.2 or newer. On an older one you can edit, restart, stop and read logs.
 
 ## Adopting containers started outside Deployra
 

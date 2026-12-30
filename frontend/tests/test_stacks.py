@@ -126,7 +126,7 @@ class FakeNode:
 def node(admin, monkeypatch):
     panel, fake = admin.app.state.panel, FakeNode()
     fake.id = panel.db.insert("nodes", name="dom", transport="direct", status="paired", api_url="http://n:2750",
-                              secret=panel.sealer.seal(b"n" * 32), info={"version": "5.4.0"})  # fmt: skip
+                              secret=panel.sealer.seal(b"n" * 32), info={"version": "5.3.2"})  # fmt: skip
     fake.url = f"/nodes/{fake.id}/stacks"
     monkeypatch.setattr(Panel, "node_client", lambda self, n: fake)
 
@@ -215,7 +215,7 @@ def test_restore_checks_host_access_again(admin, node, client):
 def test_old_node_gets_only_what_it_understands(admin, node):
     admin.app.state.panel.db.update("nodes", node.id, info={"version": "5.3.1"})
     page = admin.get(f"{node.url}/sklep").text
-    assert "5.4.0" in page and 'name="rollback"' not in page and 'name="profiles"' not in page and "COMPOSE_PROFILES=narzedzia" in page
+    assert "5.3.2" in page and 'name="rollback"' not in page and 'name="profiles"' not in page and "COMPOSE_PROFILES=narzedzia" in page
     for path in ("up", "update", "restart?service=web"):
         assert admin.post(f"{node.url}/sklep/{path}").status_code == 409, path
     assert admin.post(f"{node.url}/sklep/restart").status_code < 400 and len(node.sent) == 1

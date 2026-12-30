@@ -16,7 +16,7 @@ from deployra_common.hostaccess import VARIABLE, expanded
 from ..i18n import t
 from . import deploy
 
-SINCE = (5, 4, 0)  # profile, historia, akcje na usługach i powrót po błędzie (zaktualizować przy wydaniu)
+SINCE = (5, 3, 2)  # profile, historia, akcje na usługach i powrót po błędzie
 PROFILES_VAR = "COMPOSE_PROFILES"
 SECRET = re.compile(r"PASS|HASL|SECRET|TOKEN|SALT|PWD|(^|_)KEY(_|$)", re.IGNORECASE)
 DATABASES = {3306: "MySQL/MariaDB", 5432: "PostgreSQL", 6379: "Redis", 27017: "MongoDB", 1433: "SQL Server", 9200: "Elasticsearch", 11211: "Memcached", 5984: "CouchDB"}

@@ -41,6 +41,16 @@ class Gateway:
         return [body for path, body in self.calls if path == "/api/watchdog"]
 
 
+@pytest.fixture(autouse=True)
+def no_background_loop(monkeypatch):
+    """Pętla panelu wysłałaby znak życia sama, 10 s po starcie, czyli na wolnym komputerze w środku testu."""
+
+    async def loop(_panel):
+        return None
+
+    monkeypatch.setattr(watchdog, "loop", loop)
+
+
 @pytest.fixture
 def world(admin, monkeypatch):
     panel = admin.app.state.panel

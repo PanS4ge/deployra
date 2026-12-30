@@ -18,7 +18,7 @@ from deployra_common import openpaths
 from ..db import now
 from ..i18n import t
 
-SINCE = (5, 4, 0)  # od tej wersji bramka zna klucze i adresy bez zabezpieczeń
+SINCE = (5, 3, 2)  # od tej wersji bramka zna klucze i adresy bez zabezpieczeń
 PREFIX, LIMIT = "dpl_key_", 50
 WHO = "(key)"  # wejście na klucz w X-Deployra-User; nawiasów nie może mieć żaden login
 _PARAM = re.compile(r"(?:^|&)dpl_key=([^&]*)")

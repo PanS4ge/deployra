@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from deployra_common.schemas import AccessClient, AccessList, AccessUser, ProxyLocation, ProxyState, Site, Stream, Upstream
 
 from ..i18n import t
-from . import file_links, forward_auth, node_ingress, node_join
+from . import file_links, forward_auth, node_ingress
 
 
 def resolve_target(panel: Any, target: dict | None, nodes: dict[int, dict]) -> Upstream | None:
@@ -185,6 +185,8 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
 
 def login_gaps(panel: Any, site: dict) -> list[str]:
     """Którędy da się wejść na ten host z pominięciem jego listy dostępu (ostrzeżenia w formularzu hosta)."""
+    from . import node_join  # przy starcie zamknąłby pętlę importów przez `deploy`
+
     if not site.get("access_list_id") or site["kind"] != "proxy":
         return []
     out = []

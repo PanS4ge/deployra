@@ -3,6 +3,7 @@
 import asyncio
 import re
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -201,7 +202,8 @@ def test_password(admin, panel, node, guest, monkeypatch):
     async def sleep(seconds):
         slept.append(seconds)
 
-    monkeypatch.setattr("deployra_panel.routes.file_links.asyncio.sleep", sleep)
+    # tylko w tym module: podmieniony wszędzie `asyncio.sleep` nie oddaje sterowania i pętla panelu w tle kręciłaby się bez końca
+    monkeypatch.setattr("deployra_panel.routes.file_links.asyncio", SimpleNamespace(sleep=sleep))
     _upload(admin, password="tajne-haslo")
     link, browser = _row(panel), guest()
     assert "tajne-haslo" not in link["password"]  # w bazie tylko zaszyfrowane

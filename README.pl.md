@@ -289,7 +289,7 @@ curl -H 'X-Deployra-Key: dpl_key_…' https://app.example.com/api/lista
 Można go też dopisać do linku: `https://app.example.com/film.mp4?dpl_key=dpl_key_…`. Bramka wycina klucz, zanim żądanie trafi do
 aplikacji. Klucz w linku albo kodzie strony widzi każdy odwiedzający, więc tam ogranicz go do wybranych adresów.
 
-Adresy bez zabezpieczeń i klucze wymagają bramki w wersji 5.4.0.
+Adresy bez zabezpieczeń i klucze wymagają bramki w wersji 5.3.2.
 **Wspólne hasło** listy wpuszcza bez konta (nagłówek ma wtedy wartość `(passphrase)`); nie łączy się z wymaganym 2FA.
 Opcja **Konta panelu też mogą wchodzić** (z zawężeniem do wybranych) zostawia logowanie kontem panelu — wtedy potrzebna jest domena
 panelu. Starsze listy z hasłami Basic przechodzą na konta same przy starcie panelu.
@@ -568,7 +568,7 @@ Kopiowanie danych wymaga węzła 5.2.0 lub nowszego.
   nie wstaną po restarcie serwera, oraz to, co się zmieni.
 - **Logi** wszystkich usług razem, z filtrem i wyborem usług, a także kopia stacka i usuwanie razem z danymi.
 
-Potrzebny jest węzeł w wersji 5.4.0 lub nowszej. Na starszym działają: edycja, restart, zatrzymanie i logi.
+Potrzebny jest węzeł w wersji 5.3.2 lub nowszej. Na starszym działają: edycja, restart, zatrzymanie i logi.
 
 ## Przejęcie kontenerów spoza Deployry
 
