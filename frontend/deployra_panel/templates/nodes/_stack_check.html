@@ -1,0 +1,50 @@
+{# Podgląd pliku: błędy, profile, usługi i zmienne bez wartości (`services/stack_check.py`). #}
+{% if report.error %}
+<div class="callout err"><i class="bi bi-x-octagon"></i><div class="small">{{ report.error }}</div></div>
+{% if ready %}{% for p in report.active %}<input type="hidden" name="profiles" value="{{ p }}">{% endfor %}{% endif %}
+{% else %}
+{% for text in report.problems %}<div class="callout err"><i class="bi bi-x-octagon"></i><div class="small">{{ text }}</div></div>{% endfor %}
+{% if report.profiles %}
+<div class="stack" style="gap: 8px">
+  <div class="small muted">{{ t("stacks.profiles") }}</div>
+  {% for p in report.profiles %}
+  <div class="row between" style="flex-wrap: nowrap">
+    {% if ready %}
+    <label class="check"><input type="checkbox" name="profiles" value="{{ p.name }}" {{ "checked" if p.on }} {{ "disabled" if report.typed }}><span class="sw"></span><b class="mono">{{ p.name }}</b></label>
+    {% else %}<b class="mono">{{ p.name }}</b>{% endif %}
+    <span class="small muted" style="text-align: right">{{ p.services | join(", ") }}</span>
+  </div>
+  {% endfor %}
+  <div class="hint small muted">{% if not ready %}{{ t("stacks.old_node", node=node.name, version=since) }}{% elif report.typed %}{{ t("stacks.profiles_typed") | safe }}{% else %}{{ t("stacks.profiles_hint") }}{% endif %}</div>
+</div>
+{% endif %}
+<div class="stack" style="gap: 6px">
+  <div class="small muted">{{ t("stacks.services") }}</div>
+  {% for s in report.services %}
+  <div class="stack-svc {{ 'off' if not s.on }}">
+    <b>{{ s.name }}</b>
+    <span class="mono small muted trunc" title="{{ s.image }}">{{ s.image or t("stacks.built") }}</span>
+    {% if not s.on %}<span class="badge">{{ t("stacks.off") }}</span>
+    {% elif s.change == "new" %}<span class="badge ok">{{ t("stacks.change_new") }}</span>
+    {% elif s.change == "changed" %}<span class="badge info">{{ t("stacks.change_changed") }}</span>{% endif %}
+  </div>
+  {% endfor %}
+  {% for name in report.removed %}<div class="stack-svc"><b>{{ name }}</b><span></span><span class="badge err">{{ t("stacks.change_removed") }}</span></div>{% endfor %}
+</div>
+{% set blank = report.variables | selectattr("state", "in", ["missing", "required"]) | list %}
+{% if blank %}
+{% set secrets = blank | selectattr("secret") | map(attribute="name") | list %}
+<div class="stack" style="gap: 6px">
+  <div class="row between"><span class="small muted">{{ t("stacks.vars_missing") }}</span>
+    {% if secrets | length > 1 %}<button type="button" class="btn xs" data-names="{{ secrets | join(' ') }}" @click="fill($el.dataset.names, true)"><i class="bi bi-dice-5"></i> {{ t("stacks.vars_random_all") }}</button>{% endif %}
+  </div>
+  {% for v in blank %}
+  <div class="row between" style="flex-wrap: nowrap">
+    <span class="mono small trunc" title="{{ v.name }}">{{ v.name }}</span>
+    <button type="button" class="btn xs ghost" data-names="{{ v.name }}" @click="fill($el.dataset.names, {{ 'true' if v.secret else 'false' }})"><i class="bi bi-{{ 'dice-5' if v.secret else 'plus-lg' }}"></i> {{ t("stacks.vars_random") if v.secret else t("common.add") }}</button>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% for text in report.tips %}<div class="callout warn"><i class="bi bi-lightbulb"></i><div class="small">{{ text }}</div></div>{% endfor %}
+{% endif %}

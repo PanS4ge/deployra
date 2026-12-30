@@ -1,0 +1,25 @@
+{% set url = "/nodes/" ~ node.id ~ "/stacks/" ~ name ~ "/history/" %}
+<div class="card-head"><h3><i class="bi bi-clock-history"></i> {{ t("stacks.tab_history") }}</h3></div>
+{% for v in items %}
+<div class="stack-ver" x-data="{ open: false }">
+  <div class="row between">
+    <div>
+      <b>{{ v.at | dt }}</b>
+      {% if v.current %}<span class="badge violet">{{ t("stacks.ver_current") }}</span>{% endif %}
+      {% if v.ok is false %}<span class="badge err">{{ t("stacks.ver_failed") }}</span>{% endif %}
+      {% for p in v.profiles %}<span class="badge">{{ p }}</span>{% endfor %}
+      {% if v.note %}<div class="small muted">{{ v.note }}</div>{% endif %}
+    </div>
+    {% if not v.current %}
+    <div class="row" style="gap: 6px">
+      <button class="btn sm ghost" hx-get="{{ url }}{{ v.id }}{{ epq }}" hx-target="#ver-{{ v.id }}" hx-swap="innerHTML" @click="open = !open"><span class="spin"></span><i class="bi bi-file-diff"></i> {{ t("stacks.ver_diff") }}</button>
+      {% if has(user, P.ALLOW_DEPLOYMENT) %}<button class="btn sm" hx-post="{{ url }}{{ v.id }}/restore{{ epq }}" hx-swap="none" hx-confirm="{{ t('stacks.ver_restore_confirm', date=v.at | dt) }}"><span class="spin"></span><i class="bi bi-arrow-counterclockwise"></i> {{ t("stacks.ver_restore") }}</button>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <div id="ver-{{ v.id }}" x-show="open" x-cloak></div>
+</div>
+{% else %}
+<div class="card-body small muted">{{ t("stacks.ver_none") }}</div>
+{% endfor %}
+<div class="card-body small muted">{{ t("stacks.ver_hint") }}</div>

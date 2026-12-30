@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
+from deployra_common import openpaths
 from deployra_common.client import RemoteError
 from deployra_common.schemas import AccessClient, Redirect, Stream, Upstream, check_domain
 
@@ -164,11 +165,12 @@ def _form_context(panel: Panel, site: dict | None, kind: str) -> dict:
         "has_cf": bool(panel.db.setting("cloudflare_token")),
         "acme_staging": bool(panel.db.setting("acme_staging", False)),
         "countries": site_guard.COUNTRIES,
+        "login_gaps": proxy_state.login_gaps(panel, site) if site and site.get("id") else [],
     }  # fmt: skip
 
 
-def _old_gateway(names: list[str]) -> str:
-    return t("guard.old_gateway", name=", ".join(names), version=".".join(map(str, site_guard.SINCE)))
+def _old_gateway(names: list[str], since: tuple[int, int, int] = site_guard.SINCE) -> str:
+    return t("guard.old_gateway", name=", ".join(names), version=".".join(map(str, since)))
 
 
 @router.get("/proxy/hosts/new")
@@ -592,11 +594,12 @@ async def delete_stream(request: Request, stream_id: int, panel: Panel = Depends
 def _acl_page(request: Request, panel: Panel, acl: dict, title: str):
     import time
 
-    from ..services import access_accounts
+    from ..services import access_accounts, access_keys
 
     return render(request, "proxy/access_form.html", title=title, acl=acl, acl_mode=access_accounts.mode_of(acl) if acl.get("id") else "none",
                   panel_users=_panel_users(panel), accounts=access_accounts.accounts(panel, acl["id"]) if acl.get("id") else [],
-                  sessions=access_accounts.sessions_of(panel, acl["id"]) if acl.get("id") else [], now_ts=time.time())  # fmt: skip
+                  sessions=access_accounts.sessions_of(panel, acl["id"]) if acl.get("id") else [], now_ts=time.time(),
+                  keys=access_keys.listing(panel, acl["id"]) if acl.get("id") else [])  # fmt: skip
 
 
 @router.get("/proxy/access/new")
@@ -623,7 +626,7 @@ def _panel_users(panel: Panel) -> list[dict[str, Any]]:
 
 @router.post("/proxy/access/save")
 async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
-    from ..services import access_accounts
+    from ..services import access_accounts, access_keys
 
     form = await request.form()
     acl_id = int(form.get("id") or 0) or None
@@ -651,6 +654,8 @@ async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: di
             "login_mode": mode, "deployra_login": int(mode == "deployra"), "login_users": login_users, "allow_panel": int(allow_panel),
             "require_totp": int(bool(form.get("require_totp"))) if mode == "deployra" else 0, "session_hours": hours,
         }  # fmt: skip
+        if "open_paths" in form:
+            values["open_paths"] = openpaths.parse(str(form.get("open_paths") or ""))
         phrase = str(form.get("passphrase") or "") if mode == "deployra" else ""
         if mode != "deployra" or form.get("passphrase_off"):
             values["passphrase"] = None
@@ -668,6 +673,8 @@ async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: di
     elif old and "passphrase" in values:
         access_accounts.revoke_shared(panel, acl_id)
     message, level = proxy_state.push_message(result)
+    if values.get("open_paths") and (outdated := await proxy_state.gateways_older_than(panel, access_keys.SINCE)):
+        message, level = f"{message}\n{_old_gateway(outdated, access_keys.SINCE)}", "warn"
     if old is None:  # nowa lista — od razu do edycji, żeby dodać konta
         return redirect(request, f"/proxy/access/{acl_id}", message, level)
     return redirect(request, "/proxy/access", message, level)
@@ -675,11 +682,12 @@ async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: di
 
 @router.post("/proxy/access/{acl_id}/delete")
 async def delete_acl(request: Request, acl_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
-    from ..services import access_accounts
+    from ..services import access_accounts, access_keys
 
     if panel.db.fetchone("SELECT id FROM sites WHERE access_list_id = ?", [acl_id]):
         raise LookupError(t("msg.list_in_use"))
     access_accounts.revoke_acl(panel, acl_id)
+    access_keys.delete_all(panel, acl_id)
     panel.db.execute("DELETE FROM access_accounts WHERE acl_id = ?", [acl_id])
     panel.db.delete("access_lists", acl_id)
     await proxy_state.push(panel)
@@ -794,6 +802,50 @@ def revoke_sessions(request: Request, acl_id: int, panel: Panel = Depends(get_pa
     _account(panel, acl_id)
     access_accounts.revoke_acl(panel, acl_id)
     return redirect(request, f"/proxy/access/{acl_id}", t("access.sessions_revoked"))
+
+
+# --- stałe klucze listy dostępu ------------------------------------------------------------------------
+
+
+def _keys_card(request: Request, panel: Panel, acl: dict, new_key: str | None = None):
+    from ..services import access_keys
+
+    site = panel.db.fetchone("SELECT * FROM sites WHERE access_list_id = ? AND kind = 'proxy' ORDER BY enabled DESC, id", [acl["id"]])
+    domain = (site["domains"][0] if site and site.get("domains") else "example.com").replace("*.", "www.")
+    scheme = "http" if site and not site.get("cert_id") and site.get("ingress") != "cloudflare" else "https"
+    keys = access_keys.listing(panel, acl["id"])
+    path = keys[-1]["paths"][0].split("*")[0] if new_key and keys[-1]["paths"] else "/"  # przykład ma pokazać adres, który ten klucz otwiera
+    response = render(request, "proxy/_access_keys.html", acl=acl, keys=keys, new_key=new_key, key_url=f"{scheme}://{domain}{path}")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/proxy/access/{acl_id}/keys")
+async def add_key(request: Request, acl_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    """Nowy stały klucz — pokazany raz."""
+    from ..services import access_accounts, access_keys
+
+    acl, _ = _account(panel, acl_id)
+    if access_accounts.mode_of(acl) != "deployra":
+        return toast(t("access.key_needs_login"), "err", status=400)
+    if outdated := await proxy_state.gateways_older_than(panel, access_keys.SINCE):
+        return toast(_old_gateway(outdated, access_keys.SINCE), "err", status=400)
+    form = await request.form()
+    try:
+        raw = access_keys.create(panel, acl_id, str(form.get("name") or ""), str(form.get("paths") or ""))
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+    return _keys_card(request, panel, acl, raw)
+
+
+@router.post("/proxy/access/{acl_id}/keys/{key_id}/delete")
+def delete_key(request: Request, acl_id: int, key_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
+    from ..services import access_keys
+
+    acl, _ = _account(panel, acl_id)
+    if access_keys.delete(panel, acl_id, key_id) is None:
+        raise HTTPException(404, t("access.no_key"))
+    return _keys_card(request, panel, acl)
 
 
 def _lines_keep_commas(text: str) -> list[str]:

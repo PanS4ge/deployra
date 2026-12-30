@@ -245,6 +245,52 @@
     }));
   });
 
+  // ---------- Stacki: zakładki strony stacka i pole .env w formularzu ----------
+  document.addEventListener("alpine:init", () => {
+    Alpine.data("stackPage", () => ({
+      tab: "services",
+      picked: [],  // usługi zaznaczone w logach; pusto = wszystkie
+      init() {
+        const wanted = location.hash.slice(1);
+        if (this.$root.querySelector(`.tabs a[href="#${CSS.escape(wanted)}"]`)) this.$nextTick(() => this.go(wanted));
+      },
+      go(tab) {
+        this.tab = tab;
+        history.replaceState(history.state, "", "#" + tab);
+        this.$nextTick(() => htmx.trigger(document.body, "stack-" + tab));  // logi i historia wczytują się dopiero po otwarciu
+      },
+      logsOf(service) {
+        this.picked = [service];
+        this.go("logs");
+      },
+    }));
+    const randomText = (length) => {
+      const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+      let out = "";
+      while (out.length < length) {
+        for (const byte of crypto.getRandomValues(new Uint8Array(64))) {
+          if (byte < 248 && out.length < length) out += chars[byte % 62];  // 248 = 4 × 62: każdy znak równie częsty
+        }
+      }
+      return out;
+    };
+    Alpine.data("stackFile", () => ({
+      fill(names, random) {  // dopisuje zmienne do .env; hasła od razu losowe
+        const box = this.$root.querySelector("[name=env]");
+        const lines = box.value.split("\n");
+        while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+        for (const name of names.split(" ")) {
+          const line = `${name}=${random ? randomText(28) : ""}`;
+          const at = lines.findIndex((l) => l.trim().startsWith(name + "="));
+          if (at >= 0) lines[at] = line; else lines.push(line);
+        }
+        box.value = lines.join("\n") + (random ? "\n" : "");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        if (!random) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+      },
+    }));
+  });
+
   // ---------- Lista aplikacji: wyszukiwarka, filtr stanu, sortowanie (kolejność przez CSS `order`) ----------
   document.addEventListener("alpine:init", () => {
     Alpine.data("appList", (items) => {
@@ -417,6 +463,15 @@
     if (!box || !box.classList.contains("log")) return;
     while (box.childElementCount > MAX_LINES) box.firstElementChild.remove();
     if (follow.get(box) !== false) box.scrollTop = box.scrollHeight;
+  });
+  // logi odświeżane w całości (strona stacka): zostają tam, gdzie ktoś je przewinął
+  document.addEventListener("htmx:beforeSwap", (e) => {
+    const box = e.detail.target;
+    if (box?.matches?.(".log[data-tail]")) follow.set(box, box.scrollHeight - box.scrollTop - box.clientHeight < 60);
+  });
+  document.addEventListener("htmx:afterSwap", (e) => {
+    const box = e.detail.target;
+    if (box?.matches?.(".log[data-tail]") && follow.get(box) !== false) box.scrollTop = box.scrollHeight;
   });
   // Menu ustawień na telefonie to poziomy pasek — aktywna pozycja ma być widoczna
   const centerSettingsNav = () => {

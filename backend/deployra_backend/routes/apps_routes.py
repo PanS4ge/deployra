@@ -19,7 +19,7 @@ from deployra_common.server import receive_verified_upload
 from ..context import Context, get_ctx
 from deployra_common.runtimes import KEEP_DIRS
 
-from ..services import adopt, apps, compose, git_build, inplace, sftp_users, stack_uploads, stackify, static_sites, transfer, vpn
+from ..services import adopt, apps, compose, git_build, inplace, sftp_users, stack_uploads, stackify, stacks as stack_svc, static_sites, transfer, vpn
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -74,24 +74,50 @@ async def save_stack(name: str, spec: StackSpec, pull: bool = False, ep: str = "
     _, root, env = _stack_target(ctx, ep)
 
     def work(job):
-        compose.write_stack(root, name, spec.compose, spec.env)
-        compose.up(job, root, name, pull=pull, env=env, client=ctx.docker_for(ep))
+        stack_svc.deploy(job, root, name, spec, pull=pull, env=env, client=ctx.docker_for(ep))
 
     return job_response(ctx.jobs.start("stack", tr("node.job.stack_deploy", name=name), work))
 
 
+@router.get("/stacks/{name}/history")
+def stack_history(name: str, ep: str = "local", ctx: Context = Depends(get_ctx)) -> list[dict]:
+    """Poprzednie wersje stacka bez zawartości plików."""
+    return stack_svc.versions(compose.stacks_root(ctx.config.stacks_dir, ep), name)
+
+
+@router.get("/stacks/{name}/history/{version_id}")
+def stack_version(name: str, version_id: str, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
+    try:
+        return stack_svc.version(compose.stacks_root(ctx.config.stacks_dir, ep), name, version_id)
+    except FileNotFoundError:
+        raise HTTPException(404, tr("node.stack.no_version")) from None
+
+
 @router.post("/stacks/{name}/{verb}")
-async def stack_action(name: str, verb: str, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
+async def stack_action(name: str, verb: str, service: str = "", ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
+    """Akcja na całym stacku albo na jednej usłudze (`service`)."""
     compose.check_name(name)
     _, root, env = _stack_target(ctx, ep)
-    return job_response(ctx.jobs.start("stack", tr("node.job.stack_action", name=name, action=verb), lambda job: compose.action(job, root, name, verb, env)))
+    title = tr("node.job.stack_action", name=f"{name} / {service}" if service else name, action=verb)
+
+    def work(job):
+        stack_svc.run(job, root, name, verb, service or None, env=env, client=ctx.docker_for(ep))
+
+    return job_response(ctx.jobs.start("stack", title, work))
 
 
 @router.delete("/stacks/{name}")
 async def remove_stack(name: str, volumes: bool = False, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
     compose.check_name(name)
     _, root, env = _stack_target(ctx, ep)
-    return job_response(ctx.jobs.start("stack", tr("node.job.stack_remove", name=name), lambda job: compose.remove(job, root, name, volumes, env)))
+
+    def work(job):
+        compose.remove(job, root, name, volumes, env)
+        if volumes:
+            compose.remove_volumes(ctx.docker_for(ep), job, name)
+        stack_svc.forget(root, name)
+
+    return job_response(ctx.jobs.start("stack", tr("node.job.stack_remove", name=name), work))
 
 
 @router.get("/stack-files/{name}")

@@ -253,6 +253,9 @@ class Analytics:
         return out
 
 
+_KEY = re.compile(r"([?&]dpl_key=)[^&]*")  # klucz dostępu z adresu nie może zostać w statystykach
+
+
 class SyslogReceiver(asyncio.DatagramProtocol):
     """Odbiera linie `<pri>… deployra: {json}` od nginx (statystyki odwiedzin + ruch per IP)."""
 
@@ -268,6 +271,7 @@ class SyslogReceiver(asyncio.DatagramProtocol):
             return
         try:
             record = json.loads(text[start:])
+            record["r"] = _KEY.sub(r"\1***", str(record.get("r") or ""))
             if self.activity is not None and self.activity.ingest(record):
                 return
             self.analytics.ingest(record)

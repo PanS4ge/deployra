@@ -1,0 +1,53 @@
+{% from "_macros.html" import state_badge %}
+{% set url = "/nodes/" ~ node.id ~ "/stacks/" ~ name %}
+{% set may = has(user, P.ALLOW_DEPLOYMENT) %}
+{% set join = "&" if epq else "?" %}
+<div class="card-head">
+  <h3><span class="dot {{ 'ok' if up and up >= expected else ('warn' if up else 'err') }}"></span> {{ t("stacks.running_of", up=up, count=expected) if up else t("stacks.stopped") }}</h3>
+</div>
+{% if error %}<div class="card-body"><div class="callout err"><i class="bi bi-x-octagon"></i><div class="small">{{ error }}</div></div></div>{% endif %}
+<div class="table-wrap">
+<table class="table">
+  <thead><tr><th>{{ t("stacks.service") }}</th><th>{{ t("common.state") }}</th><th>{{ t("containers.ports_short") }}</th><th></th></tr></thead>
+  <tbody>
+  {% for s in rows %}
+    {% set c = s.containers | first %}
+    <tr>
+      <td>
+        {% if c %}<a class="name" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}{{ epq }}">{{ s.name }}</a>{% else %}<span class="name">{{ s.name }}</span>{% endif %}
+        {% for p in s.profiles %}<span class="badge violet">{{ p }}</span>{% endfor %}
+        {% if s.stray %}<span class="badge warn" title="{{ t('stacks.stray_hint') }}">{{ t("stacks.stray") }}</span>{% endif %}
+        <div class="mono small muted">{{ s.image or t("stacks.built") }}</div>
+      </td>
+      <td>
+        {% if c %}{{ state_badge(c.state) }}{% if s.containers | length > 1 %} <span class="small muted">×{{ s.containers | length }}</span>{% endif %}<div class="small muted">{{ c.status }}</div>
+        {% elif not s.on %}<span class="badge">{{ t("stacks.off") }}</span>{% else %}<span class="muted">{{ t("stacks.not_started") }}</span>{% endif %}
+      </td>
+      <td class="mono small">
+        {% for p in (c.ports if c else []) if p.host %}{{ p.host }}→{{ p.container }}{{ "/udp" if p.proto == "udp" }}{{ ", " if not loop.last }}{% else %}<span class="muted">—</span>{% endfor %}
+      </td>
+      <td>
+        <div class="actions">
+          {% if may and ready and not s.stray %}
+          {% set q = epq ~ join ~ "service=" ~ (s.name | urlencode) %}
+          {% if c and c.state == "running" %}
+          <button class="btn icon sm ghost" title="{{ t('stacks.update_one') }}" hx-post="{{ url }}/update{{ q }}" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-up-circle"></i></button>
+          <button class="btn icon sm ghost" title="{{ t('containers.restart') }}" hx-post="{{ url }}/restart{{ q }}" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-clockwise"></i></button>
+          <button class="btn icon sm ghost" title="{{ t('containers.stop') }}" hx-post="{{ url }}/stop{{ q }}" hx-swap="none"><span class="spin"></span><i class="bi bi-stop-fill"></i></button>
+          {% elif s.on %}
+          <button class="btn icon sm ghost" title="{{ t('containers.start') }}" hx-post="{{ url }}/up{{ q }}" hx-swap="none"><span class="spin"></span><i class="bi bi-play-fill"></i></button>
+          {% else %}
+          <button class="btn sm ghost" title="{{ t('stacks.start_once_hint') }}" hx-post="{{ url }}/up{{ q }}" hx-swap="none"><span class="spin"></span><i class="bi bi-play-fill"></i> {{ t("stacks.start_once") }}</button>
+          {% endif %}
+          {% endif %}
+          {% if c and has(user, P.ALLOW_SEEKING_CONTAINER) %}<button class="btn icon sm ghost" title="{{ t('common.logs') }}" data-service="{{ s.name }}" @click="logsOf($el.dataset.service)"><i class="bi bi-journal-text"></i></button>{% endif %}
+          {% if c and has(user, P.ALLOW_CONTAINER_TERMINAL) and c.state == "running" %}<a class="btn icon sm ghost" title="Terminal" href="/nodes/{{ node.id }}/containers/{{ c.short_id }}/terminal{{ epq }}" hx-boost="false"><i class="bi bi-terminal"></i></a>{% endif %}
+          {% set open = (c.ports | selectattr("host") | map(attribute="host") | first) if c else none %}
+          {% if open and has(user, P.ALLOW_PROXY) %}<a class="btn icon sm ghost" title="{{ t('containers.connect_proxy') }}" href="/proxy/hosts/new?node_id={{ node.id }}&port={{ open }}&hint={{ c.name }}"><i class="bi bi-globe2"></i></a>{% endif %}
+        </div>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>

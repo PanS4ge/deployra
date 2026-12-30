@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from deployra_common import totp
 from deployra_common.passwords import apr1
 from deployra_panel.db import now
-from deployra_panel.services import access_accounts, proxy_state
+from deployra_panel.services import access_accounts, forward_auth, proxy_state
 
 APP = "files.example.com"
 TARGET = {"type": "address", "host": "10.8.0.2", "port": 3923, "scheme": "http", "path": ""}
@@ -114,6 +114,25 @@ def test_totp_step(admin, acl):
     assert good.status_code == 303 and verify(admin, session_cookie(good)).status_code == 204
 
 
+def test_totp_codes_have_a_limit_for_the_account(admin, acl):
+    """Kto zna hasło, nie może zgadywać kodu z wielu adresów, zerując licznik kolejnym logowaniem."""
+    panel = acl["panel"]
+    secret = totp.new_secret()
+    access_accounts.set_totp(panel, acl["account"], secret)
+    panel.fwd_limiter.limit = 3
+    panel.fwd_limiter.delay = lambda key: 0
+
+    def attempt(ip, code):
+        client = gateway(admin, panel, ip)
+        step = login(client)
+        pre, csrf = (re.search(rf'name="{name}" value="([^"]+)"', step.text).group(1) for name in ("pre", "csrf"))
+        client.cookies.set("dpl_fs_csrf", csrf)
+        return client.post("/auth/forward/totp", data={"code": code, "pre": pre, "csrf": csrf, "rd": "/"}).status_code
+
+    assert [attempt(f"203.0.113.{i}", "000000") for i in range(1, 4)] == [401, 401, 401]
+    assert attempt("203.0.113.50", totp.code_at(secret, totp.now_step())) == 429
+
+
 def test_required_totp_without_secret_is_refused(admin, acl):
     acl["panel"].db.update("access_lists", acl["acl"], require_totp=1)
     assert login(gateway(admin, acl["panel"])).status_code == 403
@@ -200,3 +219,33 @@ def test_login_page_without_accounts_points_to_the_panel_login(admin, acl):
     panel.db.set_setting("panel_domain", "panel.example.com")
     page = gateway(admin, panel).get("/auth/forward/login").text
     assert 'name="username"' not in page and "https://panel.example.com/login?" in page
+
+
+def test_password_change_in_the_panel_ends_visits_on_apps(admin, acl):
+    """Kto przejął konto panelu, po zmianie hasła nie może zostać na stronach za logowaniem."""
+    panel = acl["panel"]
+    user = panel.db.fetchone("SELECT * FROM users ORDER BY id")
+    row = panel.db.get("access_lists", acl["acl"])
+    panel.db.update("access_lists", acl["acl"], allow_panel=1)
+    for end in (lambda: panel.sessions.destroy_others(user["id"], "ta-sesja"), lambda: panel.sessions.destroy_for_user(user["id"])):
+        raw = access_accounts.create_session(panel, row, APP, "203.0.113.9", "test", user_id=user["id"])
+        assert verify(admin, raw).status_code == 204
+        end()
+        assert verify(admin, raw).status_code == 401
+
+
+def test_plain_cookie_does_not_count_over_https(admin, acl):
+    raw = session_cookie(login(gateway(admin, acl["panel"])))
+    client = TestClient(admin.app, follow_redirects=False)
+    client.cookies.set("dpl_fs", raw)
+    assert client.get("/auth/forward", headers={"X-Deployra-Host": APP}).status_code == 204
+    assert client.get("/auth/forward", headers={"X-Deployra-Host": APP, "X-Forwarded-Proto": "https"}).status_code == 401
+
+
+def test_login_works_on_wildcard_hosts(admin, acl):
+    panel = acl["panel"]
+    panel.db.insert("sites", kind="proxy", domains=["*.wild.example.com"], enabled=1, target=TARGET, access_list_id=acl["acl"], created_at=now())
+    panel.db.insert("sites", kind="proxy", domains=["*.open.wild.example.com"], enabled=1, target=TARGET, created_at=now())
+    found = lambda host: bool(forward_auth.site_acl(panel, host))  # noqa: E731
+    assert found("a.wild.example.com") and found("a.b.wild.example.com") and found(APP)
+    assert not found("wild.example.com") and not found("x.open.wild.example.com") and not found("example.com") and not found("")

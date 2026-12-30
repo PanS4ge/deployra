@@ -12,7 +12,7 @@ import html
 from collections.abc import Callable
 from pathlib import Path
 
-from deployra_common import i18n
+from deployra_common import i18n, openpaths
 from deployra_common.schemas import AccessList, PanelAuth, ProxyState, Site, Stream, Upstream
 
 ROOT = "/etc/nginx/deployra"
@@ -213,10 +213,10 @@ def _upstream_url(up: Upstream) -> str:
     return f"{up.scheme}://{host}:{up.port}{up.path}"
 
 
-def _deployra_lines(auth: PanelAuth | None) -> list[str]:
+def _deployra_lines(auth: PanelAuth | None, free: str = "") -> list[str]:
     """Logowanie Deployra: podrzędne żądanie do panelu; 401 przekierowuje do logowania."""
     if auth is None:  # panel nieosiągalny dla bramki: zamknięte, a nie otwarte
-        return ["return 503;"]
+        return [f"if ({free} = 0) {{\n    return 503;\n}}"] if free else ["return 503;"]
     return [
         "auth_request /__deployra_auth;",
         "auth_request_set $deployra_user $upstream_http_x_deployra_user;",
@@ -224,14 +224,15 @@ def _deployra_lines(auth: PanelAuth | None) -> list[str]:
     ]
 
 
-def _auth_locations(auth: PanelAuth, root: str) -> str:
+def _auth_locations(auth: PanelAuth, root: str, free: str = "") -> str:
     """Wewnętrzne lokalizacje logowania Deployra (raz na serwer): sprawdzenie, callback tokenu i przekierowanie."""
     if auth.base and auth.gw_token:
-        return _auth_locations_v2(auth, root)
+        return _auth_locations_v2(auth, root, free)
     return "\n".join(
         [
             "location = /__deployra_auth {",
             "    internal;",
+            *_free_pass(free),
             f"    proxy_pass {auth.verify};",
             "    proxy_method GET;",
             "    proxy_pass_request_body off;",
@@ -254,7 +255,12 @@ def _auth_locations(auth: PanelAuth, root: str) -> str:
     )
 
 
-def _auth_locations_v2(auth: PanelAuth, root: str) -> str:
+def _free_pass(free: str) -> list[str]:
+    """Adres otwarty na liście: odpowiada sama bramka, panel nie dostaje nawet pytania."""
+    return [f"    if ({free}) {{", "        return 204;", "    }"] if free else []
+
+
+def _auth_locations_v2(auth: PanelAuth, root: str, free: str = "") -> str:
     """Lista dostępu 2.0: strona logowania na samym hoście aplikacji (/__deployra_auth/…), przekazywana do panelu przez
     tunel. Panel przyjmuje te żądania tylko z tokenem bramki i dopiero wtedy ufa X-Real-IP (limity, bany)."""
     gw = f'proxy_set_header X-Deployra-Gw "{auth.gw_token}";'
@@ -262,13 +268,17 @@ def _auth_locations_v2(auth: PanelAuth, root: str) -> str:
         [
             "location = /__deployra_auth {",
             "    internal;",
-            f"    proxy_pass {auth.base}/auth/forward;",
+            *_free_pass(free),
+            # v=2: panel wie, że bramka ukryje klucz dostępu przed aplikacją
+            f"    proxy_pass {auth.base}/auth/forward?v=2;",
             "    proxy_method GET;",
             "    proxy_pass_request_body off;",
             '    proxy_set_header Content-Length "";',
             "    proxy_set_header Host $host;",
             "    proxy_set_header X-Deployra-Host $host;",
             "    proxy_set_header X-Original-URI $request_uri;",
+            # za Cloudflare i tunelem gość ma HTTPS, choć tu dochodzi HTTP; bez tego ciasteczko logowania nie byłoby „Secure”
+            "    proxy_set_header X-Forwarded-Proto $deployra_xfp;",
             "    proxy_set_header Cookie $http_cookie;",
             "    proxy_set_header X-Real-IP $remote_addr;",
             f"    {gw}",
@@ -279,7 +289,7 @@ def _auth_locations_v2(auth: PanelAuth, root: str) -> str:
             "    client_max_body_size 64k;",
             f"    proxy_pass {auth.base}/auth/forward/;",
             f"    include {root}/snippets/proxy.conf;",
-            "    proxy_set_header X-Forwarded-Proto $scheme;",
+            "    proxy_set_header X-Forwarded-Proto $deployra_xfp;",
             "    proxy_set_header X-Deployra-Host $host;",
             '    proxy_set_header X-Deployra-User "";',
             f"    {gw}",
@@ -287,27 +297,128 @@ def _auth_locations_v2(auth: PanelAuth, root: str) -> str:
             # rd: sama ścieżka bez query (mapa $deployra_rd w nginx.conf) — nginx nie koduje znaków w adresie powrotu
             "location @deployra_login {",
             '    add_header Cache-Control "no-store" always;',
+            "    types { }",
+            '    default_type "text/plain; charset=utf-8";',
+            # program ze złym kluczem dostaje 401, a nie stronę logowania z kodem 200
+            f'    if ($deployra_keyed) {{\n        return 401 "{_text("bad_access_key")}";\n    }}',
             "    return 302 /__deployra_auth/login?rd=$deployra_rd;",
             "}",
         ]
     )
 
 
+def _text(key: str) -> str:
+    return i18n.server.raw(f"gw.{key}", i18n.default_language()).replace('"', "'")
+
+
+def _map(source: str, var: str, rows: list[str]) -> str:
+    return f"map {source} {var} {{\n{_ind(chr(10).join(rows))}\n}}"
+
+
+def _regex(pattern: str) -> str:
+    """Wyrażenie w pliku nginx: w cudzysłowie, a tam odwrotny ukośnik trzeba podwoić."""
+    return '"~' + pattern.replace("\\", "\\\\") + '"'
+
+
+def _without(source: str, var: str, name: str, sep: str, space: str = "") -> str:
+    """Mapa, która z listy `a=1{sep}b=2` (parametry adresu, ciasteczka) wyjmuje jeden wpis `name`."""
+    return _map(source, var, [
+        f"default {source};",
+        f'{_regex(f"^{name}=[^{sep}]*(?:{sep}{space}(?<dpl_rest>.*))?$")} $dpl_rest;',
+        f'{_regex(f"^(?<dpl_before>.+){sep}{space}{name}=[^{sep}]*(?<dpl_after>{sep}.*)?$")} "$dpl_before$dpl_after";',
+    ])  # fmt: skip
+
+
+def login_maps() -> str:
+    """Zmienne hostów z logowaniem: klucz i ciasteczko logowania są dla bramki i panelu, aplikacja ma ich nie widzieć."""
+    session = "(?:__Host-dpl_fs|dpl_fs|dpl_fwd)"
+    return "\n".join([
+        "# Deployra: logowanie przed aplikacjami",
+        _map('"$http_x_deployra_key $request_uri"', "$deployra_keyed", ["default 0;", f'{_regex("^[^ ]")} 1;', f'{_regex("[?&]dpl_key=")} 1;']),
+        _without("$args", "$deployra_args", "dpl_key", "&"),
+        # trzy razy, bo przeglądarka może mieć ciasteczko w każdej z trzech wersji
+        _without("$http_cookie", "$deployra_cookie1", session, ";", " *"),
+        _without("$deployra_cookie1", "$deployra_cookie2", session, ";", " *"),
+        _without("$deployra_cookie2", "$deployra_cookie", session, ";", " *"),
+    ]) + "\n"  # fmt: skip
+
+
+def _cdn_headers(acl: AccessList | None) -> list[str]:
+    """Strony z listą dostępu Cloudflare (i inny CDN) nie może zapamiętać, bo z pamięci dostałby ją każdy, bez logowania."""
+    if not _restricted(acl):
+        return []
+    value = _var(acl, "cdn") if acl.open_paths else '"no-store"'
+    return [f"add_header {name} {value} always;" for name in ("CDN-Cache-Control", "Cloudflare-CDN-Cache-Control")]
+
+
+def _var(acl: AccessList, name: str) -> str:
+    return f"$deployra_{name}_{acl.id}"
+
+
+def _restricted(acl: AccessList | None) -> bool:
+    """Lista kogoś wpuszcza, a reszcie odmawia. Same zakazy przy „allow all” to dalej strona publiczna."""
+    return acl is not None and bool(acl.users or acl.deployra_login or (acl.clients and not any(c.address == "all" and c.directive == "allow" for c in acl.clients)))
+
+
+def _login(acl: AccessList) -> bool:
+    return bool(acl.users or acl.deployra_login)
+
+
+def _free(acl: AccessList) -> str:
+    """Zmienna „nie pytaj o logowanie”: otwarty adres, a przy „wystarczy jeden warunek” także dozwolone IP."""
+    return _var(acl, "free" if acl.clients and acl.satisfy_any else "open") if acl.open_paths else ""
+
+
+def access_vars(acl: AccessList) -> str:
+    """Zmienne listy z otwartymi adresami (poziom http). Takie adresy mają omijać całą listę, a `allow`/`deny` w nginx nie
+    da się wyłączyć dla części adresów, więc reguły IP przepisujemy na zmienne, w tej samej kolejności: decyduje pierwsza pasująca."""
+    is_open = _var(acl, "open")
+    out = [f"# Deployra: lista dostępu #{acl.id}"]
+    # X-Original-URL i X-Rewrite-URL podmieniają adres w niektórych frameworkach, więc z nimi nic nie jest otwarte
+    out.append(_map('"$http_x_original_url$http_x_rewrite_url $request_uri"', is_open,
+                    ["default 0;", f'{_regex("^ " + openpaths.UNSAFE)} 0;', *(f'{_regex("^ " + openpaths.regex(p))} 1;' for p in acl.open_paths)]))  # fmt: skip
+    if acl.clients:
+        names, rows, default = [], [], 0
+        for i, client in enumerate(acl.clients):
+            allowed = int(client.directive == "allow")
+            if client.address == "all":
+                default = allowed
+                break
+            names.append(var := _var(acl, f"ip{i}"))
+            out.append(f"geo {var} {{\n    default 0;\n    {client.address} 1;\n}}")
+            rows.append(f'"~^{"0" * i}1" {allowed};')
+        out.append(_map(f'"{"".join(names) or "-"}"', _var(acl, "ip"), [f"default {default};", *rows]))
+        pair = f'"{is_open}{_var(acl, "ip")}"'
+        out.append(_map(pair, _var(acl, "free"), ["default 1;", '"00" 0;']))
+        out.append(_map(pair, _var(acl, "stop"), ["default 0;", '"00" 1;']))
+    if acl.users:
+        out.append(_map(_free(acl), _var(acl, "realm"), ['default "Dostep chroniony";', "1 off;"]))
+        out.append(_map(is_open, _var(acl, "authorization"), ['default "";', "1 $http_authorization;"]))
+    out.append(_map(is_open, _var(acl, "cdn"), ['default "no-store";', '1 "";']))
+    return "\n".join(out) + "\n"
+
+
 def _access_lines(acl: AccessList | None, root: str, auth: PanelAuth | None = None) -> list[str]:
     if acl is None:
         return []
     lines = []
+    free = _free(acl)
     if acl.users:
-        lines += ['auth_basic "Dostep chroniony";', f"auth_basic_user_file {root}/access/{acl.id}.htpasswd;"]
+        realm = _var(acl, "realm") if free else '"Dostep chroniony"'
+        lines += [f"auth_basic {realm};", f"auth_basic_user_file {root}/access/{acl.id}.htpasswd;"]
         if not acl.pass_auth:
-            lines.append('proxy_set_header Authorization "";')
-    for client in acl.clients:
-        lines.append(f"{client.directive} {client.address};")
-    if acl.clients and not any(c.address == "all" for c in acl.clients):
-        lines.append("deny all;")
+            lines.append(f"proxy_set_header Authorization {_var(acl, 'authorization') if free else chr(34) * 2};")
+    if acl.open_paths:
+        if acl.clients and not (acl.satisfy_any and _login(acl)):
+            lines.append(f"if ({_var(acl, 'stop')}) {{\n    return 403;\n}}")
+    else:
+        for client in acl.clients:
+            lines.append(f"{client.directive} {client.address};")
+        if acl.clients and not any(c.address == "all" for c in acl.clients):
+            lines.append("deny all;")
     if acl.deployra_login:
-        lines += _deployra_lines(auth)
-    if (acl.users or acl.deployra_login) and acl.clients:
+        lines += _deployra_lines(auth, free)
+    if _login(acl) and acl.clients:
         lines.append(f"satisfy {'any' if acl.satisfy_any else 'all'};")
     return lines
 
@@ -330,11 +441,11 @@ def _gate_lines(site: Site) -> list[str]:
     return lines
 
 
-def _sleep_locations(site: Site, acl_lines: list[str]) -> str:
+def _sleep_locations(site: Site, acl_lines: list[str], public: bool = False) -> str:
     """Uśpiona aplikacja: strona budzenia zamiast proxy. `try_files` działa po liście dostępu (inaczej niż `return`),
-    więc aplikacji za logowaniem nie obudzi nikt obcy."""
+    więc aplikacji za logowaniem nie obudzi nikt obcy. `public`: lista ma otwarte adresy, więc budzi ją też gość bez konta."""
     gate = _gate_lines(site)
-    wake = [*gate, *acl_lines, "try_files /__deployra_none @deployra_noted;"]
+    wake = [*gate, *([] if public else acl_lines), "try_files /__deployra_none @deployra_noted;"]
     page = [*gate, *acl_lines, "error_page 503 /__deployra/sleep.html;", "try_files /__deployra_none =503;"]
     noted = ['add_header Cache-Control "no-store" always;', "add_header X-Deployra-App asleep always;", "return 204;"]
     return "\n".join(f"location {path} {{\n{_ind(chr(10).join(body))}\n}}"
@@ -355,7 +466,13 @@ def _proxy_location(path: str, up: Upstream, site: Site, acl_lines: list[str], a
         body += ["proxy_ssl_server_name on;", "proxy_ssl_name $host;"]
     if site.caching:
         body.append(f"include {ROOT}/snippets/cache.conf;")
-    body += list(headers)  # add_header w lokacji zastępuje ten z bloku serwera (cache.conf), więc nagłówki powtarzamy tutaj
+        login = "$deployra_user" if any(line.startswith("auth_request ") for line in acl_lines) else ""
+        if (login or any(line.startswith("auth_basic ") for line in acl_lines)) and "proxy_cache_key" not in advanced:
+            body.append(f'proxy_cache_key "$scheme$proxy_host$request_uri $remote_user {login}";')  # strona jednej osoby nie trafi do drugiej
+        if login:
+            body += ["proxy_cache_bypass $deployra_keyed;", "proxy_no_cache $deployra_keyed;"]  # klucz z adresu nie zostaje na dysku
+    if site.caching or "add_header" in advanced:  # add_header w lokacji zastępuje wszystkie z bloku serwera, więc je powtarzamy
+        body += list(headers)
     body += acl_lines
     text = f"location {path} {{\n{_ind(chr(10).join(body))}"
     if advanced.strip():
@@ -366,9 +483,13 @@ def _proxy_location(path: str, up: Upstream, site: Site, acl_lines: list[str], a
 def _site_body(site: Site, acl: AccessList | None, root: str, auth: PanelAuth | None = None, headers: list[str] = ()) -> str:
     parts = []
     acl_lines = _access_lines(acl, root, auth)
-    login = acl is not None and acl.deployra_login and site.kind != "dead"
-    if login and auth is not None:
-        parts.append(_auth_locations(auth, root))
+    login = acl is not None and acl.deployra_login and site.kind != "dead" and auth is not None
+    if login:
+        parts.append(_auth_locations(auth, root, _free(acl)))
+        parts.append("if ($arg_dpl_key) {\n    set $args $deployra_args;\n}")
+    if site.kind != "dead":
+        parts += (cdn := _cdn_headers(acl))
+        headers = [*headers, *cdn]
     if site.kind == "proxy":
         parts.append(f"client_max_body_size {site.max_body_mb}m;")
         if site.block_exploits:
@@ -380,10 +501,11 @@ def _site_body(site: Site, acl: AccessList | None, root: str, auth: PanelAuth | 
         if site.maintenance:
             parts.append(_page_location("maintenance", f"{root}/{maintenance_file(site)}"))
         if site.asleep:
-            return "\n".join([*parts, _sleep_locations(site, acl_lines)])
+            return "\n".join([*parts, _sleep_locations(site, acl_lines, acl is not None and bool(acl.open_paths))])
         # nagłówek z loginem tylko przy proxy_pass; bez logowania czyścimy go, żeby klient nie mógł go podrobić
-        user_header = "$deployra_user" if login and auth is not None else '""'
-        proxy_acl = acl_lines + [f"proxy_set_header X-Deployra-User {user_header};"]
+        proxy_acl = acl_lines + [f"proxy_set_header X-Deployra-User {'$deployra_user' if login else chr(34) * 2};"]
+        if login:
+            proxy_acl += ['proxy_set_header X-Deployra-Key "";', "proxy_set_header Cookie $deployra_cookie;"]
         custom_paths = {loc.path for loc in site.locations}
         if "/" not in custom_paths:
             parts.append(_proxy_location("/", site.upstream, site, proxy_acl, headers=list(headers)))
@@ -466,15 +588,10 @@ def render_site(
             f"ssl_certificate_key /etc/deployra/certs/{site.cert_id}/privkey.pem;",
             f"include {root}/snippets/ssl.conf;",
         ]
+        headers = [ALT_SVC] if quic else []
         if site.hsts:
-            tls.append(
-                'add_header Strict-Transport-Security "max-age=63072000'
-                + ("; includeSubDomains" if site.hsts_subdomains else "")
-                + '" always;'
-            )
-        if quic:
-            tls.append(ALT_SVC)
-        tls.append(_site_body(site, acl, root, auth, [ALT_SVC] if quic else []))
+            headers.append(f'add_header Strict-Transport-Security "max-age=63072000{"; includeSubDomains" if site.hsts_subdomains else ""}" always;')
+        tls += [*headers, _site_body(site, acl, root, auth, headers)]
         out.append("server {\n" + _ind("\n".join(tls)) + "\n}")
     return "\n\n".join(out) + "\n"
 
@@ -558,6 +675,10 @@ def render(
     }
     if state.default_html:
         files[CUSTOM_FILE] = state.default_html
+    access = [login_maps()] if any(acl.deployra_login for acl in state.access_lists) else []
+    access += [access_vars(acl) for acl in state.access_lists if acl.open_paths]
+    if access:
+        files["http/00-access.conf"] = "\n".join(access)
     codes = sorted({c for site in state.sites if site.enabled and site.kind == "proxy" and site.guard for c in site.guard.countries})
     nets = networks(codes) if codes else None
     if nets is not None:

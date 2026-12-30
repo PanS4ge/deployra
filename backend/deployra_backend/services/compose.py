@@ -23,6 +23,8 @@ OVERRIDE_FILE = "deployra.override.yml"
 ENV_FILE = ".env"
 FITTED_FILE = ".deployra.compose.yml"  # kopia bez limitów, których serwer nie obsługuje; oryginał zostaje nietknięty
 CHANGED_FILE = ".deployra-files"  # znacznik: od ostatniego startu doszły pliki użytkownika
+OFF_FILE = ".deployra-profiles-off"  # profile wyłączone od ostatniego startu: ich kontenery trzeba jeszcze usunąć
+PROFILES_VAR = "COMPOSE_PROFILES"  # włączone profile siedzą w .env, tak jak czyta je samo compose
 
 
 def check_name(name: str) -> str:
@@ -43,6 +45,37 @@ def parse_compose(text: str, expose_service: str | None = None) -> dict:
     return data
 
 
+def service_profiles(text: str) -> dict[str, list[str]]:
+    """Usługi, które startują tylko z profilem: nazwa → profile. Zepsuty plik = brak profili (składnię sprawdza `parse_compose`)."""
+    try:
+        services = parse_compose(text)["services"]
+    except ValueError:
+        return {}
+    out = {}
+    for name, svc in services.items():
+        listed = svc.get("profiles") if isinstance(svc, dict) else None
+        if names := [str(p) for p in listed or [] if str(p)] if isinstance(listed, list) else []:
+            out[str(name)] = names
+    return out
+
+
+def split_profiles(value: str | None) -> list[str]:
+    return [p for p in dict.fromkeys(part.strip() for part in (value or "").split(",")) if p]
+
+
+def active_profiles(stack_dir: Path) -> list[str]:
+    return split_profiles(_read_env(stack_dir / ENV_FILE).get(PROFILES_VAR))
+
+
+def every_profile(stack_dir: Path) -> list[str]:
+    """Wszystkie profile z pliku i te włączone: `down` bez nich zostawiłby działające kontenery z profili."""
+    try:
+        listed = service_profiles((stack_dir / COMPOSE_FILE).read_text(encoding="utf-8")).values()
+    except OSError:
+        listed = []
+    return list(dict.fromkeys([p for names in listed for p in names] + active_profiles(stack_dir)))
+
+
 def _env_line(key: str, value: str) -> str:
     if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
         raise ValueError(tr("node.compose.bad_var", key=repr(key)))
@@ -60,6 +93,7 @@ def write_stack(
     parse_compose(compose)
     stack_dir = stacks_dir / name
     stack_dir.mkdir(parents=True, exist_ok=True)
+    before = set(active_profiles(stack_dir)) | _switched_off(stack_dir)
     (stack_dir / COMPOSE_FILE).write_text(compose, encoding="utf-8")
     env_path = stack_dir / ENV_FILE
     if env:
@@ -72,7 +106,18 @@ def write_stack(
         override_path.write_text(yaml.safe_dump(override, sort_keys=False), encoding="utf-8")
     elif override_path.exists():
         override_path.unlink()
+    if off := before - set(active_profiles(stack_dir)):
+        (stack_dir / OFF_FILE).write_text(",".join(sorted(off)), encoding="utf-8")
+    else:
+        (stack_dir / OFF_FILE).unlink(missing_ok=True)
     return stack_dir
+
+
+def _switched_off(stack_dir: Path) -> set[str]:
+    try:
+        return set(split_profiles((stack_dir / OFF_FILE).read_text(encoding="utf-8")))
+    except OSError:
+        return set()
 
 
 def expose_override(service: str, host_port: int | None, container_port: int, slug: str) -> dict:
@@ -83,12 +128,15 @@ def expose_override(service: str, host_port: int | None, container_port: int, sl
     return {"services": {service: extra}}
 
 
-def compose_cmd(stack_dir: Path, name: str, *args: str, file: str = COMPOSE_FILE) -> list[str]:
+def compose_cmd(stack_dir: Path, name: str, *args: str, file: str = COMPOSE_FILE, profiles: list[str] | None = None) -> list[str]:
+    """`profiles` = None: te, które użytkownik włączył."""
     cmd = ["docker", "compose", "-p", name, "-f", str(stack_dir / file)]
     if (stack_dir / OVERRIDE_FILE).exists():
         cmd += ["-f", str(stack_dir / OVERRIDE_FILE)]
     if (stack_dir / ENV_FILE).exists():
         cmd += ["--env-file", str(stack_dir / ENV_FILE)]
+    for profile in active_profiles(stack_dir) if profiles is None else profiles:
+        cmd += ["--profile", profile]
     return cmd + list(args)
 
 
@@ -120,18 +168,33 @@ def stacks_root(base: Path, endpoint: str) -> Path:
     return base if endpoint == "local" else base / "_ep" / endpoint
 
 
-def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str, str] | None = None, client: Any = None) -> None:
-    """Stawia stack. Gdy serwer nie obsługuje któregoś limitu z pliku, stack rusza z kopii pliku bez tego limitu."""
+def _only(text: str, service: str | None) -> list[str]:
+    """Nazwa usługi trafia do polecenia, więc musi być jedną z usług z pliku."""
+    if not service:
+        return []
+    parse_compose(text, service)
+    return [service]
+
+
+def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str, str] | None = None, client: Any = None,
+       service: str | None = None) -> None:  # fmt: skip
+    """Stawia stack albo jedną jego usługę. Gdy serwer nie obsługuje któregoś limitu z pliku, stack rusza z kopii pliku
+    bez tego limitu."""
     stack_dir = stacks_dir / check_name(name)
     text = (stack_dir / COMPOSE_FILE).read_text(encoding="utf-8")
+    only = _only(text, service)
     services = parse_compose(text)["services"]
-    builds = any(isinstance(s, dict) and s.get("build") for s in services.values())
+    builds = any(isinstance(s, dict) and s.get("build") for key, s in services.items() if not only or key in only)
     changed = stack_dir / CHANGED_FILE
-    extra = ["--build"] if builds else []
+    extra = [] if only else ["--remove-orphans"]
+    if builds:
+        extra.append("--build")
     if changed.exists():  # zmieniony plik konfiguracji kontener czyta dopiero po utworzeniu od nowa
         extra.append("--force-recreate")
+    if only and pull:  # aktualizacja jednej usługi nie rusza bazy, od której zależy
+        extra.append("--no-deps")
     if pull:  # obrazu budowanego z plików stacka nie ma w żadnym rejestrze
-        run_streaming(job, compose_cmd(stack_dir, name, "pull", *(["--ignore-buildable"] if builds else [])), cwd=stack_dir, env=env)
+        run_streaming(job, compose_cmd(stack_dir, name, "pull", *(["--ignore-buildable"] if builds else []), *only), cwd=stack_dir, env=env)
     while True:
         absent = limits.missing(client) if client else frozenset()
         fitted, lost = limits.fit_compose(text, absent, limits.info(client).get("NCPU")) if client else (text, set())
@@ -143,7 +206,7 @@ def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str,
         if lost:
             job.log(tr("node.limits.skipped", what=limits.names(lost)))
         lines: list[str] = []
-        cmd = compose_cmd(stack_dir, name, "up", "-d", "--remove-orphans", *extra, file=COMPOSE_FILE if fitted == text else FITTED_FILE)
+        cmd = compose_cmd(stack_dir, name, "up", "-d", *extra, *only, file=COMPOSE_FILE if fitted == text else FITTED_FILE)
         try:
             run_streaming(job, cmd, cwd=stack_dir, env=env, seen=lines)
             break
@@ -155,23 +218,41 @@ def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str,
                     raise CodedError(hint, code="DPL-HOST") from exc
                 raise
             job.log(tr("node.limits.retry", what=limits.names(fresh)))
-    changed.unlink(missing_ok=True)
+    if not only:  # reszta usług nie widziała jeszcze nowych plików ani wyłączonych profili
+        changed.unlink(missing_ok=True)
+        _drop_profiles(job, stack_dir, name, text, env)
 
 
-def action(job: Job, stacks_dir: Path, name: str, verb: str, env: dict[str, str] | None = None) -> None:
-    allowed = {"down": ["down"], "restart": ["restart"], "stop": ["stop"], "start": ["start"], "pull": ["pull"]}
-    if verb not in allowed:
+def _drop_profiles(job: Job, stack_dir: Path, name: str, text: str, env: dict[str, str] | None) -> None:
+    """Usuwa kontenery z profili, które użytkownik wyłączył. Compose sam ich nie rusza: to dla niego nie są sieroty."""
+    off, active = _switched_off(stack_dir), set(active_profiles(stack_dir))
+    gone = [svc for svc, names in service_profiles(text).items()
+            if off and "*" not in active and not active & set(names) and ("*" in off or off & set(names))]  # fmt: skip
+    if gone:
+        job.log(tr("node.stack.profile_off", services=", ".join(gone)))
+        run_streaming(job, compose_cmd(stack_dir, name, "rm", "-s", "-f", *gone, profiles=every_profile(stack_dir)), cwd=stack_dir, env=env)
+    (stack_dir / OFF_FILE).unlink(missing_ok=True)
+
+
+ACTIONS = ("down", "restart", "stop", "start", "pull")
+
+
+def action(job: Job, stacks_dir: Path, name: str, verb: str, env: dict[str, str] | None = None, service: str | None = None) -> None:
+    if verb not in ACTIONS or (verb == "down" and service):
         raise ValueError(tr("node.unknown_action", action=verb))
     stack_dir = stacks_dir / check_name(name)
-    run_streaming(job, compose_cmd(stack_dir, name, *allowed[verb]), cwd=stack_dir, env=env)
+    only = _only((stack_dir / COMPOSE_FILE).read_text(encoding="utf-8"), service) if service else []
+    profiles = every_profile(stack_dir) if verb in ("down", "stop") or only else None
+    run_streaming(job, compose_cmd(stack_dir, name, verb, *only, profiles=profiles), cwd=stack_dir, env=env)
 
 
 def remove(job: Job, stacks_dir: Path, name: str, volumes: bool = False, env: dict[str, str] | None = None) -> None:
     stack_dir = stacks_dir / check_name(name)
     if (stack_dir / COMPOSE_FILE).exists():
         run_streaming(
-            job, compose_cmd(stack_dir, name, "down", *(["-v"] if volumes else []), "--remove-orphans"), cwd=stack_dir, env=env
-        )
+            job, compose_cmd(stack_dir, name, "down", *(["-v"] if volumes else []), "--remove-orphans", profiles=every_profile(stack_dir)),
+            cwd=stack_dir, env=env,
+        )  # fmt: skip
     shutil.rmtree(stack_dir, ignore_errors=True)
     job.log(tr("node.compose.removed", name=name))
 
@@ -194,29 +275,36 @@ def remove_volumes(client: Any, job: Job, name: str) -> None:
             job.log(tr("node.compose.volume_kept", name=volume["Name"], error=exc))
 
 
+def _read_env(env_path: Path) -> dict[str, str]:
+    env: dict[str, str] = {}
+    if not env_path.exists():
+        return env
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+                if line.partition("=")[2].startswith('"'):
+                    value = value.replace("$$", "$").replace('\\"', '"').replace("\\\\", "\\")
+            env[key] = value
+    return env
+
+
 def read_stack(stacks_dir: Path, name: str) -> dict[str, Any]:
     stack_dir = stacks_dir / check_name(name)
     compose_path = stack_dir / COMPOSE_FILE
     if not compose_path.exists():
         raise FileNotFoundError(name)
-    env: dict[str, str] = {}
-    env_path = stack_dir / ENV_FILE
-    if env_path.exists():
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.partition("=")
-            if sep:
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                    value = value[1:-1]
-                    if line.partition("=")[2].startswith('"'):
-                        value = value.replace("$$", "$").replace('\\"', '"').replace("\\\\", "\\")
-                env[key] = value
-    return {"name": name, "compose": compose_path.read_text(encoding="utf-8"), "env": env}
+    return {"name": name, "compose": compose_path.read_text(encoding="utf-8"), "env": _read_env(stack_dir / ENV_FILE)}
 
 
 def list_stacks(client: Any, stacks_dir: Path) -> list[dict]:
     stacks: dict[str, dict] = {}
     for path in sorted(stacks_dir.glob(f"*/{COMPOSE_FILE}")):
-        stacks[path.parent.name] = {"name": path.parent.name, "managed": True, "containers": [], "running": 0}
+        listed = service_profiles(path.read_text(encoding="utf-8", errors="replace"))
+        stacks[path.parent.name] = {"name": path.parent.name, "managed": True, "containers": [], "running": 0,
+                                    "profiles": sorted({p for names in listed.values() for p in names}),
+                                    "active": active_profiles(path.parent)}  # fmt: skip
     for c in client.api.containers(all=True):
         project = (c.get("Labels") or {}).get("com.docker.compose.project")
         if not project:

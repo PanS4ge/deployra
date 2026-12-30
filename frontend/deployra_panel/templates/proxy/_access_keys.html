@@ -1,0 +1,40 @@
+{% from "_macros.html" import copy_pill %}
+<div class="card" style="margin-top: 16px" id="acl-keys">
+  <div class="card-head"><h3><i class="bi bi-key"></i> {{ t("access.keys") }}</h3></div>
+  {% if new_key %}
+  <div class="card-body">
+    <div class="callout ok">
+      <i class="bi bi-key-fill" style="font-size: 1.4rem"></i>
+      <div class="stack" style="gap: 10px; flex: 1; min-width: 0">
+        <div><b>{{ t("access.key_ready") }}</b><div class="small muted">{{ t("access.key_ready_hint") }}</div></div>
+        <div class="field"><label>{{ t("access.key") }}</label>{{ copy_pill(new_key) }}</div>
+        <div class="field"><label>{{ t("access.key_in_code") }}</label>{{ copy_pill("curl -H 'X-Deployra-Key: " ~ new_key ~ "' " ~ key_url) }}</div>
+        <div class="field"><label>{{ t("access.key_in_link") }}</label>{{ copy_pill(key_url ~ "?dpl_key=" ~ new_key) }}<div class="hint">{{ t("access.key_link_hint") }}</div></div>
+      </div>
+    </div>
+  </div>
+  {% else %}<div class="card-body small muted">{{ t("access.keys_hint") }}</div>{% endif %}
+  {% if keys %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>{{ t("common.name") }}</th><th>{{ t("access.key_scope") }}</th><th>{{ t("access.key_last_used") }}</th><th></th></tr></thead>
+      <tbody>
+      {% for k in keys %}
+        <tr>
+          <td class="name">{{ k.name }} <span class="mono small dim">dpl_key_{{ k.hint }}…</span></td>
+          <td class="small">{% if k.paths %}<span class="mono">{{ k.paths | join(", ") }}</span>{% else %}{{ t("access.key_everything") }}{% endif %}</td>
+          <td class="small muted">{% if k.last_used_at %}{{ k.last_used_at | ago }} · {{ k.last_used_ip }}{% else %}{{ t("access.key_unused") }}{% endif %}</td>
+          <td class="actions"><button class="btn icon sm ghost" title="{{ t('common.delete') }}" hx-post="/proxy/access/{{ acl.id }}/keys/{{ k.id }}/delete" hx-target="#acl-keys" hx-swap="outerHTML" hx-confirm="{{ t('access.key_delete_confirm', name=k.name) }}" data-danger><i class="bi bi-trash"></i></button></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  <form class="card-body row" style="gap: 8px; flex-wrap: wrap; align-items: flex-end; border-top: 1px solid var(--border)"
+        hx-post="/proxy/access/{{ acl.id }}/keys" hx-target="#acl-keys" hx-swap="outerHTML">
+    <div class="field" style="flex: 1; min-width: 160px; margin: 0"><label for="key-name">{{ t("common.name") }}</label><input class="input" id="key-name" name="name" required maxlength="60" placeholder="{{ t('access.key_name_example') }}"></div>
+    <div class="field" style="flex: 2; min-width: 220px; margin: 0"><label for="key-paths">{{ t("access.key_paths") }}</label><textarea class="textarea" id="key-paths" name="paths" rows="1" style="min-height: 0" spellcheck="false" placeholder="/api/*"></textarea></div>
+    <button class="btn primary"><span class="spin"></span><i class="bi bi-plus-lg"></i> {{ t("access.key_add") }}</button>
+  </form>
+</div>

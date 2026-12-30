@@ -27,7 +27,7 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 |---|---|
 | **Aplikacje** | kreator: obraz Dockera, **wklejone polecenie `docker run`**, docker-compose, strona statyczna (ZIP + SFTP), repozytorium Git (z Dockerfile albo bez niego, z podłączonym kontem GitHub, Gitea, Forgejo lub GitLab, automatycznym wdrożeniem po zmianie i **podglądem pull requestów** pod osobnym adresem) · domena, rekord DNS w Cloudflare, Let's Encrypt i test przez tunel w jednym kroku · rollback · opcjonalnie **bez przestojów** · zmienne na etapie budowania, edytor `.env`, zmienne współdzielone · zadania cykliczne (cron) w kontenerze · **internet przez WireGuard**: przełącznik na stronie aplikacji kieruje ruch wychodzący kontenera przez Twój plik `wg0.conf` albo serwer WireGuard bramki, a gdy tunel padnie, aplikacja traci internet zamiast pokazać IP węzła (nie dotyczy stacków compose) · **usypianie**: strona bez odwiedzin zatrzymuje się i zwalnia RAM, a pierwsze wejście ją budzi · **szybkie ustawienia**: podpinasz plik JSON/YAML/TOML/`.env` z kontenera i zmieniasz wybrane wartości ze strony aplikacji · **jeden adres SFTP dla wszystkich węzłów**: bramka daje jeden port, a login wybiera węzeł, więc klient nie potrzebuje WireGuarda (logowanie hasłem) |
 | **Hangar (katalog aplikacji)** | bazy danych i **serwery gier** jednym kliknięciem (Minecraft, Terraria, Valheim, Factorio, Palworld, Satisfactory, Counter-Strike 2, 7 Days to Die, Necesse, Enshrouded), a dalej wyszukiwarka ponad tysiąca projektów z [selfh.st](https://selfh.st/apps/): panel znajduje polecenie instalacji w repozytorium projektu i wypełnia nim kreator |
-| **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose (z wgrywaniem plików obok `compose.yaml`: Dockerfile, kod, konfiguracja, ZIP) · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP; działa też w kontenerze, który się wywalił: przeglądasz, edytujesz i wgrywasz pliki, a potem uruchamiasz go ponownie) · **zamiana kontenera albo stacka na aplikację Deployry** (także z Portainera) bez ruszania wolumenów · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
+| **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose (profile, akcje na pojedynczych usługach, historia wersji i **powrót do działającej wersji**, wspólne logi, wgrywanie plików obok `compose.yaml`: Dockerfile, kod, konfiguracja, ZIP) · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP; działa też w kontenerze, który się wywalił: przeglądasz, edytujesz i wgrywasz pliki, a potem uruchamiasz go ponownie) · **zamiana kontenera albo stacka na aplikację Deployry** (także z Portainera) bez ruszania wolumenów · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
 | **Proxmox** | backend na hoście Proxmoxa pokazuje **każdy kontener LXC z Dockerem** — bez instalowania agenta w każdym CT |
 | **Proxy** (zamiast NPM) | hosty proxy, przekierowania, hosty 404, własna strona 404 dla nieznanych domen (plik HTML pokazywany przez bramkę), streamy TCP/UDP, listy dostępu, własne lokacje, surowy `advanced` nginx z automatycznym rollbackiem · HTTP/3 (QUIC) · **logowanie Deployra** przed dowolną aplikacją · **diagnostyka domeny krok po kroku** (DNS, certyfikat, droga do aplikacji, HTTPS z zewnątrz — każdy problem z podpowiedzią) i **samonaprawa HTTPS** (domena bez certyfikatu dostaje go sama) · dla każdej domeny **blokada krajów**, **limit zapytań** z jednego adresu i **przerwa techniczna** ze stroną „zaraz wracamy” |
 | **Import z NPM** | z pliku `database.sqlite` (razem z hasłami list dostępu) albo przez API; mapowanie starych adresów na węzły; certyfikaty przenoszone albo wystawiane na nowo |
@@ -265,6 +265,31 @@ tunel z tokenem bramki — bez niego panel odrzuca żądania, więc hasła da si
 - strona logowania bez JavaScriptu, ze ścisłym CSP, tokenem CSRF i sprawdzaniem `Origin`.
 
 Aplikacja dostaje nagłówek `X-Deployra-User` (login konta albo e-mail konta panelu); od klienta ten nagłówek jest zawsze czyszczony.
+Ciasteczka logowania aplikacja nie widzi. Stron za logowaniem nie zapamiętuje Cloudflare, a cache bramki jest osobny dla każdej osoby.
+
+**Adresy bez zabezpieczeń** wpisuje się na liście, po jednym w linii. Bramka przepuszcza je od razu do aplikacji, bez pytania
+o logowanie i bez reguł IP, więc strona może być zamknięta, a link do filmu publiczny:
+
+| Wpis | Co otwiera |
+|---|---|
+| `/public/link` | dokładnie ten adres |
+| `/film/*` | wszystko pod `/film/` |
+| `/api/*/podglad` | `*` w środku zastępuje jeden człon adresu |
+| `/**/*.css` | `**` przechodzi też przez ukośniki |
+
+Adresy, które aplikacja mogłaby odczytać inaczej niż bramka (`..`, `//`, `;`, zakodowane kropki i ukośniki), zawsze wymagają logowania.
+
+**Stałe klucze** są dla programów i skryptów na stronach z logowaniem Deployra. Klucz tworzy się na liście, działa do usunięcia
+i może obejmować całą stronę albo tylko wybrane adresy:
+
+```bash
+curl -H 'X-Deployra-Key: dpl_key_…' https://app.example.com/api/lista
+```
+
+Można go też dopisać do linku: `https://app.example.com/film.mp4?dpl_key=dpl_key_…`. Bramka wycina klucz, zanim żądanie trafi do
+aplikacji. Klucz w linku albo kodzie strony widzi każdy odwiedzający, więc tam ogranicz go do wybranych adresów.
+
+Adresy bez zabezpieczeń i klucze wymagają bramki w wersji 5.4.0.
 **Wspólne hasło** listy wpuszcza bez konta (nagłówek ma wtedy wartość `(passphrase)`); nie łączy się z wymaganym 2FA.
 Opcja **Konta panelu też mogą wchodzić** (z zawężeniem do wybranych) zostawia logowanie kontem panelu — wtedy potrzebna jest domena
 panelu. Starsze listy z hasłami Basic przechodzą na konta same przy starcie panelu.
@@ -527,6 +552,23 @@ zatrzymać, żeby kopia była spójna, i zaraz potem rusza dalej. Gdy coś się 
 Klon nie dostaje domeny oryginału, webhooka, automatycznego wdrażania z Gita, zadań cyklicznych, kopii zapasowych ani wpisów w banku
 danych. Jeśli aplikacja używa zapisywalnego folderu serwera albo stack compose ruszyłby dane oryginału, panel odmówi i powie dlaczego.
 Kopiowanie danych wymaga węzła 5.2.0 lub nowszego.
+
+## Stacki compose
+
+**Węzeł → Stacki** to zwykłe projekty docker-compose, bez domeny i kopii (te daje **Zamień na aplikację Deployry**). Strona stacka ma:
+
+- **Profile** (`profiles:` w pliku): przełącznik przy każdym. Usługa z wyłączonego profilu nie startuje, a jej kontener znika. Możesz ją też
+  uruchomić raz, bez włączania profilu. Wybór zapisuje się w `.env` jako `COMPOSE_PROFILES`.
+- **Usługi**: aktualizacja, restart, zatrzymanie, logi i terminal dla każdej osobno. **Aktualizuj** pobiera obrazy i od razu podmienia kontenery.
+- **Pilnowanie startu**: po wdrożeniu Deployra sprawdza, czy usługi nie padają, nie restartują się w kółko i czy healthcheck nie zgłasza błędu.
+  Jeśli coś jest nie tak, w zadaniu widać ostatnie logi, a stack, który wcześniej działał, wraca do poprzedniego pliku, zmiennych i obrazów.
+  Danych w wolumenach i wgranych plików to nie cofa.
+- **Historia**: 20 ostatnich wersji pliku i zmiennych, z opisem zmiany, porównaniem i przywracaniem.
+- **Podgląd na żywo** przy edycji: błąd z numerem linii, zmienne bez wartości (hasła można wylosować), baza otwarta na internet, usługi, które
+  nie wstaną po restarcie serwera, oraz to, co się zmieni.
+- **Logi** wszystkich usług razem, z filtrem i wyborem usług, a także kopia stacka i usuwanie razem z danymi.
+
+Potrzebny jest węzeł w wersji 5.4.0 lub nowszej. Na starszym działają: edycja, restart, zatrzymanie i logi.
 
 ## Przejęcie kontenerów spoza Deployry
 

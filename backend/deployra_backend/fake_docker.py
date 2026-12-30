@@ -124,6 +124,7 @@ class FakeAPI:
         self.volumes_ = [{"Name": "dane", "Driver": "local", "Mountpoint": "/var/lib/docker/volumes/dane/_data", "CreatedAt": "2026-09-01T10:00:00Z"}]
         self.pulled: list[str] = []
         self.built: list[str] = []
+        self.tagged: list[tuple[str, str]] = []
         self.log_lines: dict[str, list[str]] = {}  # testy: własne linie logów kontenera
         self.oneoff_runs: list[dict] = []
         self.on_oneoff: Any = None  # testy: podgląd/emulacja jednorazowych kontenerów (instalacja, tar wolumenów)
@@ -324,7 +325,9 @@ class FakeAPI:
             return c["output"]
         if stream:
             return _LogStream(c["name"], int(tail or 0), bool(follow) and c["state"] == "running", timestamps, self.log_lines.get(c["name"]))
-        return b"blad: brak konfiguracji\n" if c["image"] in self.crash_images else f"[{c['name']}] działa\n".encode()
+        if c["image"] in self.crash_images:
+            return b"blad: brak konfiguracji\n"
+        return b"".join(_LogStream(c["name"], 0, False, True, self.log_lines.get(c["name"]))) if timestamps else f"[{c['name']}] działa\n".encode()
 
     def stats(self, cid: str, stream: bool = False, one_shot: bool | None = None, decode: Any = None) -> dict:
         self._cpu += random.randint(5_000_000, 60_000_000)
@@ -465,6 +468,10 @@ class FakeAPI:
             self._image_gen[name] = self._image_gen.get(name, 0) + 1
         events = [{"status": f"Pulling from {repo}"}, {"status": "Pull complete", "id": "4f4fb700ef54"}, {"status": f"Downloaded newer image for {repo}:{tag}"}]
         return iter(events) if stream else events
+
+    def tag(self, image: str, repository: str, tag: str | None = None, force: bool = False) -> bool:
+        self.tagged.append((image, f"{repository}:{tag or 'latest'}"))
+        return True
 
     def remove_image(self, image: str, force: bool = False) -> None:
         self.images_ = [i for i in self.images_ if i["Id"] != image]

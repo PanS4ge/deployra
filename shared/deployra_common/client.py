@@ -62,6 +62,9 @@ class SignedClient:
         return request
 
     def build(self, method: str, path: str, **kwargs: Any) -> httpx.Request:
+        if kwargs.get("params") and "?" in path:  # httpx zastąpiłby parametry z adresu (np. `ep` kontenera LXC), a nie dołożył nowe
+            path, _, query = path.partition("?")
+            kwargs["params"] = httpx.QueryParams(query).merge(kwargs["params"])
         return self._signed(self._client.build_request(method, path, **kwargs))
 
     async def request(self, method: str, path: str, *, timeout: float | None = None, **kwargs: Any) -> httpx.Response:

@@ -472,6 +472,9 @@ async def import_backup(request: Request, file: UploadFile, panel: Panel = Depen
         return toast(t("msg.not_backup"), "err", status=400)
     restored = 0
     raw_nginx = has(user, Permission.ALLOW_PROXY_ADVANCED)  # surowy nginx z pliku kopii tylko dla tych, którzy mogą go pisać
+    from ..services import access_accounts, access_keys
+
+    lists = {row["id"]: row["name"] for row in panel.db.all("access_lists")}
     try:
         with panel.db.transaction():
             for row in data["tables"].get("settings", []):
@@ -486,6 +489,10 @@ async def import_backup(request: Request, file: UploadFile, panel: Panel = Depen
                         row = {**row, "advanced": "", "locations": [{**loc, "advanced": ""} for loc in row.get("locations") or [] if isinstance(loc, dict)]}
                     panel.db.insert(table, **row)
                     restored += 1
+            after = {row["id"]: row["name"] for row in panel.db.all("access_lists")}
+            for acl_id in [i for i, name in lists.items() if after.get(i) != name]:  # pod tym numerem jest już inna lista
+                access_accounts.revoke_acl(panel, acl_id)
+                access_keys.delete_all(panel, acl_id)
     except Exception as exc:  # noqa: BLE001 - obcy albo uszkodzony plik; transakcja cofnęła wszystko
         return toast(t("msg.bad_backup", error=str(exc)[:200]), "err", status=400)
     from ..services import proxy_state

@@ -12,19 +12,27 @@
   <div class="card">
     <div class="card-head">
       <i class="bi bi-layers" style="color: var(--violet-2)"></i>
-      <h3>{{ s.name }}</h3>
+      <h3>{% if s.managed and s.name not in apps and (has(user, P.ALLOW_DEPLOYMENT) or has(user, P.ALLOW_MODIFY_DOCKERS)) %}<a href="/nodes/{{ node.id }}/stacks/{{ s.name }}{{ epq }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}</h3>
       {% if s.name in apps %}<span class="badge violet">{{ t("stacks.app") }}</span>{% elif not s.managed %}<span class="badge" title="{{ t('stacks.external_hint') }}">{{ t("stacks.external") }}</span>{% endif %}
     </div>
     <div class="card-body stack" style="gap: 8px">
-      <div class="row small"><span class="dot {{ 'ok' if s.running and s.running == s.containers | length else ('warn' if s.running else 'err') }}"></span>{{ s.running }} / {{ t("dashboard.apps_running", count=s.containers | length) }}</div>
-      <div class="small">{% for c in s.containers %}<span class="pill" style="margin: 2px 2px 0 0">{{ c.service or c.name }}</span>{% endfor %}</div>
+      <div class="row small"><span class="dot {{ 'ok' if s.running and s.running == s.containers | length else ('warn' if s.running else 'err') }}"></span>{% if s.running %}{{ s.running }} / {{ t("dashboard.apps_running", count=s.containers | length) }}{% else %}{{ t("stacks.stopped") }}{% endif %}</div>
+      <div class="small">{% for c in s.containers %}<span class="pill" style="margin: 2px 2px 0 0"><span class="dot {{ 'ok' if c.state == 'running' else 'err' }}" style="width: 6px; height: 6px; animation: none"></span>{{ c.service or c.name }}</span>{% endfor %}</div>
+      {% if s.profiles %}<div class="small muted">{{ t("stacks.profiles") }}: {% for p in s.profiles %}<span class="badge {{ 'violet' if p in s.active or '*' in s.active }}">{{ p }}</span> {% endfor %}</div>{% endif %}
       {% if s.managed and s.name not in apps %}
       <div class="row" style="gap: 6px">
-        <a class="btn sm" href="/nodes/{{ node.id }}/stacks/{{ s.name }}{{ epq }}"><i class="bi bi-pencil"></i> {{ t("common.edit") }}</a>
-        <button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/stacks/{{ s.name }}/restart{{ epq }}" hx-swap="none"><i class="bi bi-arrow-clockwise"></i></button>
-        <button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/stacks/{{ s.name }}/pull{{ epq }}" hx-swap="none" title="{{ t('stacks.pull') }}"><i class="bi bi-cloud-download"></i></button>
-        <button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/stacks/{{ s.name }}/down{{ epq }}" hx-swap="none" hx-confirm="{{ t('stacks.down_confirm', name=s.name) }}"><i class="bi bi-stop-fill"></i></button>
-        <button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/stacks/{{ s.name }}/remove{{ epq }}" hx-swap="none" hx-confirm="{{ t('stacks.remove_confirm', name=s.name) }}" data-danger data-math><i class="bi bi-trash"></i></button>
+        {% set url = "/nodes/" ~ node.id ~ "/stacks/" ~ s.name %}
+        {% if has(user, P.ALLOW_DEPLOYMENT) or has(user, P.ALLOW_MODIFY_DOCKERS) %}<a class="btn sm" href="{{ url }}{{ epq }}"><i class="bi bi-box-arrow-in-right"></i> {{ t("stacks.open") }}</a>{% endif %}
+        {% if has(user, P.ALLOW_DEPLOYMENT) %}
+        {% if not s.running and ready %}
+        <button class="btn sm primary" hx-post="{{ url }}/up{{ epq }}" hx-swap="none"><span class="spin"></span><i class="bi bi-play-fill"></i> {{ t("stacks.start") }}</button>
+        {% elif s.running %}
+        {% if ready %}<button class="btn sm ghost" hx-post="{{ url }}/update{{ epq }}" hx-swap="none" title="{{ t('stacks.update_hint') }}"><span class="spin"></span><i class="bi bi-arrow-up-circle"></i></button>
+        {% else %}<button class="btn sm ghost" hx-post="{{ url }}/pull{{ epq }}" hx-swap="none" title="{{ t('stacks.pull') }}"><span class="spin"></span><i class="bi bi-cloud-download"></i></button>{% endif %}
+        <button class="btn sm ghost" hx-post="{{ url }}/restart{{ epq }}" hx-swap="none" title="{{ t('containers.restart') }}"><span class="spin"></span><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="btn sm ghost" hx-post="{{ url }}/down{{ epq }}" hx-swap="none" title="{{ t('containers.stop') }}" hx-confirm="{{ t('stacks.down_confirm', name=s.name) }}"><span class="spin"></span><i class="bi bi-stop-fill"></i></button>
+        {% endif %}
+        {% endif %}
       </div>
       {% elif s.name in apps %}
       <a class="small" href="/apps/{{ apps[s.name] }}">{{ t("stacks.manage_in_apps") }}</a>
@@ -40,6 +48,6 @@
 <div class="card">{{ empty("layers", t("stacks.empty_title"), t("stacks.empty_text")) }}</div>
 {% endif %}
 {% if ep != "local" %}
-<div class="callout warn"><i class="bi bi-info-circle"></i><div class="small">{{ t("stacks.ct_warning") }}</div></div>
+<div class="callout warn"><i class="bi bi-info-circle"></i><div class="small">{{ t("stacks.ct_warning") | safe }}</div></div>
 {% endif %}
 {% endblock %}

@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from . import openpaths
 from .envfile import BUILD_SCOPES, RUNTIME_SCOPES, scoped
 from .i18n import tr
 
@@ -193,7 +194,9 @@ class VolumeSpec(BaseModel):
 
 class StackSpec(BaseModel):
     compose: str = Field(min_length=1, max_length=512_000)
-    env: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict)  # razem z COMPOSE_PROFILES, czyli włączonymi profilami
+    note: str = Field(default="", max_length=200)  # opis zmiany do historii
+    rollback: bool = False  # gdy nowa wersja nie wstanie, wróć do poprzedniej (tylko jeśli stack działał)
 
 
 # --- Aplikacje --------------------------------------------------------------
@@ -460,6 +463,12 @@ class AccessList(BaseModel):
     deployra_login: bool = False  # logowanie do panelu Deployra; kto może wejść, decyduje panel
     users: list[AccessUser] = Field(default_factory=list)
     clients: list[AccessClient] = Field(default_factory=list)
+    open_paths: list[str] = Field(default_factory=list, max_length=openpaths.LIMIT)  # te adresy omijają całą listę (starsza bramka: nadal zamknięte)
+
+    @field_validator("open_paths")
+    @classmethod
+    def _open(cls, v: list[str]) -> list[str]:
+        return [openpaths.check(p) for p in v]
 
 
 class PanelAuth(BaseModel):

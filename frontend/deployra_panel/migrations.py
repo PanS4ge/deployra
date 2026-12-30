@@ -630,9 +630,23 @@ def v51(dialect: str) -> list[str]:
     return [f"ALTER TABLE access_lists ADD COLUMN passphrase {_types(dialect)['text']}"]
 
 
+def v52(dialect: str) -> list[str]:
+    """Lista dostępu: adresy bez zabezpieczeń i stałe klucze dla programów (w bazie sam skrót klucza)."""
+    t = _types(dialect)
+    s, x, n = t["str"], t["text"], t["int"]
+    return [
+        f"ALTER TABLE access_lists ADD COLUMN open_paths {x}",
+        f"""CREATE TABLE access_keys (
+            id {t["id"]}, acl_id {n} NOT NULL, name {s} NOT NULL, hint {s} NOT NULL, key_hash {s} NOT NULL, paths {x},
+            last_used_at {t["real"]}, last_used_ip {s}, created_at {s}
+        ){t["tail"]}""",
+        "CREATE UNIQUE INDEX idx_access_keys_hash ON access_keys (key_hash)",
+    ]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
     (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38), (39, v39), (40, v40), (41, v41), (42, v42), (43, v43), (44, v44), (45, v45), (46, v46),
-    (47, v47), (48, v48), (49, v49), (50, v50), (51, v51),
+    (47, v47), (48, v48), (49, v49), (50, v50), (51, v51), (52, v52),
 ]

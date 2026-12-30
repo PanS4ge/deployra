@@ -112,10 +112,16 @@ class Sessions:
 
     def destroy_for_user(self, user_id: int) -> None:
         self.db.execute("DELETE FROM sessions WHERE user_id = ?", [user_id])
+        self._leave_apps(user_id)
 
     def destroy_others(self, user_id: int, keep: str | None) -> None:
         """Wszystkie sesje konta poza bieżącą (po zmianie własnego hasła)."""
         self.db.execute("DELETE FROM sessions WHERE user_id = ? AND id != ?", [user_id, keep or ""])
+        self._leave_apps(user_id)
+
+    def _leave_apps(self, user_id: int) -> None:
+        """Konto weszło też na strony z logowaniem Deployra. Po zmianie hasła obcy nie może tam zostać."""
+        self.db.execute("DELETE FROM forward_sessions WHERE user_id = ?", [user_id])
 
     def cleanup(self) -> None:
         self.db.execute("DELETE FROM sessions WHERE expires_at < ?", [time.time()])

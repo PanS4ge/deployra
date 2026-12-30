@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from loguru import logger
@@ -10,7 +11,7 @@ from pydantic import ValidationError
 from deployra_common.schemas import AccessClient, AccessList, AccessUser, ProxyLocation, ProxyState, Site, Stream, Upstream
 
 from ..i18n import t
-from . import file_links, forward_auth, node_ingress
+from . import file_links, forward_auth, node_ingress, node_join
 
 
 def resolve_target(panel: Any, target: dict | None, nodes: dict[int, dict]) -> Upstream | None:
@@ -137,6 +138,7 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
                 deployra_login=mode == "deployra",
                 users=[AccessUser(**u) for u in users],
                 clients=[AccessClient(**c) for c in row.get("clients") or []],
+                open_paths=row.get("open_paths") or [],
             )
         )  # fmt: skip
     default_page = db.setting("default_page", "deployra")
@@ -179,6 +181,24 @@ def build_state(panel: Any, gateway_id: int | None = None) -> ProxyState:
         default_html=(db.setting("default_page_html") or None) if default_page == "custom" else None,
         panel_auth=forward_auth.panel_auth(panel) if any(a.deployra_login for a in acls) else None,
     )
+
+
+def login_gaps(panel: Any, site: dict) -> list[str]:
+    """Którędy da się wejść na ten host z pominięciem jego listy dostępu (ostrzeżenia w formularzu hosta)."""
+    if not site.get("access_list_id") or site["kind"] != "proxy":
+        return []
+    out = []
+    if re.search(r"^\s*location\b", site.get("advanced") or "", re.M):
+        out.append(t("access.gap_location"))
+    if not site.get("cert_id") and site.get("ingress") != "cloudflare" and not site.get("trust_forwarded_proto"):
+        out.append(t("access.gap_http"))
+    target = site.get("target") or {}
+    node = panel.db.get("nodes", int(target.get("node_id") or 0)) if target.get("type") == "node" else None
+    if node and not node_ingress.for_site(panel, site, {node["id"]: node}):  # przez wspólne wejście aplikacja nie ma własnego portu
+        opened = node_join.all_ports(node.get("open_ports"))
+        if not opened or int(target["port"]) in opened:
+            out.append(t("access.gap_port", port=target["port"], node=node["name"]))
+    return out
 
 
 async def push(panel: Any) -> dict:

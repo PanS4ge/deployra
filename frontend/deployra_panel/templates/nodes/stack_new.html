@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block crumbs %}<div class="crumbs"><a href="/nodes/{{ node.id }}">{{ node.name }}</a> / <a href="/nodes/{{ node.id }}/stacks{{ epq }}">{{ t("stacks.crumb") }}</a> /</div>{% endblock %}
+{% block content %}
+{% if copied %}<div class="callout"><i class="bi bi-copy"></i><div class="small">{{ t("stacks.copy_hint", name=copied) }}</div></div>
+{% else %}<div class="callout"><i class="bi bi-rocket-takeoff"></i><div class="small">{{ t("convert.new_stack_hint") }} <a href="/apps/new?kind=compose&node={{ node.id }}">{{ t("convert.new_stack_link") }}</a></div></div>{% endif %}
+{% include "nodes/_stack_form.html" %}
+{% endblock %}

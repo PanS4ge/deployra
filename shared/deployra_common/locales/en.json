@@ -2,6 +2,7 @@
   "_language": "English",
   "gw": {
     "already_synced": "the gateway is already synced with a panel (reset: python -m deployra_gateway reset-pairing)",
+    "bad_access_key": "The access key is invalid, has expired or does not cover this address.",
     "bad_code": "wrong sync code",
     "bad_conf_path": "config path not allowed: {path}",
     "bad_pem": "invalid PEM: {error}",
@@ -202,6 +203,21 @@
     },
     "bad_code": "wrong pairing code",
     "bad_key": "invalid key",
+    "stack": {
+      "watching": "Checking that the services are running…",
+      "fine": "✔ The services are running.",
+      "slow": "⚠ The services are still warming up — check them in a moment.",
+      "unwell": "not running: {services}",
+      "restarting": "keeps restarting",
+      "exited": "exited with an error",
+      "unhealthy": "healthcheck is failing",
+      "last_logs": "Last logs of service {service}:",
+      "going_back": "Going back to the previous version…",
+      "went_back": "{error} — the previous version is running again",
+      "back_failed": "{error} — going back to the previous version failed too: {second}",
+      "profile_off": "Removing containers of disabled profiles: {services}",
+      "no_version": "This stack version no longer exists"
+    },
     "compose": {
       "bad_name": "stack name: lowercase letters, digits, - and _",
       "bad_var": "invalid variable: {key}",
@@ -508,6 +524,11 @@
     }
   },
   "srv": {
+    "openpaths": {
+      "bad": "Invalid address: {path}. Enter a path starting with “/”, e.g. /public/*",
+      "everything": "{path} would open the whole site. If it should be public, remove the access list from it.",
+      "too_many": "At most {limit} addresses per list"
+    },
     "vpn": {
       "bad_key": "Bad WireGuard key (check PrivateKey, PublicKey and PresharedKey)",
       "ipv4_endpoint": "The WireGuard server endpoint must be an IPv4 address or a name",

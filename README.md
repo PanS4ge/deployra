@@ -27,7 +27,7 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 |---|---|
 | **Apps** | wizard: Docker image, **a pasted `docker run` command**, docker-compose, static site (ZIP + SFTP), Git repository (with or without a Dockerfile, a connected GitHub, Gitea, Forgejo or GitLab account, automatic deploys on changes and **pull request previews** under their own address) · domain, Cloudflare DNS record, Let's Encrypt and a test through the tunnel in one step · rollback · optional **zero downtime** · build-time variables, `.env` editor, shared variables · scheduled tasks (cron) inside the container · **internet through WireGuard**: a switch on the app page sends the container's outgoing traffic through your `wg0.conf` or the gateway's WireGuard server, and if the tunnel drops, the app goes offline instead of showing the node's IP (not for compose stacks) · **sleeping apps**: a site with no visitors stops and frees its RAM, and the first visit wakes it up · **quick settings**: attach a JSON/YAML/TOML/`.env` file from the container and change chosen values from the app page · **one SFTP address for all nodes**: the gateway gives one port, the login picks the node, so clients need no WireGuard (password logins) |
 | **Hangar (app catalog)** | one-click databases and **game servers** (Minecraft, Terraria, Valheim, Factorio, Palworld, Satisfactory, Counter-Strike 2, 7 Days to Die, Necesse, Enshrouded), plus a search over a thousand projects from [selfh.st](https://selfh.st/apps/): the panel finds the install command in the project's repository and fills in the wizard with it |
-| **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks (with file upload next to `compose.yaml`: Dockerfile, sources, configs, ZIP) · file manager (whole folders too: upload and download as ZIP; also in a container that crashed: browse, edit and upload files, then start it again) · **turn a container or a stack into a Deployra app** (from Portainer too) without touching its volumes · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
+| **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks (profiles, actions on single services, version history and **going back to the working version**, combined logs, file upload next to `compose.yaml`: Dockerfile, sources, configs, ZIP) · file manager (whole folders too: upload and download as ZIP; also in a container that crashed: browse, edit and upload files, then start it again) · **turn a container or a stack into a Deployra app** (from Portainer too) without touching its volumes · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
 | **Proxmox** | a backend on the Proxmox host shows **every LXC container running Docker** — no agent inside each CT |
 | **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, your own 404 page for unknown domains (an HTML file served by the gateway), TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app · **step-by-step diagnostics** of a domain (DNS, certificate, route to the app, HTTPS from outside — each problem with a fix) and **self-healing HTTPS** (domains without a certificate get one automatically) · per-domain **country blocking**, **request limit** per address and **maintenance mode** with a “we'll be right back” page |
 | **Import from NPM** | from `database.sqlite` (including access list passwords) or through the API; map old targets to nodes; move certificates or reissue them |
@@ -270,6 +270,31 @@ token; without it the panel refuses the request, so passwords can only be guesse
 - a JavaScript-free sign-in page with a strict CSP, a CSRF token and an `Origin` check.
 
 The app receives an `X-Deployra-User` header (account username or panel account email); the header is always cleared from clients.
+The app never sees the login cookie. Cloudflare does not keep pages behind the login, and the gateway cache is separate for each person.
+
+**Addresses without protection** are entered on the list, one per line. The gateway passes them straight to the app, with no login
+and no IP rules, so the site can be closed while a link to a video stays public:
+
+| Entry | What it opens |
+|---|---|
+| `/public/link` | exactly this address |
+| `/film/*` | everything under `/film/` |
+| `/api/*/preview` | `*` in the middle stands for one segment |
+| `/**/*.css` | `**` also crosses slashes |
+
+Addresses the app could read differently than the gateway (`..`, `//`, `;`, encoded dots and slashes) always require the login.
+
+**Permanent keys** are for programs and scripts on sites with the Deployra login. A key is created on the list, works until you
+delete it, and can cover the whole site or only selected addresses:
+
+```bash
+curl -H 'X-Deployra-Key: dpl_key_…' https://app.example.com/api/list
+```
+
+It can also go into a link: `https://app.example.com/film.mp4?dpl_key=dpl_key_…`. The gateway cuts the key out before the request
+reaches the app. Every visitor can see a key placed in a link or in page code, so limit it to selected addresses there.
+
+Addresses without protection and keys need gateway 5.4.0.
 A list's **shared password** lets people in without an account (the header is then `(passphrase)`); it can't be combined with required 2FA.
 **Panel accounts can sign in too** (optionally only selected ones) keeps panel-account login, which needs the panel domain. Older
 lists with Basic passwords move to accounts automatically when the panel starts.
@@ -532,6 +557,23 @@ consistent, and starts again right after. If something fails, nothing is left of
 The clone does not get the original's domain, webhook, automatic Git deploys, scheduled tasks, backups or saved databases. If the app
 uses a writable server folder, or a compose stack would touch the original's data, the panel refuses and says why. Copying data needs
 node version 5.2.0 or newer.
+
+## Compose stacks
+
+**Node → Stacks** are plain docker-compose projects, without a domain or backups (**Turn into a Deployra app** gives you those). A stack page has:
+
+- **Profiles** (`profiles:` in the file): a switch for each. A service in a switched-off profile doesn't start and its container is removed. You can
+  also start it once without turning the profile on. The choice is saved in `.env` as `COMPOSE_PROFILES`.
+- **Services**: update, restart, stop, logs and terminal for each one. **Update** pulls the images and replaces the containers right away.
+- **Start watching**: after a deployment Deployra checks that services don't crash, don't restart in a loop and that no healthcheck fails.
+  If something is wrong, the job shows the last logs, and a stack that worked before goes back to its previous file, variables and images.
+  Data in volumes and uploaded files are not reverted.
+- **History**: the last 20 versions of the file and variables, with a note, a comparison and restoring.
+- **Live preview** while editing: errors with the line number, variables without a value (passwords can be generated), a database open to the
+  internet, services that won't come back after a server restart, and what is going to change.
+- **Logs** of all services together, with a filter and a choice of services, plus copying a stack and removing it with its data.
+
+This needs a node in version 5.4.0 or newer. On an older one you can edit, restart, stop and read logs.
 
 ## Adopting containers started outside Deployra
 

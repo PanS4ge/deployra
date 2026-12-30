@@ -1,4 +1,4 @@
-"""Docker na węźle (zamiennik Portainera): kontenery, logi, statystyki, obrazy, wolumeny, sieci, stacki, SFTP."""
+"""Docker na węźle (zamiennik Portainera): kontenery, logi, statystyki, obrazy, wolumeny, sieci, SFTP. Stacki są w `stacks.py`."""
 
 from __future__ import annotations
 
@@ -20,13 +20,13 @@ from pydantic import ValidationError
 from deployra_common import container_profiles
 from deployra_common.client import RemoteError, SignedClient
 from deployra_common.jobs import Job
-from deployra_common.schemas import ContainerSpec, NetworkSpec, PortMap, StackSpec, VolumeMount, VolumeSpec
+from deployra_common.schemas import ContainerSpec, NetworkSpec, PortMap, VolumeMount, VolumeSpec
 
 from ..context import Panel, get_panel
 from ..deps import current_user, node_or_404, require, require_any
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import disk_care, ram_balance, relay, resources, sftp_access, stack_files
+from ..services import disk_care, ram_balance, relay, resources, sftp_access
 from ..web import host_access_denied, redirect, render, templates, toast, toast_headers
 from .jobs import line_html
 
@@ -480,93 +480,6 @@ async def network_remove(request: Request, network_id: str = Form(...), node: di
                          user: dict = Depends(require(Permission.ALLOW_DELETING_NETWORKS))):  # fmt: skip
     await _client(panel, node).delete(_p(f"/api/networks/{network_id}", ep))
     return redirect(request, f"/nodes/{node['id']}/networks{_q(ep)}", t("msg.network_removed"))
-
-
-# --- stacki --------------------------------------------------------------------------------
-
-
-@router.get("/nodes/{node_id}/stacks")
-async def stacks(request: Request, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel)):
-    items = await _client(panel, node).get(_p("/api/stacks", ep))
-    apps = app_slugs(panel, node["id"])
-    return render(request, "nodes/stacks.html", title=f"{node['name']} · {t('stacks.crumb')}", node=node, tab="stacks", items=items, apps=apps)
-
-
-@router.get("/nodes/{node_id}/stacks/new")
-def stack_new(request: Request, node: dict = Depends(node_or_404), ep: str = Depends(ep_param),
-              user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
-    sample = "services:\n  web:\n    image: nginx:alpine\n    restart: unless-stopped\n    ports:\n      - \"20080:80\"\n"
-    return render(request, "nodes/stack_edit.html", title=t("stacks.new"), node=node, tab="stacks", stack={"name": "", "compose": sample, "env": {}}, new=True,
-                  files_since=None if stack_files.supported(node) else stack_files.since_text())
-
-
-@router.get("/nodes/{node_id}/stacks/{name}")
-async def stack_edit(request: Request, name: str, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel),
-                     user: dict = Depends(require_any(Permission.ALLOW_DEPLOYMENT, Permission.ALLOW_MODIFY_DOCKERS))):  # compose i .env = hasła
-    stack = await _client(panel, node).get(_p(f"/api/stacks/{name}", ep))
-    return render(request, "nodes/stack_edit.html", title=f"Stack {name}", node=node, tab="stacks", stack=stack, new=False,
-                  files_since=None if stack_files.supported(node) else stack_files.since_text(),
-                  stack_dir_files=await stack_files.listing(panel, node, name, ep))
-
-
-@router.post("/nodes/{node_id}/stacks/save")
-async def stack_save(request: Request, name: str = Form(...), compose: str = Form(...), env: str = Form(""), pull: str = Form(""),
-                     node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel),
-                     user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
-    name = name.strip().lower()
-    try:
-        spec = StackSpec(compose=compose.replace("\r\n", "\n"), env=_kv_lines(env))
-    except (ValidationError, ValueError) as exc:
-        return toast(_errors(exc) if isinstance(exc, ValidationError) else str(exc), "err", status=400)
-
-    from deployra_common import hostaccess
-
-    if denied := host_access_denied(user, hostaccess.compose_problems(spec.compose, spec.env)):
-        return denied
-
-    # Sprawdzenie kolizji portów hosta w compose
-    compose_ports = extract_compose_host_ports(compose)
-    if compose_ports:
-        try:
-            ports_resp = await _client(panel, node).get("/api/ports")
-            occupied = ports_resp.get("ports", [])
-            for hp in compose_ports:
-                conflict = next(
-                    (u for u in occupied if u.get("port") == hp and not (
-                        u.get("owner", "").startswith(f"{name}_") or
-                        u.get("owner", "").startswith(f"{name}-") or
-                        u.get("owner") == name
-                    )),
-                    None,
-                )
-                if conflict:
-                    owner = conflict.get("owner", "system")
-                    return toast(t("msg.port_collision_compose", port=hp, owner=owner), "err", status=409)
-        except Exception:
-            pass
-
-    try:  # pliki przed wdrożeniem: `build: .` i `./conf` muszą już leżeć na węźle
-        await stack_files.send(panel, node, name, stack_files.chosen(await request.form()), spec.compose, ep)
-    except ValueError as exc:
-        return toast(str(exc), "err", status=400)
-    except RemoteError as exc:
-        return toast(str(exc.detail), "err", status=400)
-
-    job = relay_job(panel, node, t("jobs.title_stack", name=name, node=node["name"]), "PUT", _p(f"/api/stacks/{name}?pull={'true' if pull else 'false'}", ep),
-                    spec.model_dump())  # fmt: skip
-    return redirect(request, f"/jobs/{job.id}")
-
-
-@router.post("/nodes/{node_id}/stacks/{name}/{verb}")
-async def stack_action(request: Request, name: str, verb: str, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel),
-                       user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT))):  # fmt: skip
-    if verb == "remove":
-        if not has_perm(user, Permission.ALLOW_DEPLOYMENT_DELETE):
-            return toast(t("msg.no_perm_delete"), "err", status=403)
-        job = relay_job(panel, node, t("jobs.title_stack_remove", name=name), "DELETE", _p(f"/api/stacks/{name}", ep))
-    else:
-        job = relay_job(panel, node, f"Stack {name}: {verb}", "POST", _p(f"/api/stacks/{name}/{verb}", ep))
-    return redirect(request, f"/jobs/{job.id}")
 
 
 # --- SFTP ---------------------------------------------------------------------------------

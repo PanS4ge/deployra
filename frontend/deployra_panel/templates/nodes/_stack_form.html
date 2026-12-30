@@ -1,0 +1,66 @@
+{# Formularz pliku stacka: nowy stack i zakładka „Plik”. Podgląd liczy się na żywo w `_stack_check.html`. #}
+<form class="stack" x-data="stackFile" hx-post="/nodes/{{ node.id }}/stacks/save{{ epq }}" hx-swap="none" hx-encoding="multipart/form-data">
+  {% if new %}
+  <div class="card">
+    <div class="card-body">
+      <div class="field">
+        <label for="stack-name">{{ t("stacks.name") }}</label>
+        <input class="input mono" id="stack-name" name="name" value="{{ stack.name }}" required pattern="[a-z0-9][a-z0-9_\-]*" maxlength="63" placeholder="{{ t('stacks.name_placeholder') }}">
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <input type="hidden" name="name" value="{{ stack.name }}">
+  <textarea name="saved_compose" hidden>{{ saved.compose }}</textarea>
+  <textarea name="saved_env" hidden>{% for k, v in saved.env.items() %}{{ k }}={{ v }}
+{% endfor %}</textarea>
+  {% endif %}
+  <div class="grid stack-editor">
+    <div class="card">
+      <div class="card-head"><h3><i class="bi bi-filetype-yml"></i> docker-compose.yml</h3></div>
+      <div class="card-body"><textarea class="textarea tall" id="stack-compose" name="compose" spellcheck="false" required>{{ stack.compose }}</textarea></div>
+    </div>
+    <div class="stack">
+      <div class="card">
+        <div class="card-head"><h3><i class="bi bi-eye"></i> {{ t("stacks.preview") }}</h3></div>
+        <div class="card-body stack" id="stack-check" hx-post="/nodes/{{ node.id }}/stacks/check{{ epq }}" hx-params="not stack_files"
+             hx-trigger="input delay:600ms from:#stack-compose, input delay:600ms from:#stack-env, change" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
+          {% include "nodes/_stack_check.html" %}
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3><i class="bi bi-key"></i> .env</h3></div>
+        <div class="card-body stack">
+          <textarea class="textarea" id="stack-env" name="env" rows="8" spellcheck="false" placeholder="POSTGRES_PASSWORD=...">{{ env_text }}</textarea>
+          <div class="hint small muted">{{ t("stacks.env_hint") | safe }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-folder2-open"></i> {{ t("stacks.files_title") }}</h3></div>
+    <div class="card-body stack">
+      {% if files_since %}<div class="callout warn"><i class="bi bi-arrow-up-circle"></i><div class="small">{{ t("stacks.files_old_node", node=node.name, version=files_since) }}</div></div>
+      {% else %}{% include "partials/stack_files.html" %}{% endif %}
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-body stack">
+      {% if not new and ready %}
+      <div class="field">
+        <label for="stack-note">{{ t("stacks.note") }}</label>
+        <input class="input" id="stack-note" name="note" maxlength="200" placeholder="{{ t('stacks.note_placeholder') }}" autocomplete="off">
+      </div>
+      {% endif %}
+      <div class="row" style="gap: 12px 22px">
+        <label class="check"><input type="checkbox" name="pull" value="1"><span class="sw"></span><span>{{ t("stacks.pull_before") }}</span></label>
+        {% if not new and ready %}<label class="check" title="{{ t('stacks.rollback_hint') }}"><input type="checkbox" name="rollback" value="1" checked><span class="sw"></span><span>{{ t("stacks.rollback") }}</span></label>{% endif %}
+      </div>
+      {% if not new and ready %}<div class="hint small muted">{{ t("stacks.rollback_hint") }}</div>{% endif %}
+      <div class="row" style="justify-content: flex-end">
+        <a class="btn ghost" href="/nodes/{{ node.id }}/stacks{{ epq }}">{{ t("common.cancel") }}</a>
+        <button class="btn primary"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("stacks.save_deploy") }}</button>
+      </div>
+    </div>
+  </div>
+</form>

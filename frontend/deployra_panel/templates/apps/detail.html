@@ -205,7 +205,7 @@
           <option value="">{{ t("site.public") }}</option>
           {% for a in acls %}<option value="{{ a.id }}" {{ "selected" if site.access_list_id == a.id }}>{{ a.name }}</option>{% endfor %}
         </select>
-        <a class="btn sm ghost" href="/proxy/access" title="{{ t('site.access_list') }}"><i class="bi bi-sliders"></i></a>
+        <a class="btn sm ghost" href="/proxy/access{% if site.access_list_id %}/{{ site.access_list_id }}{% endif %}" title="{{ t('site.access_list') }}"><i class="bi bi-sliders"></i></a>
       </form>
       {% endif %}
     </div>

@@ -44,6 +44,11 @@
 {% endfor %}</textarea>
       <div class="hint">{{ t("access.ip_hint") }}</div>
     </div>
+    <div class="field full">
+      <label for="open-paths">{{ t("access.open_paths") }}</label>
+      <textarea class="textarea" id="open-paths" name="open_paths" style="min-height: 90px" spellcheck="false" placeholder="/public/link&#10;/film/*">{{ (acl.open_paths or []) | join("\n") }}</textarea>
+      <div class="hint">{{ t("access.open_paths_hint") | safe }}</div>
+    </div>
     <label class="check" x-show="mode !== 'none'"><input type="checkbox" name="satisfy_any" value="1" {{ "checked" if acl.satisfy_any }}><span class="sw"></span><span>{{ t("access.satisfy_any") }}</span></label>
   </div>
   <div class="card-body row" style="justify-content: flex-end; border-top: 1px solid var(--border)">
@@ -112,5 +117,6 @@
   </div>
   {% endif %}
 </div>
+{% if mode == "deployra" %}{% include "proxy/_access_keys.html" %}{% endif %}
 {% endif %}
 {% endblock %}

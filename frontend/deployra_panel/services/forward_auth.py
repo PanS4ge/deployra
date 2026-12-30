@@ -70,11 +70,14 @@ def _site_acl(panel: Any, host: str) -> dict[str, Any] | None:
 
     if not host:
         return None
-    for site in panel.db.fetchall("SELECT * FROM sites WHERE kind = 'proxy' AND enabled = 1 AND access_list_id IS NOT NULL"):
-        if host in {str(d).lower() for d in site.get("domains") or []}:
-            acl = panel.db.get("access_lists", site["access_list_id"])
-            return acl if mode_of(acl) == "deployra" else None
-    return None
+    sites = {str(d).lower(): site for site in panel.db.fetchall("SELECT kind, domains, access_list_id FROM sites WHERE enabled = 1") for d in site.get("domains") or []}
+    # jak nginx: najpierw dokładna nazwa, potem najdłuższa gwiazdka (*.example.com)
+    names = [host, *("*." + host.split(".", i)[i] for i in range(1, host.count(".") + 1))]
+    site = next((sites[name] for name in names if name in sites), None)
+    if not site or site["kind"] != "proxy" or not site.get("access_list_id"):
+        return None
+    acl = panel.db.get("access_lists", site["access_list_id"])
+    return acl if mode_of(acl) == "deployra" else None
 
 
 site_acl = _site_acl

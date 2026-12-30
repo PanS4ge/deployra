@@ -68,7 +68,7 @@ def _short_volume(entry: str) -> tuple[str, bool]:
     return parts[0], len(parts) > 2 and "ro" in parts[2].split(",")
 
 
-_VARIABLE = re.compile(
+VARIABLE = re.compile(
     r"\$(?:(?P<escaped>\$)|(?P<name>[A-Za-z_]\w*)|\{(?P<braced>[A-Za-z_]\w*)(?:(?P<op>:?[-?+])(?P<other>(?:[^{}]|\{[^{}]*\})*))?\})"
 )
 
@@ -90,16 +90,17 @@ def _expand(text: str, env: dict[str, str], depth: int = 0) -> str:
             return _expand(other, env, depth + 1) if depth < 5 else match[0]
         return "${" + name + "}"
 
-    return _VARIABLE.sub(value, text)
+    return VARIABLE.sub(value, text)
 
 
-def _expanded(data: Any, env: dict[str, str]) -> Any:
+def expanded(data: Any, env: dict[str, str]) -> Any:
+    """Wczytany plik compose z podstawionymi zmiennymi."""
     if isinstance(data, str):
         return _expand(data, env)
     if isinstance(data, list):
-        return [_expanded(item, env) for item in data]
+        return [expanded(item, env) for item in data]
     if isinstance(data, dict):
-        return {key: _expanded(value, env) for key, value in data.items()}
+        return {key: expanded(value, env) for key, value in data.items()}
     return data
 
 
@@ -134,7 +135,7 @@ def compose_problems(text: str, env: dict[str, str] | None = None) -> list[str]:
         return []  # składnię sprawdza osobno walidacja compose
     if not isinstance(data, dict):
         return []
-    data = _expanded(data, env or {})
+    data = expanded(data, env or {})
     out: list[str] = []
     if data.get("include"):  # dołączonego pliku (wgranego albo z sieci) ta kontrola nie widzi
         out.append(tr("srv.host.include"))

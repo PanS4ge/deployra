@@ -240,14 +240,15 @@ def test_http3_listen_alt_svc_and_directive_in_tls_block():
     assert "http3 on;" in https_block
     assert "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;" in https_block
     assert "reuseport" not in conf  # reuseport tylko raz — na serwerze domyślnym
-    assert conf.count("add_header Alt-Svc") == 2  # blok serwera i lokacja „/” (add_header lokacji nadpisuje ten z serwera)
+    assert conf.count("add_header Alt-Svc") == 1  # lokacja bez własnych nagłówków dziedziczy ten z bloku serwera
 
 
 def test_http3_alt_svc_survives_caching_location():
-    conf = nginx_driver.render_site(_h3_site(caching=True), None, cert_ready=True, ipv6=False, http3=True)
+    conf = nginx_driver.render_site(_h3_site(caching=True, hsts=True), None, cert_ready=True, ipv6=False, http3=True)
     location = conf[conf.index("location / {"):]
     assert "include /etc/nginx/deployra/snippets/cache.conf;" in location
     assert "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;" in location
+    assert "Strict-Transport-Security" in location  # add_header z cache.conf zastępuje wszystkie nagłówki z bloku serwera
     assert "[::]" not in conf and "listen 443 quic;" in conf
 
 

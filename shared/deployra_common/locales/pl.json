@@ -2,6 +2,7 @@
   "_language": "Polski",
   "gw": {
     "already_synced": "bramka jest już zsynchronizowana z panelem (reset: python -m deployra_gateway reset-pairing)",
+    "bad_access_key": "Klucz dostępu jest nieprawidłowy, wygasł albo nie obejmuje tego adresu.",
     "bad_code": "zły kod synchronizacji",
     "bad_conf_path": "niedozwolona ścieżka konfiguracji: {path}",
     "bad_pem": "nieprawidłowy PEM: {error}",
@@ -202,6 +203,21 @@
     },
     "bad_code": "zły kod parowania",
     "bad_key": "zły klucz",
+    "stack": {
+      "watching": "Sprawdzam, czy usługi działają…",
+      "fine": "✔ Usługi działają.",
+      "slow": "⚠ Usługi jeszcze się rozgrzewają — sprawdź je za chwilę.",
+      "unwell": "nie działa: {services}",
+      "restarting": "restartuje się",
+      "exited": "zakończyła się błędem",
+      "unhealthy": "healthcheck zgłasza błąd",
+      "last_logs": "Ostatnie logi usługi {service}:",
+      "going_back": "Wracam do poprzedniej wersji…",
+      "went_back": "{error} — działa znowu poprzednia wersja",
+      "back_failed": "{error} — powrót do poprzedniej wersji też się nie udał: {second}",
+      "profile_off": "Usuwam kontenery wyłączonych profili: {services}",
+      "no_version": "Nie ma już tej wersji stacka"
+    },
     "compose": {
       "bad_name": "nazwa stacka: małe litery, cyfry, - i _",
       "bad_var": "nieprawidłowa zmienna: {key}",
@@ -508,6 +524,11 @@
     }
   },
   "srv": {
+    "openpaths": {
+      "bad": "Nieprawidłowy adres: {path}. Wpisz ścieżkę od „/”, np. /public/*",
+      "everything": "{path} otworzyłoby całą stronę. Jeśli ma być publiczna, zdejmij z niej listę dostępu.",
+      "too_many": "Najwyżej {limit} adresów na liście"
+    },
     "vpn": {
       "bad_key": "Zły klucz WireGuard (sprawdź PrivateKey, PublicKey i PresharedKey)",
       "ipv4_endpoint": "Endpoint serwera WireGuard musi być adresem IPv4 albo nazwą",

@@ -253,6 +253,7 @@
         <div class="field"><label>{{ t("site.access_list") }}</label>
           <select class="select" name="access_list_id"><option value="">{{ t("site.public") }}</option>{% for a in acls %}<option value="{{ a.id }}" {{ "selected" if site.access_list_id == a.id }}>{{ a.name }}</option>{% endfor %}</select>
         </div>
+        {% if login_gaps %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div class="stack small" style="gap: 6px; flex: 1; min-width: 0"><b>{{ t("access.gaps") }}</b>{% for gap in login_gaps %}<div>{{ gap }}</div>{% endfor %}</div></div>{% endif %}
         {% if kind == "proxy" %}<div class="field"><label>{{ t("site.max_body") }}</label><input class="input" name="max_body_mb" type="number" min="0" x-model="max_body_mb"></div>{% endif %}
       </div>
       {% if has(user, P.ALLOW_PROXY_ADVANCED) %}

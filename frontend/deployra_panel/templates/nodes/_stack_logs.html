@@ -1,0 +1,1 @@
+{% for ts, service, text in lines %}<span class="l"><span class="muted">{{ (ts | dts) if ts else "" }}</span> <b class="svc c{{ color.get(service, 0) }}">{{ service }}</b> {{ text }}</span>{% else %}<span class="l muted">{{ t("stacks.logs_none") }}</span>{% endfor %}

@@ -1,0 +1,9 @@
+<div class="stack" style="gap: 8px; margin-top: 10px">
+{% if same %}<div class="small muted">{{ t("stacks.diff_same") }}</div>{% else %}
+<div class="small muted">{{ t("stacks.diff_title") }}</div>
+{% if lines %}<pre class="log diff">{% for kind, line in lines %}<span class="l {{ kind }}">{{ line or " " }}</span>{% endfor %}</pre>{% endif %}
+{% for kind, label in [("add", t("stacks.diff_env_add")), ("del", t("stacks.diff_env_del")), ("edit", t("stacks.diff_env_edit"))] %}
+{% if env[kind] %}<div class="small">{{ label }}: <span class="mono">{{ env[kind] | join(", ") }}</span></div>{% endif %}
+{% endfor %}
+{% endif %}
+</div>

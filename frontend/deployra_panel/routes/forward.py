@@ -25,7 +25,7 @@ from loguru import logger
 
 from ..context import Panel, get_panel
 from ..i18n import lang, t
-from ..services import access_accounts, forward_auth
+from ..services import access_accounts, access_keys, forward_auth
 from ..web import redirect, safe_next, templates
 
 router = APIRouter()
@@ -46,7 +46,9 @@ def _https(request: Request) -> bool:
 
 
 def _session_cookie(request: Request) -> str | None:
-    return request.cookies.get(COOKIE_SECURE) or request.cookies.get(COOKIE_PLAIN)
+    """Po HTTPS liczy się tylko `__Host-`: zwykłe ciasteczko może podłożyć inna strona z tej samej domeny."""
+    plain = None if request.headers.get("x-forwarded-proto") == "https" else request.cookies.get(COOKIE_PLAIN)
+    return request.cookies.get(COOKIE_SECURE) or plain
 
 
 def _gw(request: Request, panel: Panel) -> bool:
@@ -139,7 +141,8 @@ async def _ban(panel: Panel, ip: str) -> None:
 
 @router.api_route("/auth/forward", methods=["GET", "HEAD"])
 def forward_verify(request: Request, panel: Panel = Depends(get_panel)):
-    """Bramka (auth_request): 204 z X-Deployra-User, gdy sesja (albo starsze podpisane ciasteczko) jest ważna; inaczej 401."""
+    """Bramka (auth_request): 204 z X-Deployra-User, gdy sesja (albo starsze podpisane ciasteczko, albo stały klucz) jest
+    ważna; inaczej 401. O adresach bez zabezpieczeń bramka decyduje sama i tu nie pyta."""
     host = forward_auth.hostname(request.headers.get("x-deployra-host"))
     headers = {"Cache-Control": "no-store"}
     found = access_accounts.session(panel, _session_cookie(request), host)
@@ -148,6 +151,10 @@ def forward_verify(request: Request, panel: Panel = Depends(get_panel)):
     legacy = forward_auth.authorize(panel, host, forward_auth.cookie_user(panel, request.cookies.get(forward_auth.FORWARD_COOKIE), host))
     if legacy:
         return Response(status_code=204, headers={**headers, "X-Deployra-User": legacy["email"]})
+    # v=2 dopisuje bramka, która wycina klucz, zanim żądanie trafi do aplikacji
+    acl = forward_auth.site_acl(panel, host) if request.query_params.get("v") == "2" and _gw(request, panel) else None
+    if acl and access_keys.valid(panel, acl, request.headers.get("x-original-uri") or "", request.headers.get("x-deployra-key"), _ip(request, panel)):
+        return Response(status_code=204, headers={**headers, "X-Deployra-User": access_keys.WHO})
     return Response(status_code=401, headers=headers)
 
 
@@ -177,17 +184,18 @@ async def login(request: Request, username: str = Form(""), password: str = Form
         return _page(request, panel, host, acl, status=400, rd=rd, username=username, error=t("fwd.expired_form"))
     limiter = panel.fwd_limiter
     if await run_in_threadpool(limiter.blocked, ip):
-        await _ban(panel, ip)
-        return _page(request, panel, host, acl, status=429, rd=rd, error=t("fwd.too_many"))
+        return await _too_many(request, panel, host, acl, ip, rd)
     if passphrase and acl.get("passphrase"):
         return await _shared_login(request, panel, host, acl, passphrase, ip, rd)
     key = f"{acl['id']}:{username.lower()}"
     wait = await run_in_threadpool(limiter.delay, key)
     if wait:
         await asyncio.sleep(wait)
+    ticket = await run_in_threadpool(limiter.attempt, ip, key)
+    if ticket is None:
+        return await _too_many(request, panel, host, acl, ip, rd)
     account, reason = await run_in_threadpool(access_accounts.authenticate, panel, acl["id"], username, password, ip)
     if not account:
-        await run_in_threadpool(limiter.fail, ip, key)
         if reason == "locked_now":
             from ..services import alerts
             from ..services.notify import Message
@@ -199,12 +207,20 @@ async def login(request: Request, username: str = Form(""), password: str = Form
         audit.record(panel, "access_login", email=username, ip=ip, target=host, ok=False, reason=reason)
         error = t("fwd.locked") if reason.startswith("locked") else t("fwd.bad_login")
         return _page(request, panel, host, acl, status=401, rd=rd, username=username, error=error)
+    await run_in_threadpool(limiter.release, ticket)
     if account.get("totp_secret"):
         pre = forward_auth._pack(panel, "pre", {"a": account["id"], "h": host, "e": time.time() + PRE_TTL, "n": secrets.token_urlsafe(12)})
         return _page(request, panel, host, acl, step="totp", rd=rd, pre=pre)
     if acl.get("require_totp"):
         return _page(request, panel, host, acl, status=403, rd=rd, error=t("fwd.totp_required"))
+    await run_in_threadpool(limiter.success, [], key)
     return await _finish(request, panel, host, acl, account, ip, rd)
+
+
+async def _too_many(request: Request, panel: Panel, host: str, acl: dict, ip: str, rd: str) -> Response:
+    if await run_in_threadpool(panel.fwd_limiter.blocked, ip):  # inaczej to limit kodów 2FA konta, a nie wina tego adresu
+        await _ban(panel, ip)
+    return _page(request, panel, host, acl, status=429, rd=rd, error=t("fwd.too_many"))
 
 
 async def _shared_login(request: Request, panel: Panel, host: str, acl: dict, passphrase: str, ip: str, rd: str) -> Response:
@@ -215,11 +231,13 @@ async def _shared_login(request: Request, panel: Panel, host: str, acl: dict, pa
     wait = await run_in_threadpool(limiter.delay, key)
     if wait:
         await asyncio.sleep(wait)
+    ticket = await run_in_threadpool(limiter.attempt, ip, key)
+    if ticket is None:
+        return await _too_many(request, panel, host, acl, ip, rd)
     if not await run_in_threadpool(access_accounts.passphrase_ok, acl, passphrase[:1024]):
-        await run_in_threadpool(limiter.fail, ip, key)
         audit.record(panel, "access_login", email=access_accounts.SHARED, ip=ip, target=host, ok=False, reason="bad")
         return _page(request, panel, host, acl, status=401, rd=rd, error=t("fwd.bad_passphrase"))
-    await run_in_threadpool(limiter.reset, ip, key)
+    await run_in_threadpool(limiter.success, ticket, key)
     raw = await run_in_threadpool(access_accounts.create_session, panel, acl, host, ip, request.headers.get("user-agent"))
     audit.record(panel, "access_login", email=access_accounts.SHARED, ip=ip, target=host)
     return _enter(request, acl, raw, rd)
@@ -240,18 +258,18 @@ async def totp_step(request: Request, code: str = Form(""), pre: str = Form(""),
     if not account or account["acl_id"] != acl["id"] or not account["enabled"]:
         return _page(request, panel, host, acl, status=401, rd=rd, error=t("fwd.bad_login"))
     limiter = panel.fwd_limiter
-    key = f"{acl['id']}:{account['username'].lower()}"
-    if await run_in_threadpool(limiter.blocked, ip):
-        await _ban(panel, ip)
-        return _page(request, panel, host, acl, status=429, rd=rd, error=t("fwd.too_many"))
+    key, hard = f"{acl['id']}:{account['username'].lower()}", f"2fa:{account['id']}"
+    # limit także na konto: kto zna hasło, mógłby zgadywać kod z wielu adresów
+    ticket = await run_in_threadpool(limiter.attempt, ip, key, hard)
+    if ticket is None:
+        return await _too_many(request, panel, host, acl, ip, rd)
     if not await run_in_threadpool(access_accounts.check_totp, panel, account, code):
-        await run_in_threadpool(limiter.fail, ip, key)
         return _page(request, panel, host, acl, status=401, step="totp", rd=rd, pre=pre, error=t("fwd.bad_code"))
+    await run_in_threadpool(limiter.success, ticket, key, hard)
     return await _finish(request, panel, host, acl, account, ip, rd)
 
 
 async def _finish(request: Request, panel: Panel, host: str, acl: dict, account: dict, ip: str, rd: str) -> Response:
-    await run_in_threadpool(panel.fwd_limiter.reset, ip, f"{acl['id']}:{account['username'].lower()}")
     raw = await run_in_threadpool(access_accounts.create_session, panel, acl, host, ip, request.headers.get("user-agent"), account["id"])
     await run_in_threadpool(access_accounts.logged_in, panel, account["id"], ip)
     from ..services import audit
