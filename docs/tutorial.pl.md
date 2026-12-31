@@ -1,5 +1,7 @@
 # Jak postawić Deployrę — krok po kroku
 
+*[English version](tutorial.md)*
+
 Na końcu będziesz mieć: bramkę i panel na VPS-ie, (opcjonalnie) domowy serwer podpięty tunelem, pierwszą aplikację pod własną domeną
 z HTTPS i alerty na Discordzie albo Telegramie.
 
@@ -49,10 +51,7 @@ U niektórych dostawców (Oracle, Hetzner Cloud, AWS) trzeba to samo otworzyć t
 git clone https://github.com/PanS4ge/deployra.git && cd deployra
 ```
 
-Dopóki repozytorium jest prywatne, `git clone` zapyta o login — jako hasło podaj token z GitHuba (Settings → Developer settings →
-Personal access tokens, uprawnienie `repo`).
-
-**Wariant A — gotowe obrazy z GHCR** (wymaga wydania z taga `vX.Y.Z` i publicznych paczek w GHCR):
+**Wariant A — gotowe obrazy z GHCR** (zalecany, nic nie budujesz):
 
 ```bash
 DEPLOYRA_PUBLIC_HOST=vps.example.com docker compose -f deploy/vps.compose.yml up -d
@@ -84,7 +83,7 @@ Otwórz <http://localhost:8080>. Kreator konfiguracji poprosi najpierw o **kod k
 (`docker logs deployra-panel 2>&1 | grep "Kod konfiguracji"`), potem o konto administratora (e-mail i hasło — to są dane logowania do panelu),
 domenę bazową aplikacji (`example.com`) i domenę panelu (`deploy.example.com`).
 
-Potem **Tunel → Połącz z Deployra-WG**:
+Potem **Sieć → Połącz z bramką**:
 
 - adres: `127.0.0.1:51821`,
 - kod: ten z `docker logs deployra-wg`,
@@ -95,7 +94,7 @@ Potem **Tunel → Połącz z Deployra-WG**:
 1. **Ustawienia → Ogólne**: e-mail do Let's Encrypt.
 2. (opcjonalnie) **Ustawienia → DNS i Cloudflare**: token API Cloudflare z uprawnieniem *Zone → DNS → Edit* — od tej pory Deployra
    sama dodaje rekordy dla nowych domen.
-3. **Proxy → Nowy host**: domena `deploy.example.com`, cel `127.0.0.1`, port `8080`, włącz HTTPS i wymuszanie HTTPS.
+3. **Proxy → Hosty proxy → Dodaj**: domena `deploy.example.com`, cel `127.0.0.1`, port `8080`, włącz HTTPS i wymuszanie HTTPS.
 
 Od teraz panel jest pod `https://deploy.example.com`, a tunel SSH nie jest już potrzebny.
 
@@ -104,7 +103,7 @@ Od teraz panel jest pod `https://deploy.example.com`, a tunel SSH nie jest już 
 ### 6a. Domowy serwer albo drugi VPS (przez tunel)
 
 1. Na serwerze zainstaluj Dockera (`curl -fsSL https://get.docker.com | sh`).
-2. W panelu: **Węzły → Dodaj węzeł → Przez tunel Deployra-WG**. Panel pokaże gotowe polecenie z `DEPLOYRA_GATEWAY` i jednorazowym
+2. W panelu: **Węzły → Dodaj węzeł → Zwykły serwer, VPS albo komputer w domu**. Panel pokaże gotowe polecenie z `DEPLOYRA_GATEWAY` i jednorazowym
    tokenem `DEPLOYRA_JOIN`, np.:
 
    ```bash
@@ -125,7 +124,7 @@ DEPLOYRA_NAME=vps DEPLOYRA_API_BIND=127.0.0.1 docker compose -f deploy/node.comp
 docker logs deployra-backend 2>&1 | grep "Kod parowania"
 ```
 
-W panelu: **Węzły → Dodaj węzeł → Bezpośrednio**: adres `http://127.0.0.1:2750`, kod z logów, adres dla proxy `127.0.0.1`.
+W panelu: **Węzły → Dodaj węzeł → Mam już kod parowania**: adres `http://127.0.0.1:2750`, kod z logów, adres dla proxy `127.0.0.1`.
 
 ## Wariant: panel i aplikacje w domu, na VPS-ie tylko bramka
 
@@ -148,10 +147,10 @@ VPS potrzebuje wtedy tylko ~250 MB RAM, a panel, aplikacje i ich dane są u cieb
    ```
 
 3. Wejdź na `http://<adres-domowego-serwera>:8080`, wpisz kod konfiguracji (`docker logs deployra-panel 2>&1 | grep "Kod konfiguracji"`),
-   załóż konto administratora, a w **Tunel → Połącz z Deployra-WG** wpisz
+   załóż konto administratora, a w **Sieć → Połącz z bramką** wpisz
    `vps.example.com:51821` i kod z kroku 1 (bez zaznaczania „ten sam serwer”). Węzeł **dom** pojawi się w **Węzłach** sam — panel
    paruje go automatycznie.
-4. Panel pod domeną: **Proxy → Nowy host** `deploy.example.com` → węzeł **dom**, port `8080`, HTTPS.
+4. Panel pod domeną: **Proxy → Hosty proxy → Dodaj** `deploy.example.com` → węzeł **dom**, port `8080`, HTTPS.
 
 Ruch z internetu idzie: domena → bramka na VPS-ie → tunel WireGuard → aplikacje w domu. Domowy serwer nie potrzebuje publicznego IP
 ani otwartych portów. Porty aplikacji są osiągalne tylko przez tunel (i z samej maszyny), SFTP (`2222`) — z sieci lokalnej.
@@ -177,16 +176,16 @@ bez drugiego nginx po drodze, a certyfikaty, bany i statystyki są na Oracle.
    docker compose -f deploy/gateway.compose.yml up -d --build
    ```
 
-2. **Panel** (w domu z `panel-node.compose.yml` albo gdziekolwiek) — **Tunel → Połącz z Deployra-WG**: `srv12.mikr.us:20123` + kod
+2. **Panel** (w domu z `panel-node.compose.yml` albo gdziekolwiek) — **Sieć → Połącz z bramką**: `srv12.mikr.us:20123` + kod
    z `docker logs deployra-wg` na mikr.us.
-3. **Oracle — bramka brzegowa.** W panelu: **Tunel → Bramka brzegowa** → wpisz publiczny adres Oracle → **Dodaj**. Panel pokaże
+3. **Oracle — bramka brzegowa.** W panelu: **Sieć → Bramka brzegowa** → wpisz publiczny adres Oracle → **Dodaj**. Panel pokaże
    polecenie z `DEPLOYRA_HUB` i jednorazowym tokenem `DEPLOYRA_JOIN` — uruchom je na Oracle w katalogu z repozytorium
    (z `DEPLOYRA_IMAGES=deployra` w `deploy/.env` dopisz `--build`). Na Oracle otwórz `80/tcp`, `443/tcp` i `443/udp` (HTTP/3); WireGuard UDP nie jest potrzebne,
    bo to Oracle łączy się z mikr.us.
-4. Po minucie odśwież stronę **Tunel**: panel sam sparuje się z bramką brzegową, przeniesie na nią hosty proxy i certyfikaty,
+4. Po minucie odśwież stronę **Sieć**: panel sam sparuje się z bramką brzegową, przeniesie na nią hosty proxy i certyfikaty,
    a hub dostanie pusty stan. Rekordy DNS domen kieruj na **Oracle** (z tokenem Cloudflare panel robi to sam).
 
-Aplikacje w chmurze na Oracle: postaw tam węzeł przez tunel (**Węzły → Dodaj węzeł → Przez tunel**, polecenie z panelu
+Aplikacje w chmurze na Oracle: postaw tam węzeł przez tunel (**Węzły → Dodaj węzeł → Zwykły serwer**, polecenie z panelu
 z dopiskiem `DEPLOYRA_WG_IFACE=wg1`, bo `wg0` zajmuje bramka) albo podepnij gotowe usługi hostem proxy na **Dowolny adres** `127.0.0.1:port`.
 Hosty proxy z adresem `127.0.0.1` po włączeniu bramki brzegowej wskazują na maszynę Oracle, nie na hub.
 
@@ -232,3 +231,6 @@ Przy wariancie B (budowanie z repozytorium) aktualizator sam przewinie repozytor
 | Certyfikat się nie wystawia | rekord DNS domeny wskazuje na VPS · port 80 otwarty · w Cloudflare chmurka wyłączona na czas wystawiania |
 | Aplikacja „z plików” nie startuje | log wdrożenia (instalacja zależności) · **Aplikacja → Logi** · czy port w kreatorze zgadza się z tym, na którym słucha kod |
 | Brak wykresów zasobów | pierwsze punkty pojawiają się po kilku minutach; stary węzeł bez `/api/usage` — zaktualizuj go |
+
+Co dalej: [przewodnik](guide.pl.md) mówi, co jest czym i jak robić codzienne rzeczy, a [konfiguracja](config.pl.md) opisuje zmienne, porty
+i katalogi.

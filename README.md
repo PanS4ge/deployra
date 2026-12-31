@@ -67,7 +67,8 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 
 ## Quick start
 
-Step-by-step tutorial in Polish (DNS, firewall, first app, alerts): [docs/tutorial.pl.md](docs/tutorial.pl.md).
+Step-by-step tutorial (DNS, firewall, first app, alerts): [docs/tutorial.md](docs/tutorial.md). What is what and how to do everyday things:
+[docs/guide.md](docs/guide.md). All documentation: [docs/](docs/README.md).
 
 Requirements: Linux with Docker and the compose plugin. Ready-made images (amd64 + arm64) live in GHCR — nothing to build.
 Which file in `deploy/` is for what: [deploy/README.md](deploy/README.md).
@@ -654,7 +655,7 @@ assigned server, so one server can have files and another only logs. The user se
 
 Public traffic can enter through another machine than the WireGuard hub — e.g. Oracle (80/443) + mikr.us (WireGuard). The edge
 gateway joins the hub like a node (**Tunnel → Edge gateway**) and the panel moves proxy hosts, certificates, statistics and bans to it.
-Step by step (Polish): [docs/tutorial.pl.md](docs/tutorial.pl.md).
+Step by step: [docs/tutorial.md](docs/tutorial.md).
 
 ## Plugins
 
@@ -757,7 +758,7 @@ Tests: `pytest shared/tests`, `cd backend && pytest tests`, `cd gateway && pytes
 `bash updater/tests/test_updater.sh` (the updater with a fake Docker and a real git).
 
 Layout: `shared/` (signatures, pairing, WireGuard, jobs, schemas, updates, i18n) · `backend/` (node) · `gateway/` (Deployra-WG) ·
-`frontend/` (panel) · `updater/` (update sidecar) · `deploy/` (compose) · `docs/research/` (sources behind the decisions).
+`frontend/` (panel) · `updater/` (update sidecar) · `deploy/` (compose) · `docs/` ([documentation](docs/README.md), with sources behind the decisions in `docs/research/`).
 The old NiceGUI code lives on in the git history.
 
 ## Known limitations

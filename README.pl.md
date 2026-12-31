@@ -67,7 +67,8 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 
 ## Szybki start
 
-Pełny tutorial krok po kroku (DNS, firewall, pierwsza aplikacja, alerty): [docs/tutorial.pl.md](docs/tutorial.pl.md).
+Samouczek krok po kroku (DNS, firewall, pierwsza aplikacja, alerty): [docs/tutorial.pl.md](docs/tutorial.pl.md). Co jest czym i jak robić
+codzienne rzeczy: [docs/guide.pl.md](docs/guide.pl.md). Cała dokumentacja: [docs/](docs/README.pl.md).
 
 Wymagania: Linux z Dockerem i pluginem compose. Gotowe obrazy (amd64 + arm64) są w GHCR — nic nie budujesz.
 Który plik z `deploy/` do czego służy, opisuje [deploy/README.md](deploy/README.md).
@@ -752,7 +753,7 @@ Testy: `pytest shared/tests`, `cd backend && pytest tests`, `cd gateway && pytes
 `bash updater/tests/test_updater.sh` (aktualizator z atrapą Dockera i prawdziwym gitem).
 
 Struktura: `shared/` (podpisy, parowanie, WireGuard, zadania, schematy, aktualizacje) · `backend/` (węzeł) · `gateway/` (Deployra-WG) ·
-`frontend/` (panel) · `updater/` (sidecar aktualizacji) · `deploy/` (compose) · `docs/research/` (źródła decyzji).
+`frontend/` (panel) · `updater/` (sidecar aktualizacji) · `deploy/` (compose) · `docs/` ([dokumentacja](docs/README.pl.md), źródła decyzji w `docs/research/`).
 Stary kod (NiceGUI) został w historii gita.
 
 ## Znane ograniczenia
