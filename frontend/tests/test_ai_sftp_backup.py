@@ -111,7 +111,7 @@ class FakeNodeSftp:
 
 def test_project_sftp_card(admin, monkeypatch):
     panel = admin.app.state.panel
-    node_id = panel.db.insert("nodes", name="oliwia", transport="direct", status="paired", api_url="http://srv18.mikr.us:40323",
+    node_id = panel.db.insert("nodes", name="neptun", transport="direct", status="paired", api_url="http://neptun.example.com:40123",
                               proxy_address="135.181.211.5", secret=panel.sealer.seal(b"n" * 32))  # fmt: skip
     spec = AppSpec(slug="whytpy", source=AppSource(kind="runtime", runtime="php"), container_port=80)
     app_id = deploy.create_app_row(panel, "whytpy", node_id, spec, {})

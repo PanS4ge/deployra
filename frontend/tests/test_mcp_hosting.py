@@ -20,7 +20,7 @@ def admin_user(panel: Panel) -> dict:
 
 @pytest.fixture
 def node_id(panel: Panel) -> int:
-    return panel.db.insert("nodes", name="oliwia", transport="direct", status="paired", info={"port_pool": [20000, 29999]})
+    return panel.db.insert("nodes", name="neptun", transport="direct", status="paired", info={"port_pool": [20000, 29999]})
 
 
 async def call(panel: Panel, user: dict, tool: str, **args):

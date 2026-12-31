@@ -27,7 +27,7 @@ class FakeNode:
 
 @pytest.fixture
 def world(panel: Panel, monkeypatch):
-    node_id = panel.db.insert("nodes", name="oliwia", transport="direct", status="paired", api_url="http://srv18.mikr.us:40323",
+    node_id = panel.db.insert("nodes", name="neptun", transport="direct", status="paired", api_url="http://neptun.example.com:40123",
                               proxy_address="135.181.211.5", secret=panel.sealer.seal(b"n" * 32))  # fmt: skip
     web = AppSpec(slug="whytpy", source={"kind": "runtime", "runtime": "php"}, container_port=80, domains=["whytpy.pl"])
     app_id = deploy.create_app_row(panel, "whytpy", node_id, web, {})
