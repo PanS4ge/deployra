@@ -13,7 +13,7 @@ class Gateway:
 
     async def get(self, path, **_):
         assert path == "/api/external-wg"
-        return {"tunnels": [{"name": "wg1", "label": "Cezary", "routes": ["10.8.0.0/24"]}]}
+        return {"tunnels": [{"name": "wg1", "label": "Saturn", "routes": ["10.8.0.0/24"]}]}
 
     async def put(self, path, json=None, **_):
         return {"ok": True}
@@ -30,7 +30,7 @@ def test_passthrough_badge_hide_and_archive_unresponsive(admin, monkeypatch):
     public = panel.db.insert("sites", kind="proxy", domains=["x.example.com"], target={"type": "address", "host": "203.0.113.5", "port": 80})
 
     page = admin.get("/proxy/hosts", headers={"HX-Request": ""}).text
-    assert page.count("przez Cezary") == 2 and "Ukryj nieodpowiadające" in page  # 10.8.0.x idzie przez bramkę Cezary
+    assert page.count("przez Saturn") == 2 and "Ukryj nieodpowiadające" in page  # 10.8.0.x idzie przez bramkę Saturn
     assert "health-down" in admin.get("/proxy/health", params={"ids": f"{alive},{dead},{public}"}).text
 
     response = admin.post("/proxy/down/archive", data={"ids": [dead]})

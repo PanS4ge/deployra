@@ -93,7 +93,7 @@ def test_move_card_shows_node_tiles(admin):
 
     panel = admin.app.state.panel
     here = panel.db.insert("nodes", name="oracle2", transport="direct", api_url="http://127.0.0.1:1", status="paired")
-    big = panel.db.insert("nodes", name="cezary", transport="direct", api_url="http://127.0.0.1:2", status="paired")
+    big = panel.db.insert("nodes", name="saturn", transport="direct", api_url="http://127.0.0.1:2", status="paired")
     small = panel.db.insert("nodes", name="frog01", transport="direct", api_url="http://127.0.0.1:3", status="paired")
     spec = AppSpec.model_validate({"slug": "bot", "node_id": here, "source": {"kind": "image", "image": "bot:1"}, "container_port": 80})
     app_id = deploy.create_app_row(panel, "Bot", here, spec, {})
@@ -112,7 +112,7 @@ def test_move_card_shows_node_tiles(admin):
     assert "node-pick" in page and "~300 MB" in page
     tiles = page.split('class="node-tile')[1:]
     assert "oracle2" in tiles[0] and "here" in tiles[0].split(">")[0]  # bieżący węzeł pierwszy, nieaktywny
-    cezary = next(t for t in tiles if "cezary" in t)
+    saturn = next(t for t in tiles if "saturn" in t)
     frog = next(t for t in tiles if "frog01" in t)
-    assert "badge ok" in cezary and "60.0 GB" in cezary  # wolny dysk
+    assert "badge ok" in saturn and "60.0 GB" in saturn  # wolny dysk
     assert "off" in frog.split(">")[0] and "badge err" in frog  # 51 MB wolnego < 300 MB

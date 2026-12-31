@@ -29,14 +29,14 @@ PublicKey = {SERVER}
 PresharedKey = {PSK}
 AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 0
-Endpoint = cezary.example.com:30178
+Endpoint = saturn.example.com:30178
 """
 
 
 def test_parse_wg_easy_conf():
     parsed = parse_client_conf(WG_EASY)
     assert parsed["addresses"] == ["10.8.0.4/24"] and parsed["mtu"] == 1420
-    assert parsed["peer"]["endpoint"] == "cezary.example.com:30178" and parsed["peer"]["keepalive"] == 25
+    assert parsed["peer"]["endpoint"] == "saturn.example.com:30178" and parsed["peer"]["keepalive"] == 25
     assert parsed["ignored"] == ["dns", "postup"]
     assert default_routes(parsed) == ["10.8.0.0/24"]  # bez 0.0.0.0/0 — inaczej cały ruch bramki szedłby tunelem
     for broken in ("[Interface]\nAddress = 10.8.0.4/24\n", WG_EASY.replace("Endpoint", "# Endpoint"), WG_EASY + "\n[Peer]\nPublicKey = x\n"):
@@ -102,11 +102,11 @@ def test_put_rejects_dangerous_or_conflicting_routes(tunnels):
     with pytest.raises(ValueError):
         tunnels.ext.put("wg1", WG_EASY, routes=["10.66.0.0/16"])  # podsieć tunelu Deployry
 
-    # martwy peer z tą samą podsiecią (np. „cezary” z 10.8.0.0/24) blokuje — inaczej trasy by się gryzły
+    # martwy peer z tą samą podsiecią (np. „saturn” z 10.8.0.0/24) blokuje — inaczej trasy by się gryzły
     _, key = wg.genkey()
-    tunnels.state.update(peers={"n1": {"kind": "node", "name": "cezary", "public_key": key, "address": "10.66.0.2",
+    tunnels.state.update(peers={"n1": {"kind": "node", "name": "saturn", "public_key": key, "address": "10.66.0.2",
                                        "lan_subnets": ["10.8.0.0/24"], "created": 1}})  # fmt: skip
-    with pytest.raises(ValueError, match="cezary"):
+    with pytest.raises(ValueError, match="saturn"):
         tunnels.ext.put("wg1", WG_EASY)
     tunnels.state.update(peers={})
     tunnels.ext.put("wg1", WG_EASY, routes=["10.8.0.0/24", "192.168.5.0/24"])

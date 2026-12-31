@@ -21,7 +21,7 @@ def sync_test(fn):
 
 
 def make_server(panel, **over):
-    gw = panel.db.insert("gateway", name="cezary", role="proxy", status="paired", public_host="203.0.113.9", wg_enabled=0, api_url="http://x:1",
+    gw = panel.db.insert("gateway", name="saturn", role="proxy", status="paired", public_host="203.0.113.9", wg_enabled=0, api_url="http://x:1",
                          bootstrap_url="http://203.0.113.9:51821", secret=panel.sealer.seal(b"g" * 32))  # fmt: skip
     private, public = wg.genkey()
     row = {"name": "dom", "gateway_id": gw, "iface": "wgsrv0", "host": "203.0.113.9", "port": 51830, "private_key": panel.sealer.seal(private), "public_key": public,

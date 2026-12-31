@@ -85,7 +85,7 @@ class ExternalTunnels:
         self._interface(parsed)
         self._peer(name, parsed, ["10.255.255.255/32"])
         chosen = self._check_routes(name, routes if routes else default_routes(parsed))
-        label = " ".join(str(label or "").split())[:40] or None  # nazwa serwera po drugiej stronie, np. „Cezary”
+        label = " ".join(str(label or "").split())[:40] or None  # nazwa serwera po drugiej stronie, np. „Saturn”
         entry = {**parsed, "routes": chosen, "label": label, "created": int(time.time()), "error": None}
         self.state.mutate("external_wg", lambda tunnels: {**(tunnels or {}), name: entry})
         self.apply(name)

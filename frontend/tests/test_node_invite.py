@@ -100,8 +100,8 @@ def test_direct_node_add_has_snippets_and_gateway_selection(admin, monkeypatch):
     panel.db.insert("gateway", name="Oracle-Proxy", role="proxy", wg_enabled=0,
                     bootstrap_url="http://138.2.182.146:51821", api_url="http://127.0.0.1:2751",
                     secret=panel.sealer.seal(b"o" * 32), public_host="138.2.182.146")
-    gw_cezary = panel.db.insert("gateway", name="Cezary-WG", role="proxy", wg_enabled=0,
-                                bootstrap_url="http://cezary.example.com:51822", api_url="http://10.8.0.1:2752",
+    gw_saturn = panel.db.insert("gateway", name="Saturn-WG", role="proxy", wg_enabled=0,
+                                bootstrap_url="http://saturn.example.com:51822", api_url="http://10.8.0.1:2752",
                                 secret=panel.sealer.seal(b"c" * 32), public_host="10.8.0.1")
 
     # 1. Strona /nodes/add przyjmuje też kod z logów działającego już węzła
@@ -109,7 +109,7 @@ def test_direct_node_add_has_snippets_and_gateway_selection(admin, monkeypatch):
     assert "docker logs deployra-backend" in page
     assert "/nodes/direct" in page
     assert "name=\"gateway_id\"" in page
-    assert "Cezary-WG" in page
+    assert "Saturn-WG" in page
 
     # 2. Rejestracja węzła bezpośredniego z wyborem bramki
     async def mock_pair(panel, node, code=None):
@@ -121,12 +121,12 @@ def test_direct_node_add_has_snippets_and_gateway_selection(admin, monkeypatch):
         "name": "vps-dell",
         "url": "http://10.8.0.15:2750",
         "code": "DPLR-1234-5678-9012",
-        "gateway_id": str(gw_cezary),
+        "gateway_id": str(gw_saturn),
     })
     assert res.status_code == 204  # HTMX redirect
     node = panel.db.fetchone("SELECT * FROM nodes WHERE name = 'vps-dell'")
     assert node is not None
-    assert node["gateway_id"] == gw_cezary
+    assert node["gateway_id"] == gw_saturn
     assert node["transport"] == "direct"
 
     # 3. Zmiana bramki w ustawieniach węzła

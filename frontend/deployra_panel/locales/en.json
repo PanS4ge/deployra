@@ -1363,7 +1363,7 @@
     "no_wg_banner_desc": "None of the connected gateways support WireGuard (you have a pure proxy gateway without WG or no gateways). Tunnel registration requires a gateway with WireGuard.",
     "no_wg_banner_title": "No active gateway with WireGuard",
     "select_gateway": "Proxy gateway (traffic routing)",
-    "select_gateway_direct_hint": "Select the gateway that will route traffic to apps on this node (e.g. Cezary for machines in WireGuard network 10.8.0.x).",
+    "select_gateway_direct_hint": "Select the gateway that will route traffic to apps on this node (e.g. Saturn for machines in WireGuard network 10.8.0.x).",
     "gateway_auto_or_default": "Default (automatic)",
     "direct_step1_title": "Run node container on your server using the command below:",
     "direct_step2_title": "Read pairing code from container logs:",

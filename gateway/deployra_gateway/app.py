@@ -95,7 +95,7 @@ class TunnelToken(BaseModel):
 class ExternalTunnel(BaseModel):
     config: str = Field(min_length=20, max_length=10_000)  # plik .conf klienta, np. z wg-easy
     routes: list[str] | None = Field(default=None, max_length=32)  # podsieci przez tunel; puste = z adresu klienta
-    label: str | None = Field(default=None, max_length=40)  # nazwa serwera po drugiej stronie (np. „Cezary”)
+    label: str | None = Field(default=None, max_length=40)  # nazwa serwera po drugiej stronie (np. „Saturn”)
 
 
 class WgServerPeer(BaseModel):

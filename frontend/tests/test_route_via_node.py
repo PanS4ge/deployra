@@ -48,7 +48,7 @@ def _setup(admin, monkeypatch):
     panel = admin.app.state.panel
     panel.db.insert("gateway", name="hub", role="hub", status="paired", secret=panel.sealer.seal(b"h" * 32), api_url="http://10.66.0.1:2751",
                     subnet="10.66.0.0/24", hub_address="10.66.0.1")  # fmt: skip
-    node_id = panel.db.insert("nodes", name="Cezary", transport="tunnel", tunnel_ip="10.66.0.6", peer_id="p6", status="paired", secret="x",
+    node_id = panel.db.insert("nodes", name="Saturn", transport="tunnel", tunnel_ip="10.66.0.6", peer_id="p6", status="paired", secret="x",
                               api_url="http://10.66.0.6:2750", lan_subnets=[])  # fmt: skip
     hub, node = Fake(), Fake()
     monkeypatch.setattr(panel, "_client", lambda key, url, secret: hub)
@@ -75,5 +75,5 @@ def test_route_test_reports_each_hop(admin, monkeypatch):
                               target={"type": "address", "host": "10.8.0.2", "port": 3923, "scheme": "http", "path": "", "via_node": node_id})  # fmt: skip
     _offline(monkeypatch)
     page = admin.post(f"/proxy/hosts/{site_id}/route-test").text
-    assert "Cezary" in page and "10.8.0.2:3923" in page and "wg0" in page and "HTTP 200" in page
+    assert "Saturn" in page and "10.8.0.2:3923" in page and "wg0" in page and "HTTP 200" in page
     assert ("POST", "/api/net/probe", {"host": "10.8.0.2", "port": 3923}) in node.calls

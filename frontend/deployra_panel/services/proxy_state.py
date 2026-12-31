@@ -311,7 +311,7 @@ async def _fetch_external(panel: Any, timeout: float) -> dict[str, list[str]]:
     if client:
         try:
             data = await asyncio.wait_for(client.get("/api/external-wg"), timeout)
-            routes = {x.get("label") or x["name"]: x["routes"] for x in data.get("tunnels") or []}  # „przez Cezary” zamiast „przez wg1”
+            routes = {x.get("label") or x["name"]: x["routes"] for x in data.get("tunnels") or []}  # „przez Saturn” zamiast „przez wg1”
         except Exception:  # noqa: BLE001 — stara bramka albo brak połączenia: zostaje ogólna etykieta
             routes = _EXTERNAL_CACHE["routes"]
     _EXTERNAL_CACHE.update(at=time.time(), routes=routes, refreshing=False)
@@ -352,7 +352,7 @@ async def passthrough(panel: Any, sites: list[dict], nodes: dict[int, dict]) -> 
         target = site["target"]
         if target.get("via_node") and nodes.get(int(target["via_node"])):
             edge = panel.edge_row()
-            chain = [gateway_label(edge)] if edge and edge.get("secret") else []  # np. „oracle → Cezary”
+            chain = [gateway_label(edge)] if edge and edge.get("secret") else []  # np. „oracle → Saturn”
             out[site["id"]] = " → ".join([*chain, nodes[int(target["via_node"])]["name"]])
             continue
         try:

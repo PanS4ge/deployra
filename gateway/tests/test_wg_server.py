@@ -89,7 +89,7 @@ def test_host_without_ipv6_falls_back_to_ipv4(srv):
 def test_gateway_client_tunnel_to_same_server_is_suspended_and_restored(srv):
     client_priv, _ = wg.genkey()
     srv.ext.put("wg1", f"[Interface]\nPrivateKey = {client_priv}\nAddress = 10.8.0.4/24\n\n[Peer]\nPublicKey = {SERVER_PUB}\n"
-                       "AllowedIPs = 0.0.0.0/0\nEndpoint = cezary.example.com:30178\n")  # fmt: skip
+                       "AllowedIPs = 0.0.0.0/0\nEndpoint = saturn.example.com:30178\n")  # fmt: skip
     assert "wg1" in srv.runner.up
     status = srv.server.put(body())
     assert "wg1" not in srv.runner.up and status["client_tunnels_suspended"] == ["wg1"]

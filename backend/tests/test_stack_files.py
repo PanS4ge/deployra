@@ -2,7 +2,7 @@
 
 from deployra_backend.services import compose, stack_files
 
-FILE = """# bramka na cezarym
+FILE = """# bramka na saturnie
 services:
   gateway:
     image: ghcr.io/pans4ge/deployra-wg:1.2.4   # nie ruszać

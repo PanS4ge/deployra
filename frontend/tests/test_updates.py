@@ -218,7 +218,7 @@ def test_link_peers_finds_node_on_same_host():
     node = {"key": "node-1", "name": "oracle1", "online": True, "version": "1.3.0", "update": {"available": True, "mode": "image"}, "client": object(),
             "address": "138.2.182.146", "peers": [{"id": "abc", "name": "deployra-panel", "component": "panel", "state": "idle"},
                                                   {"id": "g1", "name": "deployra-wg", "component": "gateway", "state": "idle"}]}  # fmt: skip
-    other = {**node, "key": "node-2", "name": "cezary", "address": "10.0.0.2", "peers": []}
+    other = {**node, "key": "node-2", "name": "saturn", "address": "10.0.0.2", "peers": []}
     updates._link_peers([panel_item, gateway_item, other, node])
     assert panel_item["via"]["name"] == "oracle1" and panel_item["via"]["container"] == "abc"  # po ID kontenera
     assert gateway_item["via"]["container"] == "g1"  # stara bramka bez ID — po adresie maszyny
@@ -512,17 +512,17 @@ class FakeServiceNode:
 
 
 def test_node_extras_list_unreachable_gateway_and_services():
-    node = {"key": "node-6", "name": "cezary", "online": True, "version": "3.2.3", "update": {"available": True, "mode": "image"},
-            "client": object(), "address": "cezary178.mikrus.xyz",
-            "peers": [{"id": "g6", "name": "deployra-cezary-gateway", "component": "gateway", "image": "ghcr.io/pans4ge/deployra-wg:1.2.4", "state": "idle"}],
+    node = {"key": "node-6", "name": "saturn", "online": True, "version": "3.2.3", "update": {"available": True, "mode": "image"},
+            "client": object(), "address": "saturn.example.com",
+            "peers": [{"id": "g6", "name": "deployra-saturn-gateway", "component": "gateway", "image": "ghcr.io/pans4ge/deployra-wg:1.2.4", "state": "idle"}],
             "services": [{"kind": "ingress", "name": "deployra-ingress", "image": "nginx:alpine", "state": "running", "port": 40330, "newer_local": False}]}  # fmt: skip
     offline_gateway = {"key": "gw-2", "name": "Bramka · 10.8.0.1", "online": False, "version": None, "update": None, "address": "10.8.0.1"}
     items = updates._node_extras([offline_gateway, node])
-    gw = next(i for i in items if i["key"] == "peer-6-deployra-cezary-gateway")
+    gw = next(i for i in items if i["key"] == "peer-6-deployra-saturn-gateway")
     assert gw["version"] == "1.2.4" and gw["via"]["container"] == "g6" and gw["update"]["mode"] == "node"
     ingress = next(i for i in items if i["key"] == "svc-6-ingress")
-    assert ingress["address"] == "cezary178.mikrus.xyz:40330" and ingress["service"]["kind"] == "ingress"
-    assert [i["key"] for i in items] == ["gw-2", "node-6", "peer-6-deployra-cezary-gateway", "svc-6-ingress"]  # pod swoim węzłem
+    assert ingress["address"] == "saturn.example.com:40330" and ingress["service"]["kind"] == "ingress"
+    assert [i["key"] for i in items] == ["gw-2", "node-6", "peer-6-deployra-saturn-gateway", "svc-6-ingress"]  # pod swoim węzłem
     assert updates._image_version("deployra/local") is None
 
 
@@ -546,9 +546,9 @@ async def test_unreachable_gateway_updated_by_node_and_ingress_refreshed(admin, 
     panel = admin.app.state.panel
     monkeypatch.setattr(updates, "POLL", 0)
     node = FakePeerNode()
-    item = {"key": "peer-6-deployra-wg", "name": "Bramka na cezary", "client": None, "online": True, "version": "1.2.4",
+    item = {"key": "peer-6-deployra-wg", "name": "Bramka na saturn", "client": None, "online": True, "version": "1.2.4",
             "update": {"available": True, "mode": "node"},
-            "via": {"key": "node-6", "name": "cezary", "client": node, "component": "gateway", "container": "g6", "peer": "deployra-wg"}}  # fmt: skip
+            "via": {"key": "node-6", "name": "saturn", "client": node, "component": "gateway", "container": "g6", "peer": "deployra-wg"}}  # fmt: skip
     job = Job("update", "test")
     assert await updates._peer(panel, job, item, NEWER)  # bramki nie da się zapytać — liczy się raport węzła
     assert node.requests == [{"container": "g6", "version": NEWER}]
@@ -562,11 +562,11 @@ async def test_unreachable_gateway_updated_by_node_and_ingress_refreshed(admin, 
     from deployra_panel.services import node_ingress
 
     monkeypatch.setattr(node_ingress, "sync_node", fake_sync)
-    node_id = panel.db.insert("nodes", name="cezary", transport="direct", status="paired", api_url="http://cezary:2750", secret=panel.sealer.seal(b"n" * 32))
+    node_id = panel.db.insert("nodes", name="saturn", transport="direct", status="paired", api_url="http://saturn:2750", secret=panel.sealer.seal(b"n" * 32))
     for changed in (False, True):
         service_node = FakeServiceNode(changed)
-        svc = {"key": f"svc-{node_id}-ingress", "name": "Wejście · cezary", "version": "nginx:alpine",
-               "service": {"kind": "ingress", "node_id": node_id, "client": service_node, "node": "cezary"}}  # fmt: skip
+        svc = {"key": f"svc-{node_id}-ingress", "name": "Wejście · saturn", "version": "nginx:alpine",
+               "service": {"kind": "ingress", "node_id": node_id, "client": service_node, "node": "saturn"}}  # fmt: skip
         job = Job("update", "test")
         assert await updates._refresh_service(panel, job, svc)
         assert service_node.posts == ["/api/update/system/ingress"]

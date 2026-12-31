@@ -42,7 +42,7 @@ class FakeGateway:
 
 @pytest.fixture
 def world(panel: Panel, monkeypatch):
-    node_id = panel.db.insert("nodes", name="Cezary", transport="direct", status="paired", api_url="http://cezary:2750",
+    node_id = panel.db.insert("nodes", name="Saturn", transport="direct", status="paired", api_url="http://saturn:2750",
                               proxy_address="1.2.3.4", secret=panel.sealer.seal(b"n" * 32))  # fmt: skip
     node, gateway = object(), FakeGateway()
     monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
@@ -111,7 +111,7 @@ PURE_STACK = (Path(__file__).resolve().parents[2] / "deploy" / "stacks" / "gatew
 PINNED = """services:
   gateway:
     image: ghcr.io/pans4ge/deployra-wg:3.2.6   # przypięta
-    container_name: deployra-cezary-gateway
+    container_name: deployra-saturn-gateway
     network_mode: host
     environment:
       DEPLOYRA_ROLE: "proxy"
@@ -143,7 +143,7 @@ class FixNode:
 
     async def get(self, path, **kw):
         if path == "/api/containers":
-            return [{"id": "ffff", "name": "inny"}, {"id": "abc123def456", "name": "deployra-cezary-gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.2.6", "stack": "deployra-gateway",
+            return [{"id": "ffff", "name": "inny"}, {"id": "abc123def456", "name": "deployra-saturn-gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.2.6", "stack": "deployra-gateway",
                                                      "service": "gateway"}]  # fmt: skip
         assert path == "/api/stacks/deployra-gateway"
         return self.stack
@@ -224,17 +224,17 @@ async def test_fix_gateway_recreates_unmanaged_container(world, monkeypatch):
 
         async def get(self, path, **kw):
             if path == "/api/containers":
-                return [{"id": "abc123def456", "name": "deployra-cezary-gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.2.6", "stack": "headscale", "service": "gateway"}]
+                return [{"id": "abc123def456", "name": "deployra-saturn-gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.2.6", "stack": "headscale", "service": "gateway"}]
             if path.startswith("/api/stacks/"):
                 raise RuntimeError("404: not managed by Deployra")
             if path == "/api/update/peers":
-                return {"peers": [{"name": "deployra-cezary-gateway", "state": self.peer_state, "message": "pull failed"}]}
+                return {"peers": [{"name": "deployra-saturn-gateway", "state": self.peer_state, "message": "pull failed"}]}
             raise AssertionError(path)
 
         async def post(self, path, json=None, **kw):
             self.posts.append((path, json))
             gateway.unavailable = None
-            return {"name": "deployra-cezary-gateway", "component": "gateway", "target": json["version"]}
+            return {"name": "deployra-saturn-gateway", "component": "gateway", "target": json["version"]}
 
     node = UnmanagedNode()
     monkeypatch.setattr(Panel, "node_client", lambda self, n: node)
@@ -244,8 +244,8 @@ async def test_fix_gateway_recreates_unmanaged_container(world, monkeypatch):
         return await FakeGateway.get(gateway, "/api/wg-server")
 
     monkeypatch.setattr(wireguard, "live_status", ready)
-    sid = panel.db.insert("wg_servers", name="cezary", gateway_id=1, iface="wgsrv0", private_key=panel.sealer.seal(SERVER_PRIV),
-                          public_key=SERVER_PUB, port=51820, host="cezary.example.pl", ipv4_cidr="10.8.0.0/24", nat=1,
+    sid = panel.db.insert("wg_servers", name="saturn", gateway_id=1, iface="wgsrv0", private_key=panel.sealer.seal(SERVER_PRIV),
+                          public_key=SERVER_PUB, port=51820, host="saturn.example.pl", ipv4_cidr="10.8.0.0/24", nat=1,
                           status="draft", origin={"kind": "new"}, last_error="no NET_ADMIN", created_at="x")  # fmt: skip
     await wireguard.fix_gateway(panel, Job("wireguard", "t"), sid, wait=1)
     assert len(node.posts) == 1
@@ -261,7 +261,7 @@ async def test_fix_gateway_recreates_unmanaged_container(world, monkeypatch):
         await wireguard.fix_gateway(panel, Job("wireguard", "t"), sid, wait=1)
 
 
-# --- bramka w sieci cudzego kontenera (na produkcji: wg-easy na cezarym) --------------------------
+# --- bramka w sieci cudzego kontenera (na produkcji: wg-easy na saturnie) --------------------------
 
 OWNER = "6c1b3bd6c193" + "0" * 52
 
@@ -270,9 +270,9 @@ class SharedNode:
     async def get(self, path, **kw):
         assert path == "/api/containers"
         return [{"id": OWNER, "name": "wg-easy", "image": "ghcr.io/wg-easy/wg-easy:15", "stack": "headscale", "network_mode": "headscale_wgnet"},
-                {"id": "ecef57098d97", "name": "deployra-cezary-gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.3.0", "stack": "deployra-gateway",
+                {"id": "ecef57098d97", "name": "deployra-saturn-gateway", "image": "ghcr.io/pans4ge/deployra-wg:3.3.0", "stack": "deployra-gateway",
                  "network_mode": f"container:{OWNER}"},
-                {"id": "6788f6c83fea", "name": "deployra-cezary-nginx", "image": "nginx:stable-alpine", "network_mode": f"container:{OWNER}"}]  # fmt: skip
+                {"id": "6788f6c83fea", "name": "deployra-saturn-nginx", "image": "nginx:stable-alpine", "network_mode": f"container:{OWNER}"}]  # fmt: skip
 
 
 class SharedGateway(FakeGateway):
@@ -317,7 +317,7 @@ def shared(world, monkeypatch):
 async def test_gateway_is_found_inside_a_foreign_network(shared):
     panel, *_ = shared
     found = await wireguard.shared_network(panel, wireguard.server(panel, make_server(panel)))
-    assert (found["gateway"]["name"], found["owner"]["name"], found["node"]["name"]) == ("deployra-cezary-gateway", "wg-easy", "Cezary")
+    assert (found["gateway"]["name"], found["owner"]["name"], found["node"]["name"]) == ("deployra-saturn-gateway", "wg-easy", "Saturn")
 
 
 @pytest.mark.anyio
@@ -358,7 +358,7 @@ async def test_take_over_network_needs_a_new_gateway(shared):
 
 def test_page_offers_own_network_instead_of_start(admin, monkeypatch):
     panel = admin.app.state.panel
-    panel.db.insert("nodes", name="Cezary", transport="direct", status="paired", api_url="http://cezary:2750", secret=panel.sealer.seal(b"n" * 32))
+    panel.db.insert("nodes", name="Saturn", transport="direct", status="paired", api_url="http://saturn:2750", secret=panel.sealer.seal(b"n" * 32))
     monkeypatch.setattr(Panel, "node_client", lambda self, n: SharedNode())
     monkeypatch.setattr(wireguard, "_gateway_client", lambda p, s: SharedGateway())
     sid = make_server(panel)

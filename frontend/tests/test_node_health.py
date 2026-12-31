@@ -39,7 +39,7 @@ def node(admin):
     alerts.forget_settings_cache()
     for store in (netfix._SEEN, netfix._TRIED, netfix._RUNNING):
         store.clear()
-    node_id = panel.db.insert("nodes", name="cezary", transport="direct", api_url="http://127.0.0.1:1", status="paired")
+    node_id = panel.db.insert("nodes", name="saturn", transport="direct", api_url="http://127.0.0.1:1", status="paired")
     return panel, panel.db.get("nodes", node_id)
 
 
@@ -74,7 +74,7 @@ def test_stuck_docker_alert_and_no_placement(node):
     assert evaluate(panel, row, tracker, usage, 1000 + 180) == ["node_docker"]
     resources.LATEST[row["id"]] = {**usage, "ts": time.time()}
     assert resources.suggest([row])["best"] is None
-    assert "cezary" in asyncio.run(resources.capacity_problem(panel, row, 64))
+    assert "saturn" in asyncio.run(resources.capacity_problem(panel, row, 64))
     evaluate(panel, row, tracker, {**usage, "docker": {"ok": True}}, 2000)
     assert firing(panel, "node_docker") == []
 
@@ -91,7 +91,7 @@ def test_cut_off_alert_fires_once_and_resolves(node):
     assert evaluate(panel, row, tracker, usage, 1000) == []
     assert evaluate(panel, row, tracker, usage, 1061) == ["container_cut_off"]
     assert evaluate(panel, row, tracker, usage, 1122) == []
-    assert [a["target_name"] for a in firing(panel, "container_cut_off")] == ["cezary · web"]
+    assert [a["target_name"] for a in firing(panel, "container_cut_off")] == ["saturn · web"]
     stuck = {**usage, "cut_off": [], "docker": {"ok": False, "error": "timeout"}}
     evaluate(panel, row, tracker, stuck, 1200)  # bez danych z Dockera nie wiadomo, czy naprawione
     assert firing(panel, "container_cut_off")
