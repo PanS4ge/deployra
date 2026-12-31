@@ -25,9 +25,9 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 
 | Obszar | Funkcje |
 |---|---|
-| **Aplikacje** | kreator: obraz Dockera, **wklejone polecenie `docker run`**, docker-compose, strona statyczna (ZIP + SFTP), repozytorium Git (z Dockerfile albo bez niego, z podłączonym kontem GitHub, Gitea, Forgejo lub GitLab, automatycznym wdrożeniem po zmianie i **podglądem pull requestów** pod osobnym adresem) · domena, rekord DNS w Cloudflare, Let's Encrypt i test przez tunel w jednym kroku · rollback · opcjonalnie **bez przestojów** · zmienne na etapie budowania, edytor `.env`, zmienne współdzielone · zadania cykliczne (cron) w kontenerze · **internet przez WireGuard**: przełącznik na stronie aplikacji kieruje ruch wychodzący kontenera przez Twój plik `wg0.conf` albo serwer WireGuard bramki, a gdy tunel padnie, aplikacja traci internet zamiast pokazać IP węzła (nie dotyczy stacków compose) · **usypianie**: strona bez odwiedzin zatrzymuje się i zwalnia RAM, a pierwsze wejście ją budzi · **szybkie ustawienia**: podpinasz plik JSON/YAML/TOML/`.env` z kontenera i zmieniasz wybrane wartości ze strony aplikacji · **jeden adres SFTP dla wszystkich węzłów**: bramka daje jeden port, a login wybiera węzeł, więc klient nie potrzebuje WireGuarda (logowanie hasłem) |
+| **Aplikacje** | kreator: obraz Dockera, **wklejone polecenie `docker run`**, docker-compose, strona statyczna (ZIP + SFTP), repozytorium Git (z Dockerfile albo bez niego, z podłączonym kontem GitHub, Gitea, Forgejo lub GitLab, automatycznym wdrożeniem po zmianie i **podglądem pull requestów** pod osobnym adresem) · domena, rekord DNS w Cloudflare, Let's Encrypt i test przez tunel w jednym kroku · **historia 15 wersji** z powrotem jednym kliknięciem · opcjonalnie **bez przestojów** · zmienne na etapie budowania, edytor `.env`, zmienne współdzielone · zadania cykliczne (cron) w kontenerze · **internet przez WireGuard**: przełącznik na stronie aplikacji kieruje ruch wychodzący kontenera przez Twój plik `wg0.conf` albo serwer WireGuard bramki, a gdy tunel padnie, aplikacja traci internet zamiast pokazać IP węzła (nie dotyczy stacków compose) · **usypianie**: strona bez odwiedzin zatrzymuje się i zwalnia RAM, a pierwsze wejście ją budzi · **szybkie ustawienia**: podpinasz plik JSON/YAML/TOML/`.env` z kontenera i zmieniasz wybrane wartości ze strony aplikacji · **jeden adres SFTP dla wszystkich węzłów**: bramka daje jeden port, a login wybiera węzeł, więc klient nie potrzebuje WireGuarda (logowanie hasłem) |
 | **Hangar (katalog aplikacji)** | bazy danych i **serwery gier** jednym kliknięciem (Minecraft, Terraria, Valheim, Factorio, Palworld, Satisfactory, Counter-Strike 2, 7 Days to Die, Necesse, Enshrouded), a dalej wyszukiwarka ponad tysiąca projektów z [selfh.st](https://selfh.st/apps/): panel znajduje polecenie instalacji w repozytorium projektu i wypełnia nim kreator |
-| **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose (profile, akcje na pojedynczych usługach, historia wersji i **powrót do działającej wersji**, wspólne logi, wgrywanie plików obok `compose.yaml`: Dockerfile, kod, konfiguracja, ZIP) · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP; działa też w kontenerze, który się wywalił: przeglądasz, edytujesz i wgrywasz pliki, a potem uruchamiasz go ponownie) · **zamiana kontenera albo stacka na aplikację Deployry** (także z Portainera) bez ruszania wolumenów · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
+| **Docker** (zamiast Portainera) | kontenery, logi i statystyki na żywo, terminal w przeglądarce, obrazy, wolumeny, sieci, stacki compose (**z pliku albo prosto z repozytorium Git**, kopie zapasowe, automatyczne aktualizacje obrazów, profile, akcje na pojedynczych usługach, historia wersji i **powrót do działającej wersji**, wspólne logi, wgrywanie plików obok `compose.yaml`: Dockerfile, kod, konfiguracja, ZIP) · menedżer plików (także całe foldery: wgrywanie i pobieranie jako ZIP; działa też w kontenerze, który się wywalił: przeglądasz, edytujesz i wgrywasz pliki, a potem uruchamiasz go ponownie) · **zamiana kontenera albo stacka na aplikację Deployry** (także z Portainera) bez ruszania wolumenów · szybkie akcje dla baz i webserwerów (zrzut SQL, VACUUM, procesy, `df -h`) |
 | **Proxmox** | backend na hoście Proxmoxa pokazuje **każdy kontener LXC z Dockerem** — bez instalowania agenta w każdym CT |
 | **Proxy** (zamiast NPM) | hosty proxy, przekierowania, hosty 404, własna strona 404 dla nieznanych domen (plik HTML pokazywany przez bramkę), streamy TCP/UDP, listy dostępu, własne lokacje, surowy `advanced` nginx z automatycznym rollbackiem · HTTP/3 (QUIC) · **logowanie Deployra** przed dowolną aplikacją · **diagnostyka domeny krok po kroku** (DNS, certyfikat, droga do aplikacji, HTTPS z zewnątrz — każdy problem z podpowiedzią) i **samonaprawa HTTPS** (domena bez certyfikatu dostaje go sama) · dla każdej domeny **blokada krajów**, **limit zapytań** z jednego adresu i **przerwa techniczna** ze stroną „zaraz wracamy” |
 | **Import z NPM** | z pliku `database.sqlite` (razem z hasłami list dostępu) albo przez API; mapowanie starych adresów na węzły; certyfikaty przenoszone albo wystawiane na nowo |
@@ -40,11 +40,15 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Ruch i bezpieczeństwo** | topka adresów IP z krajem i ISP (DB-IP Lite), podejrzane adresy (zalew zapytań, skanery, szukanie dziur), bany w nginx i firewallu (ipset), opcjonalny auto-ban z białą listą · **przegląd zabezpieczeń**: bazy otwarte na świat, konta bez 2FA, brak kopii, strony bez HTTPS |
 | **Uptime** (à la Uptime Kuma) | monitory aplikacji, kontenerów, węzłów i URL, uptime 24 h / 7 dni / 30 dni, powiadomienia (panel, Discord, ntfy, Slack) · **publiczna strona statusu** wybranych usług pod własnym linkiem, bez logowania |
 | **Panel** | FastAPI + Jinja2 + htmx + Alpine (bez NiceGUI, bez kroku build), **siedem motywów** (jasny, ciemne i „jak w systemie”), osobno dla każdego konta, użytkownicy i uprawnienia, SQLite albo MySQL/MariaDB z **przeniesieniem działającego panelu na własny MySQL** · **szybkie szukanie** (Ctrl+K) · na telefonie dolny pasek i ikona na ekranie głównym |
+| **Logowanie** | hasło, **klucze dostępu (passkey)**: odcisk palca, twarz, telefon albo klucz USB, **konto Google, GitHub, Discord albo własny serwer OpenID Connect** (podajesz własne klucze aplikacji) · 2FA z aplikacji albo e-mailem · tymi samymi kontami można wejść na strony za logowaniem Deployra |
+| **Poczta** | podłączasz skrzynkę, którą już masz (SMTP, opcjonalnie IMAP): aktywacja nowych kont linkiem, reset hasła, kody 2FA i ostrzeżenia o koncie, a przez IMAP panel widzi, że wiadomość nie dotarła |
 | **Asystent AI** | czat w rogu panelu, który sprawdza i działa tymi samymi narzędziami co serwer MCP (nigdy nie usuwa) — Claude, ChatGPT, Gemini, OpenRouter, Mistral, Groq, DeepSeek, Grok, lokalna Ollama albo dowolne API zgodne z OpenAI; ukryty, dopóki nie dodasz klucza (Ustawienia → Asystent AI) |
 | **Języki** | polski i angielski — każdy użytkownik wybiera swój przyciskiem na górnym pasku, zapisuje się przy koncie; nowy język to jeden plik JSON |
 | **Aplikacje z plików** | wrzucasz ZIP (albo SFTP), a Deployra to uruchamia: PHP + Apache, Python (skrypt, Flask, FastAPI, Django), Node.js (skrypt, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — zależności instalują się same |
 | **Zasoby i alerty** | podzespoły każdego węzła (maszyna, procesor, RAM, dyski, karta graficzna) · historia CPU / RAM / dysku węzłów i aplikacji, progi z czasem trwania, wykrywanie OOM i pętli restartów · działa też tam, gdzie dostawca nie daje limitów RAM/CPU (mikr.us i inne LXC, OpenVZ, Docker bez roota): węzeł sam to wykrywa i pomija tylko te limity · powiadomienia do panelu, webhooka, Discorda, Slacka, Telegrama, ntfy, Gotify, Pushovera albo e-mailem — kanały wybierasz osobno dla każdej reguły · **gdy padnie sam panel**, powiadomi o tym bramka |
 | **Koszty i transfer** | transfer każdego węzła w okresie rozliczeniowym z prognozą i alertem przed limitem, terminy opłat z przypomnieniem i miesięczny koszt wszystkich serwerów |
+| **Godziny pracy** | aplikacja włącza się i wyłącza sama o wybranych porach, osobno dla dni tygodnia, np. serwer gry tylko po południu |
+| **Budowanie na innym węźle** | mocniejszy serwer buduje obraz z Dockerfile, a mały dostaje gotowy i tylko go uruchamia |
 | **Podział RAM-u** | opcjonalnie na węźle: Deployra obserwuje zużycie i bez restartów zabiera nadmiar limitu aplikacjom, które go nie używają, a dokłada tym, którym brakuje |
 | **Konta dla znajomych** | konto tylko z przypisanymi serwerami albo **konto na węzeł**: kolega ma ten sam kreator co Ty (obraz Dockera, compose, strona, Git, PHP/Python/Node i inny kod z plików, szablony, `docker run`) na wybranych węzłach; liczba aplikacji, RAM, CPU i dysk osobno: limit albo bez limitu. Strona dostaje subdomenę z domen, na które pozwolisz, albo własną domenę kolegi: Deployra pokazuje, jaki rekord DNS dodać, pilnuje go i sama włącza HTTPS. Strony idą przez reverse proxy, a bazy są tylko wewnętrzne, więc otwarte porty węzła zostają dla gier. Jego aplikacje widzą tylko siebie nawzajem, a administrator widzi wszystkie razem z właścicielem |
 | **Przenoszenie aplikacji** | jednym kliknięciem aplikacja z plikami, wolumenami i kontami SFTP jedzie na inny węzeł, domena przełącza się sama, nieudane przenosiny się wycofują; opcjonalnie automatycznie z węzła, któremu kończy się RAM |
@@ -53,11 +57,12 @@ Ruch publiczny idzie **jednym skokiem**: `nginx na bramce → wg0 → węzeł �
 | **Bank danych** | bazy MySQL/MariaDB, PostgreSQL i MongoDB w jednym miejscu: z pakietu hostingu, z aplikacji i zakładane jednym kliknięciem z losowym loginem. Podgląd tabel, edycja wierszy, jedna baza dla kilku aplikacji. Każde konto widzi tylko swoje, administrator wszystkie |
 | **Powiadomienia na telefon** | alerty jako zwykłe powiadomienia przeglądarki, także gdy panel jest zamknięty, bez dodatkowej aplikacji i konta |
 | **Udostępnianie plików** | wrzucasz plik i dostajesz link do pobrania na wybranej domenie: z hasłem, limitem pobrań i datą końca. Plik leży na wybranym węźle i sam znika |
-| **API** | `/api/v1` z tokenami, które robią tylko to, co zaznaczysz (podgląd, wdrażanie, start i stop, logi) i tylko na wybranych aplikacjach, z gotowym przykładem dla GitHub Actions |
-| **Kopie zapasowe** | stan panelu i **bazy danych aplikacji** (PostgreSQL, MySQL/MariaDB, MongoDB) według harmonogramu na S3/R2/MinIO, SFTP, FTP albo dysk — z retencją, pobieraniem, przywracaniem i **testem kopii bazy** w tymczasowym kontenerze |
+| **Projekty** | aplikacje, stacki i bazy jednej rzeczy w jednym miejscu, także z różnych węzłów: wspólne włączanie i zatrzymywanie, dostęp dla osoby do całego projektu i token API tylko do niego |
+| **API** | `/api/v1`: aplikacje, zmienne, wersje, godziny pracy, kopie, projekty, stacki i hosty proxy. Token robi tylko to, co zaznaczysz, i tylko na wybranych aplikacjach albo w jednym projekcie · [dokumentacja](docs/api.pl.md) także w panelu, z przykładami, i plik OpenAPI · gotowy przykład dla GitHub Actions · **metryki dla Prometheusa** i gotowy pulpit Grafany |
+| **Kopie zapasowe** | **cały panel w jednym zaszyfrowanym pliku**, z którego postawisz go od nowa na innym serwerze, dane aplikacji i stacków oraz **bazy danych aplikacji** (PostgreSQL, MySQL/MariaDB, MongoDB) według harmonogramu na S3/R2/MinIO, SFTP, FTP albo dysk — z retencją, pobieraniem, przywracaniem i **testem kopii**, który sprawdza, czy da się je odtworzyć |
 | **Porządek na dysku** | węzeł sam usuwa stary cache budowania i nieużywane obrazy, które da się pobrać ponownie; wolumeny, kontenery i poprzednia wersja aplikacji zostają. Konta znajomych mogą mieć limit dysku |
 | **Mapa** | graf całej infrastruktury: panel → bramki → węzły → kontenery LXC → aplikacje → domeny, ze stanem każdego elementu |
-| **Pluginy** | szablony aplikacji do kreatora (wbudowane: PostgreSQL, MariaDB, MySQL, Redis, MongoDB), paczki językowe, kod Pythona z własnymi stronami i obsługą zdarzeń |
+| **Pluginy** | szablony aplikacji do kreatora (wbudowane: PostgreSQL, MariaDB, MySQL, Redis, MongoDB), paczki językowe, kod Pythona z własnymi stronami, kartami, zadaniami cyklicznymi, webhookami i narzędziami dla AI |
 | **Aktualizacje** | panel sprawdza wydania, pokazuje baner „Dostępna aktualizacja” i na „Aktualizuj” podmienia w tle węzły, każdą bramkę i siebie (albo robi to sam, jeśli włączysz automat) · usługi węzłów (wejście, strony statyczne) odświeżają obrazy z tej samej tabeli |
 
 ## Szybki start
@@ -206,6 +211,9 @@ wersją czyta też listę tagów i szuka nowszych wersji o tym samym kształcie 
 Prywatne rejestry działają z danymi z **Ustawienia → Rejestry**. Aktualizacja to ponowne wdrożenie ze świeżym obrazem (w compose podmieniamy
 dokładny `image:`); aplikacje z Gita budują się z Dockerfile'a, więc ich nie sprawdzamy. `DEPLOYRA_IMAGE_CHECKS=off` wyłącza sprawdzanie.
 
+Tak samo działają **stacki compose**: strzałka na liście, pasek **Aktualizuj** na stronie stacka i osobny tryb dla każdego. Gdy po aktualizacji
+usługi nie wstaną, stack wraca do poprzednich obrazów.
+
 ## Podatności (CVE)
 
 Strona **Podatności** pokazuje znane dziury w tym, co działa na węzłach — np. PHP2Shell (CVE-2026-109618, CVE-2026-109619) w PHP 5.4–8.5.
@@ -327,8 +335,27 @@ W aplikacji karta **Kopie wolumenów**: harmonogram (cron), ile kopii trzymać, 
 Węzeł pakuje wolumeny, pliki strony i stack (jak przy przenoszeniu), panel szyfruje paczkę (AES-256-GCM w kawałkach, klucz z
 `secret.key` panelu — obcięcie albo zmiana pliku wychodzą przy odczycie) i wysyła do magazynu kopii (Ustawienia → Kopia: S3/R2,
 SFTP, FTP, dysk). **Przywróć** zatrzymuje aplikację, wgrywa dane i ją uruchamia. Bez `secret.key` kopii nie da się odczytać —
-trzymaj go osobno. Stan panelu można kopiować automatycznie co 6/12/24 h (Ustawienia → Kopia). Nieudane kopie, zadania cykliczne,
-wygasające certyfikaty i niedostępne bramki mają własne alerty.
+jest w pełnej kopii panelu (niżej). Nieudane kopie, zadania cykliczne, wygasające certyfikaty i niedostępne bramki mają własne alerty.
+
+Tę samą kartę ma każdy **stack compose** (zakładka **Kopie**).
+
+**Sprawdź kopię** wysyła ją na węzeł, rozpakowuje obok i sprawdza wszystkie pliki, a potem usuwa. Prawdziwych danych nie rusza. Można to
+włączyć raz w tygodniu; nieudana próba wysyła alert.
+
+Kopie nie zatkają małego serwera: pracują z niskim priorytetem procesora, po jednej naraz na węźle, a przed startem sprawdzają wolne miejsce
+i przerywają, gdy zaczyna go brakować. Aplikacja zatrzymana na czas kopii rusza zaraz po spakowaniu danych.
+
+## Pełna kopia panelu
+
+**Ustawienia → Kopia zapasowa → Pełna kopia panelu** robi jeden plik `.dpb` zaszyfrowany Twoim hasłem: konta, aplikacje, stacki, domeny,
+ustawienia, pluginy i `secret.key`. Nie ma w nim historii wykresów i dziennika.
+
+- Na nowym serwerze: na pierwszym ekranie wybierz **Mam pełną kopię panelu** i podaj kod z logów, plik i hasło.
+- Na działającym panelu: ta sama strona, **Przywracanie**. Obecny stan zapisuje się obok, w `before-restore-*.dpb`.
+- **Hasło automatycznych kopii** sprawia, że kopie wysyłane co 6/12/24 h na magazyn też są pełne i zaszyfrowane.
+
+Bez hasła pliku nie otworzy nikt, więc trzymaj je poza serwerem. Magazyn „dysk lokalny” ze ścieżką `./backups` leży w danych panelu; inną
+ścieżkę trzeba podłączyć do kontenera panelu jako wolumen.
 
 ## HTTP/3
 
@@ -386,6 +413,9 @@ z listy, a Deployra sama ustawia powiadomienia o zmianach: nowy commit w gałęz
   wersją z repozytorium, z wyjątkiem katalogu `data/`.
 - **Podgląd pull requestów**: każdy pull request dostaje osobną kopię aplikacji pod własnym adresem, odświeża się po zmianach i znika
   po zamknięciu. Pull requesty z forków są pomijane, bo uruchamiałyby cudzy kod.
+- **Budowanie na innym węźle**: budowanie z Dockerfile potrafi zająć cały mały serwer. W ustawieniach węzła (**Budowanie obrazów**)
+  albo pojedynczej aplikacji wybierasz mocniejszy serwer. On buduje, a obraz trafia do węzła z aplikacją. Oba węzły muszą mieć
+  wersję 6.0.0 i ten sam rodzaj procesora (amd64 albo arm64). Aplikacje znajomych z kontem na węzeł zawsze budują się u siebie.
 
 ## Usypianie aplikacji
 
@@ -393,6 +423,18 @@ Strona, której nikt nie odwiedza, zatrzymuje się i zwalnia pamięć. Pierwsze 
 aplikacja śpi, a gdy wstanie, strona sama się otwiera. W **Ustawieniach** wybierasz, czy śpią tylko wskazane aplikacje, wszystkie czy
 żadna, i po jakim czasie, a na karcie aplikacji ustawiasz to dla niej osobno. Boty, bazy, gry i strony statyczne nigdy nie śpią.
 Bramka musi mieć wersję 5.2.0 lub nowszą.
+
+## Godziny pracy
+
+Na stronie aplikacji, w karcie **Godziny pracy**, wybierasz dni i godziny, w których ma działać, np. serwer gry od 14:00 do 23:00.
+Poza nimi jest zatrzymana i nie zużywa pamięci. Gdy włączysz ją albo wyłączysz ręcznie, zostanie tak do najbliższej zmiany z planu.
+Godziny liczą się w Twojej strefie czasowej, a gdy aplikacja kilka razy nie da się przełączyć, przychodzi alert.
+
+## Projekty
+
+**Projekty** zbierają w jednym miejscu aplikacje, stacki compose i bazy, które należą do siebie, nawet z różnych węzłów. Jednym
+przyciskiem uruchomisz, zrestartujesz albo zatrzymasz wszystko. Możesz dać komuś dostęp do projektu: widzi wtedy wszystkie jego
+aplikacje, także dodane później. Stacki i bazy widzi tylko administracja. Usunięcie projektu nie usuwa tego, co w nim było.
 
 ## Wdrożenia bez przestojów
 
@@ -422,6 +464,8 @@ ostatni wynik i listę plików do pobrania albo **przywrócenia** do kontenera; 
 
 **Test kopii** wczytuje ostatni zrzut do tymczasowego kontenera z tego samego obrazu (bez sieci i bez wolumenów) i liczy tabele.
 Prawdziwa baza nie jest ruszana. Test można włączyć na stałe przy harmonogramie, a nieudany wysyła alert.
+
+Zrzuty, przywracanie i pobieranie plików idą strumieniem, więc duża baza nie zajmuje pamięci węzła ani panelu.
 
 ## Bank danych i przeglądarka baz
 
@@ -555,8 +599,12 @@ Kopiowanie danych wymaga węzła 5.2.0 lub nowszego.
 
 ## Stacki compose
 
-**Węzeł → Stacki** to zwykłe projekty docker-compose, bez domeny i kopii (te daje **Zamień na aplikację Deployry**). Strona stacka ma:
+**Węzeł → Stacki** to zwykłe projekty docker-compose, bez domeny (tę daje **Zamień na aplikację Deployry**). Strona stacka ma:
 
+- **Git**: stack może pochodzić z repozytorium. Deployra pokazuje wszystkie znalezione w nim pliki compose, a Ty wybierasz właściwy. Nowe commity
+  wdrażają się same (webhook albo sprawdzanie co 5 minut), a `.env` i dane zostają na węźle.
+- **Kopie**: plik, zmienne, katalog stacka i wolumeny, z harmonogramem, testem i przywracaniem.
+- **Aktualizacje**: strzałka przy nowszym obrazie, aktualizacja jednym kliknięciem albo automatyczna.
 - **Profile** (`profiles:` w pliku): przełącznik przy każdym. Usługa z wyłączonego profilu nie startuje, a jej kontener znika. Możesz ją też
   uruchomić raz, bez włączania profilu. Wybór zapisuje się w `.env` jako `COMPOSE_PROFILES`.
 - **Usługi**: aktualizacja, restart, zatrzymanie, logi i terminal dla każdej osobno. **Aktualizuj** pobiera obrazy i od razu podmienia kontenery.
@@ -568,7 +616,7 @@ Kopiowanie danych wymaga węzła 5.2.0 lub nowszego.
   nie wstaną po restarcie serwera, oraz to, co się zmieni.
 - **Logi** wszystkich usług razem, z filtrem i wyborem usług, a także kopia stacka i usuwanie razem z danymi.
 
-Potrzebny jest węzeł w wersji 5.3.2 lub nowszej. Na starszym działają: edycja, restart, zatrzymanie i logi.
+Potrzebny jest węzeł w wersji 5.3.2 lub nowszej, a do stacków z Gita i ich kopii 6.0.0. Na starszym działają: edycja, restart, zatrzymanie i logi.
 
 ## Przejęcie kontenerów spoza Deployry
 
@@ -611,12 +659,14 @@ kroku: [docs/tutorial.pl.md](docs/tutorial.pl.md).
 - szablony aplikacji do kreatora — wbudowany *Katalog aplikacji* ma Uptime Kumę, Vaultwardena, Giteę, n8n, Grafanę, File Browser
   i WordPressa z MariaDB, a sekrety `${RANDOM}` losują się na miejscu;
 - paczki językowe, także nowe języki;
-- kod Pythona: strony z pozycją w menu, obsługę zdarzeń (wdrożenie, awaria, monitor w dół, nowa wersja, każde powiadomienie…)
-  i własne ustawienia.
+- kod Pythona: strony z pozycją w menu, karty na pulpicie i stronie aplikacji, obsługę zdarzeń (wdrożenie, awaria, alert, kopia…),
+  pracę co kilka minut, adresy dla innych programów, narzędzia dla AI i ustawienia z gotowym formularzem.
 
 Wgrane pluginy startują wyłączone, a plugin z kodem może włączyć tylko ktoś z uprawnieniem do ryzykownych ustawień — kod pluginu
-działa z uprawnieniami panelu. Dokumentacja i przykład: [docs/plugins.pl.md](docs/plugins.pl.md),
-[examples/plugins/events-log](examples/plugins/events-log) (dziennik zdarzeń z webhookiem).
+działa z uprawnieniami panelu. Nowa wersja pluginu działa od razu po wgraniu, bez restartu panelu.
+
+Dokumentacja: [docs/plugins.pl.md](docs/plugins.pl.md). Przykłady: [notes](examples/plugins/notes) (notatki i przypomnienia, pokazuje
+wszystkie możliwości; do pobrania też z panelu) i [events-log](examples/plugins/events-log) (dziennik zdarzeń z webhookiem).
 
 ## Przesiadka z Portainera i NPM
 
@@ -625,6 +675,35 @@ działa z uprawnieniami panelu. Dokumentacja i przykład: [docs/plugins.pl.md](d
    z drugiego NPM-a) to teraz węzeł „dom”, i zaimportuj.
 3. Przestaw DNS domen na IP bramki (albo zaznacz rekordy DNS / Cloudflare Tunnel). Certyfikaty wystawią się po imporcie.
 4. Gdy wszystko działa — wyłącz NPM-y i Portainera. 🎉
+
+## Logowanie i poczta
+
+**Klucze dostępu (passkey)** dodajesz w **Moim koncie**. Zastępują hasło i kod. Działają tylko pod domeną panelu z HTTPS, na której je dodano.
+
+**Google, GitHub, Discord, OpenID Connect**: w **Ustawienia → Logowanie** wpisujesz identyfikator i sekret własnej aplikacji OAuth2, a u dostawcy
+adres powrotu, który pokazuje panel. Konto łączysz w **Moim koncie**. Przy liście dostępu możesz zaznaczyć, że tym samym kontem wchodzi się na
+stronę za logowaniem Deployra.
+
+**Poczta** (**Ustawienia → Poczta**) używa skrzynki, którą już masz; Deployra nie stawia serwera pocztowego. Po podłączeniu SMTP nowe konta
+aktywuje się linkiem z wiadomości, działa reset hasła, 2FA kodem z e-maila i ostrzeżenia o zmianach na koncie. IMAP jest opcjonalny: panel sprawdza
+nim, czy wiadomość nie wróciła jako niedostarczona.
+
+## API
+
+Token tworzysz w **Ustawienia → API**: zaznaczasz, co może, i wybierasz aplikacje albo projekt. W karcie **Dokumentacja API** jest
+lista wszystkich adresów z polami, przykładami i adresem Twojego panelu. To samo jest w [docs/api.pl.md](docs/api.pl.md), a opis dla
+programów (OpenAPI) pod `/api/v1/openapi.json`.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "https://panel.example.com/api/v1/apps/blog/deploy?wait=30"
+```
+
+Token nigdy nie może więcej niż jego właściciel. Token do wybranych aplikacji albo projektu nie widzi reszty.
+
+## Metryki dla Prometheusa i Grafany
+
+`GET /api/v1/metrics` podaje stan węzłów, aplikacji, monitorów, kopii i certyfikatów. Utwórz token z samą zgodą **metryki**
+(**Ustawienia → API**), wklej go do konfiguracji Prometheusa z zakładki **Prometheus + Grafana** i zaimportuj gotowy pulpit.
 
 ## Bezpieczeństwo
 
@@ -637,7 +716,7 @@ działa z uprawnieniami panelu. Dokumentacja i przykład: [docs/plugins.pl.md](d
   karta otwarta przed ponownym zalogowaniem sama pobiera nowy token CSRF. Strony panelu idą z `Cache-Control: no-store, private`,
   więc żaden CDN ani proxy nie zapamięta cudzej strony. Formularze z cudzymi danymi logowania są ukryte przed menedżerami haseł,
   więc przeglądarka nie podstawi ich jako Twojego loginu do panelu. Sekrety zaszyfrowane AES-GCM w bazie.
-- **2FA** (TOTP + 10 kodów zapasowych) w **Moim koncie**; administrator może wymagać 2FA od wszystkich (Ustawienia → Użytkownicy).
+- **2FA** (TOTP albo kod z e-maila, do tego 10 kodów zapasowych) i **klucze dostępu** w **Moim koncie**; administrator może wymagać 2FA od wszystkich (Ustawienia → Użytkownicy).
 - Limity logowania trwałe w bazie: 10 błędów na 15 min z adresu, rosnące opóźnienie dla konta (bez blokady, którą mógłby wywołać obcy);
   prawdziwy adres klienta także za bramką brzegową (adresy tunelowe bramek są zaufanymi pośrednikami).
 - **Pierwsza konfiguracja** (`/setup`) wymaga kodu z logów panelu — obcy nie założy administratora na świeżej instalacji ani po resecie.
@@ -647,7 +726,7 @@ działa z uprawnieniami panelu. Dokumentacja i przykład: [docs/plugins.pl.md](d
 - Uprawnienia ryzykowne (nadaje tylko konto z „uprawnieniami ryzykownymi”): terminal, surowy nginx, tunel, usuwanie, edycja kont,
   przeglądarka baz, **dostęp do hosta z kontenerów** (ścieżki systemowe, `docker.sock`, sieć hosta, `privileged`, `cap_add` — też
   w compose) i **WebSSH**. Konta administratora nie zmieni nikt bez pełnego dostępu; zmiana własnego hasła wymaga obecnego.
-- Tokeny API działają tylko dla `/mcp`, mają datę ważności i nie dają więcej niż konto; nowy token jest pokazywany raz.
+- Tokeny API mają zakres, datę ważności i nie dają więcej niż konto; nowy token jest pokazywany raz.
 - Ochrona przed SSRF: powiadomienia, monitory URL i zdalne bazy nie sięgną usług metadanych chmury (169.254.169.254 itd.).
 - Bramka ufa `X-Forwarded-Proto` tylko od zaufanych pośredników; podpis węzła sprzed restartu (nieznane nonce) jest odrzucany;
   blokada parowania liczona per adres IP; token gita nie trafia na linię poleceń.
@@ -656,8 +735,8 @@ działa z uprawnieniami panelu. Dokumentacja i przykład: [docs/plugins.pl.md](d
 
 Wszystko na `python:3.13-alpine`, jeden worker uvicorn, ciężkie biblioteki ładowane leniwie (np. asyncssh dopiero przy pierwszym koncie SFTP).
 Limity w plikach compose: panel 160 MB, backend 192 MB, Deployra-WG 128 MB, nginx 96 MB. Zmierzone (RSS) w środowisku
-deweloperskim na Windowsie (CPython 3.14, z narzutem DLL): panel ~87 MB, backend ~87 MB (bez SFTP; najwięcej waży docker-py),
-bramka ~72 MB. Na Linuksie/musl wychodzi zwykle mniej — sprawdź `docker stats` u siebie. Aktualizator to `sleep` w pętli
+deweloperskim na Windowsie (CPython 3.14, z narzutem DLL): panel ~87 MB, backend ~70 MB (bez SFTP; najwięcej waży docker-py),
+bramka ~72 MB. Bezczynny węzeł w 6.0.0 zużywa o ponad połowę mniej procesora niż w 5.3.2. Na Linuksie/musl wychodzi zwykle mniej — sprawdź `docker stats` u siebie. Aktualizator to `sleep` w pętli
 (~1 MB + kilka MB narzutu Dockera na kontener).
 
 ## Rozwój

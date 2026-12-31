@@ -25,9 +25,9 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 
 | Area | What you get |
 |---|---|
-| **Apps** | wizard: Docker image, **a pasted `docker run` command**, docker-compose, static site (ZIP + SFTP), Git repository (with or without a Dockerfile, a connected GitHub, Gitea, Forgejo or GitLab account, automatic deploys on changes and **pull request previews** under their own address) · domain, Cloudflare DNS record, Let's Encrypt and a test through the tunnel in one step · rollback · optional **zero downtime** · build-time variables, `.env` editor, shared variables · scheduled tasks (cron) inside the container · **internet through WireGuard**: a switch on the app page sends the container's outgoing traffic through your `wg0.conf` or the gateway's WireGuard server, and if the tunnel drops, the app goes offline instead of showing the node's IP (not for compose stacks) · **sleeping apps**: a site with no visitors stops and frees its RAM, and the first visit wakes it up · **quick settings**: attach a JSON/YAML/TOML/`.env` file from the container and change chosen values from the app page · **one SFTP address for all nodes**: the gateway gives one port, the login picks the node, so clients need no WireGuard (password logins) |
+| **Apps** | wizard: Docker image, **a pasted `docker run` command**, docker-compose, static site (ZIP + SFTP), Git repository (with or without a Dockerfile, a connected GitHub, Gitea, Forgejo or GitLab account, automatic deploys on changes and **pull request previews** under their own address) · domain, Cloudflare DNS record, Let's Encrypt and a test through the tunnel in one step · **history of 15 versions** with a one-click way back · optional **zero downtime** · build-time variables, `.env` editor, shared variables · scheduled tasks (cron) inside the container · **internet through WireGuard**: a switch on the app page sends the container's outgoing traffic through your `wg0.conf` or the gateway's WireGuard server, and if the tunnel drops, the app goes offline instead of showing the node's IP (not for compose stacks) · **sleeping apps**: a site with no visitors stops and frees its RAM, and the first visit wakes it up · **quick settings**: attach a JSON/YAML/TOML/`.env` file from the container and change chosen values from the app page · **one SFTP address for all nodes**: the gateway gives one port, the login picks the node, so clients need no WireGuard (password logins) |
 | **Hangar (app catalog)** | one-click databases and **game servers** (Minecraft, Terraria, Valheim, Factorio, Palworld, Satisfactory, Counter-Strike 2, 7 Days to Die, Necesse, Enshrouded), plus a search over a thousand projects from [selfh.st](https://selfh.st/apps/): the panel finds the install command in the project's repository and fills in the wizard with it |
-| **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks (profiles, actions on single services, version history and **going back to the working version**, combined logs, file upload next to `compose.yaml`: Dockerfile, sources, configs, ZIP) · file manager (whole folders too: upload and download as ZIP; also in a container that crashed: browse, edit and upload files, then start it again) · **turn a container or a stack into a Deployra app** (from Portainer too) without touching its volumes · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
+| **Docker** (instead of Portainer) | containers, live logs and stats, in-browser terminal, images, volumes, networks, compose stacks (**from a file or straight from a Git repository**, backups, automatic image updates, profiles, actions on single services, version history and **going back to the working version**, combined logs, file upload next to `compose.yaml`: Dockerfile, sources, configs, ZIP) · file manager (whole folders too: upload and download as ZIP; also in a container that crashed: browse, edit and upload files, then start it again) · **turn a container or a stack into a Deployra app** (from Portainer too) without touching its volumes · quick actions for databases and web servers (SQL dump, VACUUM, processes, `df -h`) |
 | **Proxmox** | a backend on the Proxmox host shows **every LXC container running Docker** — no agent inside each CT |
 | **Proxy** (instead of NPM) | proxy hosts, redirects, 404 hosts, your own 404 page for unknown domains (an HTML file served by the gateway), TCP/UDP streams, access lists, custom locations, raw `advanced` nginx with automatic rollback · HTTP/3 (QUIC) · **Deployra login** in front of any app · **step-by-step diagnostics** of a domain (DNS, certificate, route to the app, HTTPS from outside — each problem with a fix) and **self-healing HTTPS** (domains without a certificate get one automatically) · per-domain **country blocking**, **request limit** per address and **maintenance mode** with a “we'll be right back” page |
 | **Import from NPM** | from `database.sqlite` (including access list passwords) or through the API; map old targets to nodes; move certificates or reissue them |
@@ -40,11 +40,15 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Traffic & security** | top IP addresses with country and ISP (DB-IP Lite), suspicious addresses (floods, scanners, vulnerability probes), bans in nginx and the firewall (ipset), optional auto-ban with an allowlist · **security checkup**: databases open to the world, accounts without 2FA, missing backups, sites without HTTPS |
 | **Uptime** (à la Uptime Kuma) | monitors for apps, containers, nodes and URLs, 24 h / 7 d / 30 d uptime, notifications (panel, Discord, ntfy, Slack) · **public status page** of chosen services under its own link, no login |
 | **Panel** | FastAPI + Jinja2 + htmx + Alpine (no build step), **seven themes** (light, dark ones and “follow the system”) chosen per account, users and permissions, SQLite or MySQL/MariaDB with **moving a running panel to your own MySQL** · **quick search** (Ctrl+K) · bottom bar and home screen icon on phones |
+| **Sign-in** | password, **passkeys**: fingerprint, face, phone or USB key, **Google, GitHub, Discord or your own OpenID Connect server** (with your own app keys) · 2FA from an app or by e-mail · the same accounts can open sites behind Deployra login |
+| **Mail** | connect a mailbox you already have (SMTP, optionally IMAP): activation links for new accounts, password reset, 2FA codes and account warnings; over IMAP the panel notices messages that bounced |
 | **AI assistant** | a chat in the corner of the panel that can look things up and act through the same tools as the MCP server (never deletes) — Claude, ChatGPT, Gemini, OpenRouter, Mistral, Groq, DeepSeek, Grok, a local Ollama or any OpenAI-compatible API; hidden until you add a key (Settings → AI assistant) |
 | **Languages** | Polish and English — every user picks their own with a button in the top bar, and it is saved with the account; a new language is a single JSON file |
 | **Apps from files** | upload a ZIP (or use SFTP) and Deployra runs it: PHP + Apache, Python (script, Flask, FastAPI, Django), Node.js (script, Express, Next/Nuxt/Astro), Bun, Deno, Go, Rust, Ruby, Java (.jar), .NET, shell — dependencies installed automatically |
 | **Resources & alerts** | each node's hardware (machine, CPU, RAM, disks, GPU) · CPU / RAM / disk history per node and per app, thresholds with duration, OOM and restart-loop detection · works where the provider has no RAM/CPU limits too (mikr.us and other LXC, OpenVZ, rootless Docker): the node detects it and skips only those limits · notifications to the panel, webhook, Discord, Slack, Telegram, ntfy, Gotify, Pushover or email — you pick the channels per rule · **if the panel itself goes down**, the gateway tells you |
 | **Costs & traffic** | each node's traffic in its billing period with a forecast and an alert before the limit, payment dates with reminders and the monthly cost of all servers |
+| **Working hours** | an app starts and stops by itself at the hours you pick, separately for days of the week, e.g. a game server only in the afternoon |
+| **Building on another node** | a stronger server builds the image from a Dockerfile, and the small one receives it ready to run |
 | **RAM sharing** | optional per node: Deployra watches usage and, without restarts, takes unused limits back from some apps and gives more to those that run short |
 | **Accounts for friends** | an account with assigned servers only, or a **node account**: a friend uses the same wizard as you (Docker image, compose, static site, Git, PHP/Python/Node and other code from files, templates, `docker run`) on the nodes you choose; the number of apps, RAM, CPU and disk are each a limit or unlimited. Websites get a subdomain of a domain you allow or the friend's own domain: Deployra shows which DNS record to add, watches it and turns on HTTPS once it works. Sites go through the reverse proxy and databases stay internal, so the node's open ports are left for games. Their apps see only each other, and the administrator sees all of them with the owner's name |
 | **Moving apps** | one click moves an app with its files, volumes and SFTP accounts to another node; the domain switches over, a failed move rolls back; optional automatic moves off a node that runs out of RAM |
@@ -53,11 +57,12 @@ Public traffic takes **a single hop**: `nginx on the gateway → wg0 → node �
 | **Databases** | MySQL/MariaDB, PostgreSQL and MongoDB databases in one place: from your hosting plan, from apps and created in one click with a random login. Table viewer, row editing, one database for several apps. Each account sees only its own, the administrator sees all |
 | **Phone notifications** | alerts as regular browser notifications, also when the panel is closed, with no extra app or account |
 | **File sharing** | drop a file and get a download link on the domain you choose: with a password, a download limit and an end date. The file is stored on the node you pick and removed on its own |
-| **API** | `/api/v1` with tokens that can do only what you tick (view, deploy, start and stop, logs) and only for the apps you choose, with a ready GitHub Actions example |
-| **Backups** | panel state and **app databases** (PostgreSQL, MySQL/MariaDB, MongoDB) on a schedule to S3/R2/MinIO, SFTP, FTP or disk — with retention, download, restore and a **database backup test** in a temporary container |
+| **Projects** | apps, stacks and databases that belong together in one place, even from different nodes: start and stop them all, give a person access to the whole project, or create an API token just for it |
+| **API** | `/api/v1`: apps, variables, versions, working hours, backups, projects, stacks and proxy hosts. A token can do only what you tick and only for the apps or the project you choose · [documentation](docs/api.md), also in the panel, with examples, and an OpenAPI file · a ready GitHub Actions example · **metrics for Prometheus** and a ready Grafana dashboard |
+| **Backups** | **the whole panel in one encrypted file** you can use to rebuild it on another server, data of apps and stacks, and **app databases** (PostgreSQL, MySQL/MariaDB, MongoDB) on a schedule to S3/R2/MinIO, SFTP, FTP or disk — with retention, download, restore and a **backup test** that checks they can really be restored |
 | **Disk space** | the node removes old build cache and unused images that can be downloaded again; volumes, containers and the previous version of each app stay. Friends' accounts can have a disk limit |
 | **Map** | a graph of the whole infrastructure: panel → gateways → nodes → LXC containers → apps → domains, with the state of each element |
-| **Plugins** | app templates for the wizard (PostgreSQL, MariaDB, MySQL, Redis, MongoDB built in), language packs, Python code with its own pages and event handlers |
+| **Plugins** | app templates for the wizard (PostgreSQL, MariaDB, MySQL, Redis, MongoDB built in), language packs, Python code with its own pages, cards, scheduled work, webhooks and AI tools |
 | **Updates** | the panel checks for releases, shows an “Update available” banner and on “Update” replaces nodes, every gateway and itself in the background (or does it on its own if you enable auto-update) · node services (ingress, static sites) get their images refreshed from the same table |
 
 ## Quick start
@@ -211,6 +216,9 @@ against the pull limit. For a tag with an exact version it also reads the tag li
 redeploy with a fresh image (in compose the exact `image:` line is replaced); apps from Git are built from a Dockerfile, so they are not
 checked. `DEPLOYRA_IMAGE_CHECKS=off` turns checks off.
 
+**Compose stacks** work the same way: an arrow on the list, an **Update** bar on the stack page and a separate mode for each. If services don't
+come up after an update, the stack goes back to the previous images.
+
 ## Vulnerabilities (CVE)
 
 The **Vulnerabilities** page lists known holes in what runs on your nodes — e.g. PHP2Shell (CVE-2026-109618, CVE-2026-109619) in PHP 5.4–8.5.
@@ -330,9 +338,28 @@ a changed key aborts the connection. Opening a shell needs the **WebSSH** permis
 The **Volume backups** card in an app: schedule (cron), how many to keep, optionally stop the app during the backup. The node packs
 volumes, site files and the stack (as when moving), the panel encrypts the bundle (AES-256-GCM in chunks, key from the panel's
 `secret.key` — truncation or changes are detected when reading) and sends it to backup storage (Settings → Backup: S3/R2, SFTP, FTP,
-disk). **Restore** stops the app, loads the data and starts it. Without `secret.key` backups can't be read — keep it separately.
-Panel state can be backed up automatically every 6/12/24 h (Settings → Backup). Failed backups, scheduled tasks, expiring
-certificates and unreachable gateways have their own alerts.
+disk). **Restore** stops the app, loads the data and starts it. Without `secret.key` backups can't be read — it is part of the full panel
+backup (below). Failed backups, scheduled tasks, expiring certificates and unreachable gateways have their own alerts.
+
+Every **compose stack** has the same card (the **Backups** tab).
+
+**Test backup** sends it to the node, unpacks it on the side, checks every file and removes it. The real data is not touched. It can run once a
+week; a failed test sends an alert.
+
+Backups won't choke a small server: they run with low CPU priority, one at a time per node, check free space before starting and stop when it
+runs low. An app stopped for the backup starts again as soon as its data is packed.
+
+## Full panel backup
+
+**Settings → Backup → Full panel backup** makes one `.dpb` file encrypted with your password: accounts, apps, stacks, domains, settings, plugins
+and `secret.key`. Chart history and the audit log are not included.
+
+- On a new server: choose **I have a full panel backup** on the first screen and enter the code from the logs, the file and the password.
+- On a running panel: the same page, **Restore**. The current state is saved next to it as `before-restore-*.dpb`.
+- **Password for automatic backups** makes the copies sent to storage every 6/12/24 h full and encrypted too.
+
+Nobody can open the file without the password, so keep it off the server. Local storage with the path `./backups` is part of the panel data; any
+other path must be mounted into the panel container as a volume.
 
 ## HTTP/3
 
@@ -389,12 +416,27 @@ branch from a list, and Deployra sets up change notifications: a new commit on t
   uploaded by hand with the repository version, except for the `data/` directory.
 - **Pull request previews**: each pull request gets its own copy of the app under its own address, refreshed on changes and removed
   when closed. Pull requests from forks are skipped, because they would run someone else's code.
+- **Building on another node**: a Dockerfile build can take over a whole small server. In the node settings (**Building images**) or in a
+  single app you pick a stronger server. It builds the image and the node with the app receives it ready to run. Both nodes need version
+  6.0.0 and the same CPU type (amd64 or arm64). Apps of friends with a node account always build on their own node.
 
 ## Sleeping apps
 
 A site nobody visits stops and frees its memory. The first visit wakes it up: the visitor sees that the app is asleep, and the page
 opens on its own once it is up. In **Settings** you choose whether only selected apps sleep, all of them or none, and after how long;
 the app page has its own switch. Bots, databases, games and static sites never sleep. The gateway must be version 5.2.0 or newer.
+
+## Working hours
+
+In the **Working hours** card on the app page you pick the days and hours when the app should run, e.g. a game server from 14:00 to 23:00.
+Outside them it is stopped and uses no memory. If you start or stop it by hand, it stays that way until the next change in the plan.
+Hours follow your time zone, and you get an alert when the app cannot be switched several times in a row.
+
+## Projects
+
+**Projects** gather apps, compose stacks and databases that belong together, even from different nodes. One button starts, restarts or
+stops everything. You can give a person access to a project: they see all of its apps, including ones added later. Stacks and databases
+are visible to administrators only. Deleting a project does not delete what was in it.
 
 ## Zero-downtime deploys
 
@@ -424,6 +466,8 @@ stored files to download or **restore** into the container; a failed dump sends 
 
 A **backup test** loads the latest dump into a temporary container from the same image (no network, no volumes) and counts the tables.
 The real database is not touched. The test can run regularly for a schedule, and a failed one sends an alert.
+
+Dumps, restores and file downloads are streamed, so a large database does not fill the memory of the node or the panel.
 
 ## Databases and the database browser
 
@@ -560,8 +604,12 @@ node version 5.2.0 or newer.
 
 ## Compose stacks
 
-**Node → Stacks** are plain docker-compose projects, without a domain or backups (**Turn into a Deployra app** gives you those). A stack page has:
+**Node → Stacks** are plain docker-compose projects, without a domain (**Turn into a Deployra app** gives you one). A stack page has:
 
+- **Git**: a stack can come from a repository. Deployra lists every compose file it finds there and you pick the right one. New commits deploy
+  on their own (a webhook, or a check every 5 minutes), while `.env` and data stay on the node.
+- **Backups**: the file, variables, stack folder and volumes, with a schedule, a test and restoring.
+- **Updates**: an arrow when there is a newer image, a one-click update or an automatic one.
 - **Profiles** (`profiles:` in the file): a switch for each. A service in a switched-off profile doesn't start and its container is removed. You can
   also start it once without turning the profile on. The choice is saved in `.env` as `COMPOSE_PROFILES`.
 - **Services**: update, restart, stop, logs and terminal for each one. **Update** pulls the images and replaces the containers right away.
@@ -573,7 +621,7 @@ node version 5.2.0 or newer.
   internet, services that won't come back after a server restart, and what is going to change.
 - **Logs** of all services together, with a filter and a choice of services, plus copying a stack and removing it with its data.
 
-This needs a node in version 5.3.2 or newer. On an older one you can edit, restart, stop and read logs.
+This needs a node in version 5.3.2 or newer, and 6.0.0 for stacks from Git and their backups. On an older one you can edit, restart, stop and read logs.
 
 ## Adopting containers started outside Deployra
 
@@ -616,12 +664,14 @@ Step by step (Polish): [docs/tutorial.pl.md](docs/tutorial.pl.md).
 - app templates to the wizard — the built-in *App catalog* brings Uptime Kuma, Vaultwarden, Gitea, n8n, Grafana, File Browser
   and WordPress + MariaDB, with `${RANDOM}` secrets generated on the spot;
 - language packs, including new languages;
-- Python code: pages with menu entries, handlers for events (deployed, failed, monitor down, new version, every notification…)
-  and its own settings.
+- Python code: pages with menu entries, cards on the dashboard and the app page, handlers for events (deployed, failed, alert, backup…),
+  work every few minutes, addresses for other programs, AI tools and settings with a ready form.
 
 Uploaded plugins start disabled, and code plugins can only be enabled by users with the risky settings permission — plugin code runs
-with the panel's privileges. Reference and examples: [docs/plugins.md](docs/plugins.md), [examples/plugins/events-log](examples/plugins/events-log)
-(an event log with a webhook).
+with the panel's privileges. A new version of a plugin works right after the upload, without restarting the panel.
+
+Reference: [docs/plugins.md](docs/plugins.md). Examples: [notes](examples/plugins/notes) (notes and reminders, shows everything a plugin can do;
+also downloadable from the panel) and [events-log](examples/plugins/events-log) (an event log with a webhook).
 
 ## Moving off Portainer and NPM
 
@@ -630,6 +680,35 @@ with the panel's privileges. Reference and examples: [docs/plugins.md](docs/plug
    from the second NPM) is now the “home” node, and import.
 3. Point your domains' DNS at the gateway IP (or tick DNS records / Cloudflare Tunnel). Certificates are issued after the import.
 4. Once everything works — turn off the NPMs and Portainer. 🎉
+
+## Sign-in and mail
+
+Add **passkeys** in **My account**. They replace the password and the code. They only work on the panel domain with HTTPS where they were added.
+
+**Google, GitHub, Discord, OpenID Connect**: in **Settings → Sign-in** enter the client ID and secret of your own OAuth2 app, and give the provider
+the callback address shown by the panel. Link your account in **My account**. In an access list you can allow the same account to open a site
+behind Deployra login.
+
+**Mail** (**Settings → Mail**) uses a mailbox you already have; Deployra does not run a mail server. With SMTP connected, new accounts are activated
+with a link, and password reset, 2FA codes by e-mail and warnings about account changes work. IMAP is optional: the panel uses it to notice
+messages that came back undelivered.
+
+## API
+
+Create a token in **Settings → API**: tick what it can do and choose apps or a project. The **API documentation** card there lists every
+address with its fields, examples and the address of your panel. The same text is in [docs/api.md](docs/api.md), and the description for
+programs (OpenAPI) is at `/api/v1/openapi.json`.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "https://panel.example.com/api/v1/apps/blog/deploy?wait=30"
+```
+
+A token can never do more than its owner. A token for chosen apps or a project does not see the rest.
+
+## Metrics for Prometheus and Grafana
+
+`GET /api/v1/metrics` reports nodes, apps, monitors, backups and certificates. Create a token with only the **metrics** scope (**Settings → API**),
+paste it into the Prometheus configuration from the **Prometheus + Grafana** tab and import the ready dashboard.
 
 ## Security
 
@@ -642,7 +721,7 @@ with the panel's privileges. Reference and examples: [docs/plugins.md](docs/plug
   signing in again picks up the new CSRF token by itself. Panel pages are sent with `Cache-Control: no-store, private` so no CDN or
   proxy can keep someone's page. Forms with other people's or third-party credentials are hidden from password managers, so the
   browser never offers them as your panel login. Secrets are AES-GCM encrypted in the database.
-- **2FA** (TOTP + 10 backup codes) in **My account**; the administrator can require 2FA from everyone (Settings → Users).
+- **2FA** (TOTP or a code by e-mail, plus 10 backup codes) and **passkeys** in **My account**; the administrator can require 2FA from everyone (Settings → Users).
 - Persistent sign-in limits: 10 failures per 15 min per address, a growing delay per account (no lockout a stranger could trigger);
   the real client address also behind the edge gateway (gateway tunnel addresses are trusted proxies).
 - **First setup** (`/setup`) needs a code from the panel logs — nobody can create the administrator on a fresh install or after a reset.
@@ -652,7 +731,7 @@ with the panel's privileges. Reference and examples: [docs/plugins.md](docs/plug
 - Risky permissions (granted only by an account with “risky permissions”): terminal, raw nginx, tunnel, deletion, editing accounts,
   the database browser, **host access from containers** (system paths, `docker.sock`, host network, `privileged`, `cap_add` — compose
   too) and **WebSSH**. Nobody without full access can change an administrator account; changing your own password needs the current one.
-- API tokens work only for `/mcp`, expire and never grant more than the account; a new token is shown once.
+- API tokens have a scope, expire and never grant more than the account; a new token is shown once.
 - SSRF protection: notifications, URL monitors and remote databases can't reach cloud metadata services (169.254.169.254 etc.).
 - The gateway trusts `X-Forwarded-Proto` only from trusted proxies; node signatures from before a restart (unknown nonces) are refused;
   the pairing lockout is per IP; the git token never appears on a command line.
@@ -661,7 +740,8 @@ with the panel's privileges. Reference and examples: [docs/plugins.md](docs/plug
 
 Everything runs on `python:3.13-alpine` with a single uvicorn worker; heavy libraries load lazily (e.g. asyncssh only with the first SFTP account).
 Compose limits: panel 160 MB, backend 192 MB, Deployra-WG 128 MB, nginx 96 MB. Measured RSS in the Windows dev environment
-(CPython 3.14, with DLL overhead): panel ~87 MB, backend ~87 MB (without SFTP; docker-py weighs the most), gateway ~72 MB.
+(CPython 3.14, with DLL overhead): panel ~87 MB, backend ~70 MB (without SFTP; docker-py weighs the most), gateway ~72 MB.
+An idle node in 6.0.0 uses less than half the CPU of 5.3.2.
 Linux/musl usually comes in lower — check `docker stats` on your box. The updater is a `sleep` loop (~1 MB + a few MB of Docker overhead per container).
 
 ## Development
