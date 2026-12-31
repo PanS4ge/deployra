@@ -199,7 +199,8 @@
       "listen_none": "⚠ After start the app is not listening on port {port} yet — if the site doesn't respond, check the container port and logs.",
       "listen_moved": "⚠ Container port {port} is wrong — the app listens on: {ports}. Switching to {real} and saving it in the settings.",
       "image_kept": "Keeping the image the container already ran on: {image}",
-      "copy_ready": "✔ Copy ready (stopped)"
+      "copy_ready": "✔ Copy ready (stopped)",
+      "build_reused": "Image {image} is still on the server, so there is no need to build it"
     },
     "bad_code": "wrong pairing code",
     "bad_key": "invalid key",
@@ -244,7 +245,8 @@
       "no_folder": "the repository has no folder {folder}",
       "empty_repo": "the repository is empty",
       "timeout": "the Git server did not answer in time",
-      "unreachable": "Could not read the repository ({error}). Check the address, and for a private one also the token or key."
+      "unreachable": "Could not read the repository ({error}). Check the address, and for a private one also the token or key.",
+      "commit_gone": "Commit {commit} is no longer in the repository. A forced push may have removed it"
     },
     "job": {
       "adopt": "Adopting a container as {name}",
@@ -261,7 +263,9 @@
       "handover_abort": "Aborting the deploy of {name}",
       "inplace": "In-place update of {name}",
       "hostnet": "Gateway on the host network",
-      "reattach": "Reconnecting {name} to the network"
+      "reattach": "Reconnecting {name} to the network",
+      "verify": "Restore test of a backup",
+      "image": "Building the image for {name}"
     },
     "join_rejected": "the gateway rejected the join ({code}): {error}",
     "log": {
@@ -349,7 +353,8 @@
       "wrong_app": "The bundle belongs to another app ({slug})",
       "unlisted": "Volume {name} isn't saved in the app settings, so the copy won't get it. To copy it, add it in the app's edit page and deploy again",
       "volume_left": "Skipping volume {name}: it isn't described in the compose file",
-      "volume_taken": "Volume {name} already exists. Choose a different name for the copy"
+      "volume_taken": "Volume {name} already exists. Choose a different name for the copy",
+      "damaged": "The backup cannot be restored, it is damaged: {error}"
     },
     "unknown_action": "unknown action: {action}",
     "unpack_failed": "couldn't unpack the archive: {error}",
@@ -521,6 +526,20 @@
       "missing": "This file is no longer on the node",
       "no_space": "Not enough disk space on the node: {free} available, the file is {need}",
       "too_big": "The file is too big, this node accepts at most {limit}"
+    },
+    "stackgit": {
+      "submodule": "  ⚠ {name} is a Git submodule, its files are not downloaded",
+      "bad_link": "  ⚠ skipping the link {name}: it leads outside the repository",
+      "files": "Files from the repository: {count}, changed: {changed}",
+      "no_file": "This commit has no file {path}. Choose another compose file in the stack settings",
+      "too_big": "The file {path} is too big for a compose file",
+      "exists": "The stack {name} already exists here and does not come from Git. Choose another name or remove that one first",
+      "host_access": "This commit wants access to the server, which the stack is not allowed to have: {problems}"
+    },
+    "image": {
+      "packed": "Image ready to send ({size})",
+      "loaded": "Image {image} loaded",
+      "not_loaded": "The package did not contain image {image}"
     }
   },
   "srv": {

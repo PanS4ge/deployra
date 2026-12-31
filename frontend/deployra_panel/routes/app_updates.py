@@ -13,7 +13,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import app_updates, deploy
+from ..services import app_updates, deploy, stack_rows, stack_updates
 from ..web import redirect, refresh, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -51,11 +51,14 @@ def page(request: Request, job: str = "", panel: Panel = Depends(get_panel), use
         rows.append({"app": app, "image": image, "found": [] if ignored else items, "ignored": items if ignored else [],
                      "policy": app.get("update_policy") or "",
                      "lines": [(app_updates.short(i), "" if i["image"] == image else i["image"]) for i in items]})  # fmt: skip
+    nodes = {n["id"]: n["name"] for n in panel.db.all("nodes")}
+    stacks = [{"name": row["name"], "node": nodes.get(row["node_id"], ""), "url": stack_rows.page(row), "lines": found["lines"]}
+              for row in panel.db.fetchall("SELECT * FROM stacks WHERE items IS NOT NULL ORDER BY name") if (found := stack_updates.notice(panel, row))]  # fmt: skip
     actionable = sum(1 for r in rows if r["found"])
     return render(
         request, "settings/app_updates.html", title=t("settings.tab_app_updates"), tab="app_updates", config=config, rows=rows,
         status=app_updates.status(panel), running=app_updates.running(panel), job=panel.jobs.get(job) if job else None,
-        intervals=app_updates.INTERVALS, actionable=actionable,
+        intervals=app_updates.INTERVALS, actionable=actionable, stacks=stacks,
     )  # fmt: skip
 
 

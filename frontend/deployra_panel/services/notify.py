@@ -50,9 +50,9 @@ KINDS: dict[str, dict[str, Any]] = {
     "gotify": {"icon": "broadcast", "fields": (Field("url", "url", placeholder="https://gotify.example.com"), Field("token", "secret"))},
     "pushover": {"icon": "phone-vibrate", "fields": (Field("user"), Field("token", "secret"))},
     "email": {"icon": "envelope", "fields": (
-        Field("host", placeholder="smtp.example.com"), Field("port", "number", placeholder="587"),
-        Field("security", "select", options=("starttls", "ssl", "none")), Field("username", required=False),
-        Field("password", "secret", False), Field("sender", placeholder="deployra@example.com"), Field("to", placeholder="admin@example.com"),
+        Field("to", placeholder="admin@example.com"), Field("host", required=False, placeholder="smtp.example.com"), Field("port", "number", False, placeholder="587"),
+        Field("security", "select", False, options=("starttls", "ssl", "none")), Field("username", required=False),
+        Field("password", "secret", False), Field("sender", required=False, placeholder="deployra@example.com"),
     )},
 }  # fmt: skip
 
@@ -107,6 +107,8 @@ def validate(kind: str, values: dict[str, str], previous: dict[str, str] | None 
         if spec.kind == "select" and value and value not in spec.options:
             raise ValueError(t("notify.bad_choice"))
         config[spec.name] = value
+    if kind == "email" and config["host"] and not config["sender"]:  # bez serwera kanał korzysta ze skrzynki panelu
+        raise ValueError(t("notify.field_required", field=t("notify.field.sender")))
     return config
 
 
@@ -235,8 +237,14 @@ async def send_to_channel(panel: Any, channel_id: int, message: Message) -> str 
     if not row:
         return t("notify.not_found")
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            await send(row["kind"], channel_config(panel, row), message, client)
+        config = channel_config(panel, row)
+        if row["kind"] == "email" and not config.get("host"):
+            from . import mailer
+
+            await mailer.send_alert(panel, config["to"], f"[Deployra] {message.title}", message.text)
+        else:
+            async with httpx.AsyncClient(timeout=15) as client:
+                await send(row["kind"], config, message, client)
         error = None
     except Exception as exc:  # noqa: BLE001 — każdy błąd kanału trafia tylko do podglądu i logu
         error = f"{type(exc).__name__}: {exc}"[:300]

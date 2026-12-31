@@ -215,13 +215,13 @@ def _widen(src: Database, dst: Database, table: str) -> None:
         dst.execute(f"ALTER TABLE `{table}` MODIFY COLUMN `{name}` {bigger}{rest}")
 
 
-def copy(src: Database, dst: Database) -> dict[str, int]:
-    """Kopiuje wszystkie tabele panelu do świeżo zmigrowanej bazy; zwraca liczbę wierszy każdej tabeli."""
+def copy(src: Database, dst: Database, skip: set[str] = frozenset()) -> dict[str, int]:
+    """Kopiuje tabele panelu (bez `skip`) do zmigrowanej bazy; zwraca liczbę wierszy każdej tabeli."""
     if dst.dialect == "mysql":
         dst.execute("SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_AUTO_VALUE_ON_ZERO')")
     mark = "%s" if dst.dialect == "mysql" else "?"
     done: dict[str, int] = {}
-    for table in sorted((_ours(src) & _ours(dst)) - {"schema_version"}):
+    for table in sorted((_ours(src) & _ours(dst)) - {"schema_version"} - skip):
         columns = [c for c in _columns(src, table) if c in set(_columns(dst, table))]
         _widen(src, dst, table)
         dst.execute(f"DELETE FROM `{table}`")  # migracje mogły wstawić wiersze startowe

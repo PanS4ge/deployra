@@ -1,0 +1,11 @@
+<div class="card-body list-rows">
+  {% for n in notes %}
+  <div class="row between" style="gap: 12px; align-items: flex-start; flex-wrap: nowrap">
+    <div style="flex: 1; min-width: 0">
+      <div style="white-space: pre-wrap; overflow-wrap: anywhere">{{ n.text }}</div>
+      <div class="small muted">{% if n.due %}<i class="bi bi-alarm"></i> {{ n.due }}{% if n.left is defined and n.left < 0 %} <span class="badge err">{{ t("plugin.notes.late") }}</span>{% endif %} · {% endif %}{% if n.app_id %}<a href="/apps/{{ n.app_id }}">{{ n.app }}</a> · {% endif %}{{ n.author }}, {{ n.at | ago }}</div>
+    </div>
+    <button class="btn sm ghost icon" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}" hx-post="/plugins/notes/{{ n.id }}/delete" hx-swap="none" hx-confirm="{{ t('plugin.notes.delete_confirm') }}" data-danger><i class="bi bi-trash"></i></button>
+  </div>
+  {% else %}<div class="muted small">{{ t("plugin.notes.empty") }}</div>{% endfor %}
+</div>

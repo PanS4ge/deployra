@@ -8,6 +8,7 @@ import json
 import re
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +47,14 @@ class FakeNode:
         if method == "GET":
             return FakeResponse(content=self.dump, headers={"content-disposition": 'attachment; filename="pg_app.sql.gz"'})
         return FakeResponse(content=b"{}", payload={"exit_code": self.restore_code, "output": "ok"})
+
+    async def download(self, path, file_path, timeout=None):
+        response = await self.request("GET", path)
+        Path(file_path).write_bytes(response.content)
+        return response.headers
+
+    async def upload_file(self, path, file_path, timeout=None):
+        return (await self.request("POST", path, content=Path(file_path).read_bytes())).json()
 
 
 def add_node(panel, name="node-a"):
@@ -199,6 +208,24 @@ async def test_run_stores_dump_and_records_success(panel, monkeypatch, tmp_path)
     stored = tmp_path / "magazyn" / "db" / "node-a" / "app-db" / row["last_filename"]
     assert stored.read_bytes() == b"zrzut-gzip"
     assert ("GET", "/api/containers/app-db/action/quick/dump_sql?ep=local", None) in fake.calls
+
+
+@pytest.mark.anyio
+async def test_newer_node_gets_the_dump_as_a_file(panel, monkeypatch, tmp_path):
+    """Od 6.0.0 zrzut idzie strumieniem z dysku; w drodze nic po sobie nie zostawia."""
+    use_local_storage(panel, tmp_path)
+    node_id = add_node(panel)
+    panel.db.update("nodes", node_id, info={"version": "6.0.0"})
+    sid = db_backups.create(panel, node_id, "app-db", "0 3 * * *", 5)
+    name = db_backups.dump_file_name(sid, "20261018-030000", "dump_sql")
+    backup_storage.get_driver(panel).put(f"db/node-a/app-db/{name}", b"GZ-DUMP")
+    fake = FakeNode()
+    monkeypatch.setattr(panel, "node_client", lambda node: fake)
+    await db_backups.restore(panel, sid, name)
+    await db_backups.check(panel, sid, name)
+    assert [call for call in fake.calls if call[0] == "POST"] == [
+        ("POST", "/api/containers/app-db/restore?ep=local&test=0", b"GZ-DUMP"), ("POST", "/api/containers/app-db/restore?ep=local&test=1", b"GZ-DUMP")]  # fmt: skip
+    assert not list((panel.config.data_dir / "uploads").iterdir())
 
 
 @pytest.mark.anyio
@@ -419,3 +446,13 @@ def test_schedule_routes(admin, panel, tmp_path, monkeypatch):
 
     assert admin.post(f"/settings/backup/db/{sid}/delete").status_code == 204
     assert db_backups.schedules(panel) == []
+
+
+def test_default_folder_is_in_panel_data(admin):
+    """Katalog roboczy kontenera znika przy aktualizacji panelu, więc domyślne kopie leżą obok bazy panelu."""
+    panel = admin.app.state.panel
+    data = panel.config.data_dir
+    assert backup_storage.get_driver(panel, {}).path == data / "backups"
+    assert backup_storage.get_driver(panel, {"target": "local", "local_path": "./inne/kopie"}).path == data / "inne/kopie"
+    absolute = (data.parent / "nas").resolve()
+    assert backup_storage.get_driver(panel, {"target": "local", "local_path": str(absolute)}).path == absolute

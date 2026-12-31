@@ -19,7 +19,7 @@ from deployra_common.server import receive_verified_upload
 from ..context import Context, get_ctx
 from deployra_common.runtimes import KEEP_DIRS
 
-from ..services import adopt, apps, compose, git_build, inplace, sftp_users, stack_uploads, stackify, stacks as stack_svc, static_sites, transfer, vpn
+from ..services import adopt, apps, compose, git_build, image_transfer, inplace, sftp_users, stack_uploads, stack_git, stackify, stacks as stack_svc, static_sites, transfer, vpn
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -116,6 +116,7 @@ async def remove_stack(name: str, volumes: bool = False, ep: str = "local", ctx:
         if volumes:
             compose.remove_volumes(ctx.docker_for(ep), job, name)
         stack_svc.forget(root, name)
+        stack_git.forget(ctx.config, ep, name)
 
     return job_response(ctx.jobs.start("stack", tr("node.job.stack_remove", name=name), work))
 
@@ -331,6 +332,25 @@ async def power(slug: str, body: PowerRequest, ctx: Context = Depends(get_ctx)) 
     return job_response(ctx.jobs.start("power", title, lambda job: transfer.set_running(ctx, job, slug, body.kind, body.running)))
 
 
+@router.post("/apps/{slug}/image")
+async def build_image(slug: str, spec: AppSpec, ctx: Context = Depends(get_ctx)) -> dict:
+    """Buduje obraz dla aplikacji z innego węzła i zostawia go w paczce do pobrania."""
+    if check_slug(slug) != spec.slug:
+        raise HTTPException(400, tr("node.transfer.bad_id"))
+    return job_response(ctx.jobs.start("deploy", tr("node.job.image", name=slug), lambda job: image_transfer.build(ctx, job, spec)))
+
+
+@router.get("/apps/{slug}/image/{version}")
+def has_image(slug: str, version: str, ep: str = "local", ctx: Context = Depends(get_ctx)) -> dict:
+    """Czy ta wersja jest już na miejscu: wtedy powrót do niej nie wymaga budowania ani przesyłania."""
+    return {"present": apps.built(ctx.docker_for(ep), f"deployra/{check_slug(slug)}:{version[:12]}")}
+
+
+@router.delete("/apps/{slug}/image")
+def forget_image(slug: str, ctx: Context = Depends(get_ctx)) -> dict:
+    return {"removed": image_transfer.forget(ctx, check_slug(slug))}
+
+
 @router.get("/transfers/{transfer_id}")
 def download_transfer(transfer_id: str, ctx: Context = Depends(get_ctx)) -> FileResponse:
     path = transfer.bundle_path(ctx.config, transfer_id)
@@ -350,6 +370,10 @@ async def upload_transfer(request: Request, ctx: Context = Depends(get_ctx)) -> 
     transfer_id = transfer.new_id()
     path = transfer.bundle_path(ctx.config, transfer_id)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        transfer.need_room(ctx.config, int(request.headers.get("content-length") or 0))
+    except JobFailed as exc:
+        raise HTTPException(507, str(exc)) from exc
     try:
         size = await receive_verified_upload(request, str(path), ctx.config.max_transfer_mb * 1024 * 1024)
     except BaseException:

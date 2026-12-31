@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import datetime, timezone
+import secrets
+import time
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
@@ -21,7 +22,7 @@ from ..i18n import catalog, t
 from ..deps import current_user, require
 from ..permissions import GROUPS, LABELS, RISKY, Permission, encode, grantable, has, parse
 from ..security import SESSION_COOKIE
-from ..services import access, bank, cloudflared, db_backups, db_move, dns, guest, sleep
+from ..services import access, account_mail, account_security, bank, cloudflared, db_backups, db_move, dns, guest, mailer, projects, sleep
 from ..services.persistent_jobs import ARCHIVE_CHOICES
 from ..web import redirect, render, toast
 
@@ -152,7 +153,7 @@ def users_page(request: Request, panel: Panel = Depends(get_panel), user: dict =
         rows = [r for r in rows if r["id"] == user["id"]]
     zones, hidden = guest.known_domains(panel), panel.db.setting("hidden_domains") or []
     return render(request, "settings/users.html", title=t("nav.users"), tab="users", users=rows, labels=LABELS, risky=RISKY,
-                  parse=parse, grantable=grantable, groups=GROUPS, zones=zones, hidden=[d for d in zones if d in hidden],
+                  parse=parse, grantable=grantable, groups=GROUPS, zones=zones, hidden=[d for d in zones if d in hidden], invites=mailer.activation_on(panel),
                   nodes=panel.db.fetchall("SELECT id, name, info FROM nodes WHERE status = 'paired' ORDER BY name"))  # fmt: skip
 
 
@@ -196,7 +197,8 @@ async def save_user(request: Request, panel: Panel = Depends(get_panel), user: d
     clash = panel.db.fetchone("SELECT id FROM users WHERE email = ?", [email])
     if clash and (not target or clash["id"] != target["id"]):
         return toast(t("msg.user_exists"), "err", status=400)
-    if not target and len(password) < 8:
+    invite = not target and mailer.activation_on(panel)  # nowe konto zaczyna działać po kliknięciu linku z maila
+    if not target and not password and not invite:
         return toast(t("msg.password_short"), "err", status=400)
     if password and len(password) < 8:
         return toast(t("msg.password_short"), "err", status=400)
@@ -236,16 +238,76 @@ async def save_user(request: Request, panel: Panel = Depends(get_panel), user: d
         values["password_hash"] = await run_in_threadpool(hash_password, password)
     if not target or target["id"] != user["id"]:
         values["must_change_password"] = int(bool(form.get("must_change_password")))
+    moved, note, level = bool(target and email != target["email"]), t("msg.user_saved"), "ok"
+    if moved and target["id"] == user["id"] and mailer.configured(panel):  # nowy adres działa dopiero po potwierdzeniu, że to nasza skrzynka
+        values["email"], moved = target["email"], False
+        try:
+            await account_mail.send_email_change(panel, target, email)
+            note = t("mail.change_sent", email=email)
+        except mailer.MailError as exc:
+            note, level = t("mail.change_failed", error=exc), "err"
+    elif moved:
+        values["email_self"] = int(target["id"] == user["id"] and not has(user, Permission.ALLOW_MODIFYING_USERS))
+    if invite:
+        values["activation"] = "pending"
+        if not password:  # hasło ustawi właściciel konta na stronie z linku
+            values.update(password_hash=await run_in_threadpool(hash_password, secrets.token_urlsafe(32)), must_change_password=1)
     if target:
         panel.db.update("users", target["id"], **values)
+        if moved and target.get("activation"):  # literówka w adresie zaproszenia
+            note, level = await _invite(panel, target["id"])
+        elif moved:
+            from .signin import email_changed
+
+            await email_changed(panel, target, email)
+        if password:
+            account_mail.notice(panel, {**target, "email": values["email"]}, "password")
         forced = values.get("must_change_password") and not target.get("must_change_password")
         if (password or forced) and target["id"] != user["id"]:
             panel.sessions.destroy_for_user(target["id"])  # zmiana hasła (albo jej wymuszenie) wylogowuje sesje tego konta
         elif password:  # własne hasło: zostaje tylko ta sesja
             panel.sessions.destroy_others(target["id"], user.get("sid"))
     else:
-        panel.db.insert("users", undeletable=0, created_at=now(), **values)
-    return redirect(request, "/settings/users", t("msg.user_saved"))
+        new_id = panel.db.insert("users", undeletable=0, created_at=now(), **values)
+        if invite:
+            note, level = await _invite(panel, new_id)
+    return redirect(request, "/settings/users", note, level)
+
+
+async def _invite(panel: Panel, user_id: int) -> tuple[str, str]:
+    """Link aktywacyjny na adres konta → (komunikat, poziom)."""
+    target = panel.db.get("users", user_id)
+    try:
+        await account_mail.send_activation(panel, target)
+    except mailer.MailError as exc:
+        return t("mail.invite_failed", error=exc), "err"
+    return t("mail.invited", email=target["email"]), "ok"
+
+
+def _waiting(panel: Panel, user: dict, user_id: int) -> dict:
+    target = panel.db.get("users", user_id)
+    if not target or not target.get("activation"):
+        raise HTTPException(404, t("msg.no_user"))
+    if _outranks(panel, user, target):
+        raise HTTPException(403, t("msg.no_perm_edit_stronger"))
+    return target
+
+
+@router.post("/settings/users/{user_id}/activation/resend")
+async def resend_activation(request: Request, user_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_MODIFYING_USERS))):
+    target = _waiting(panel, user, user_id)
+    if account_mail.too_soon(panel, target["id"], "activate", account_mail.CODE_GAP):
+        return toast(t("mail.code_wait", seconds=account_mail.CODE_GAP), "warn")
+    return redirect(request, "/settings/users", *await _invite(panel, target["id"]))
+
+
+@router.post("/settings/users/{user_id}/activation/skip")
+def skip_activation(request: Request, user_id: int, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_MODIFYING_USERS))):
+    """Mail nie dochodzi: administrator aktywuje konto sam. Bez hasła od administratora trzeba je najpierw ustawić w edycji konta."""
+    target = _waiting(panel, user, user_id)
+    panel.db.update("users", target["id"], activation=None)
+    account_mail.forget(panel, target["id"], "activate")
+    return redirect(request, "/settings/users", t("mail.activated_by_hand", email=target["email"]))
 
 
 @router.post("/settings/users/domains")
@@ -265,15 +327,17 @@ def reset_user_2fa(request: Request, user_id: int, panel: Panel = Depends(get_pa
     target = panel.db.get("users", user_id)
     if not target:
         raise HTTPException(404, t("msg.no_user"))
-    panel.db.update("users", user_id, totp_secret=None, totp_step=None, backup_codes=None)
+    panel.db.update("users", user_id, totp_secret=None, totp_step=None, backup_codes=None, email_2fa=0)
     panel.sessions.destroy_for_user(user_id)
+    account_mail.notice(panel, target, "twofa_off")
+    account_mail.run(panel, account_mail.account_alert(panel, "account_2fa_off", target, t("alerts.text.account_2fa_off", by=user["email"])))
     return redirect(request, "/settings/users", t("account.2fa_reset", email=target["email"]))
 
 
 @router.post("/settings/users/require-2fa")
 def require_2fa(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
     value = not bool(panel.db.setting("require_2fa"))
-    if value and not user.get("totp_secret"):
+    if value and not account_security.has_2fa(user):
         return toast(t("account.enable_yours_first"), "err", status=400)
     panel.db.set_setting("require_2fa", value)
     return redirect(request, "/settings/users", t("account.require_on") if value else t("account.require_off"))
@@ -294,7 +358,7 @@ def delete_user(request: Request, user_id: int, panel: Panel = Depends(get_panel
     with panel.db.transaction():
         panel.db.execute("UPDATE apps SET owner_id = NULL WHERE owner_id = ?", [target["id"]])  # serwery zostają, przejmuje je administrator
         bank.forget_user(panel, target["id"])
-        for table in ("api_tokens", "grants", "forward_sessions", "push_subscriptions"):  # MySQL potrafi nadać ten sam numer następnemu kontu
+        for table in ("api_tokens", "grants", "project_members", "forward_sessions", "push_subscriptions", "passkeys", "sso_identities", "email_codes"):  # MySQL potrafi nadać ten sam numer następnemu kontu
             panel.db.execute(f"DELETE FROM {table} WHERE user_id = ?", [target["id"]])
         panel.db.delete("users", target["id"])
     return redirect(request, "/settings/users", t("msg.user_deleted", email=target["email"]))
@@ -340,6 +404,8 @@ async def update_user_server(request: Request, user_id: int, grant_id: int, pane
     row = panel.db.fetchone("SELECT * FROM grants WHERE id = ? AND user_id = ?", [grant_id, user_id])
     if not row:
         raise HTTPException(404, t("servers.not_found"))
+    if row.get("project_id"):
+        return toast(t("projects.grant_from_project"), "err", status=400)
     form = await request.form()
     perms = access.clean_perms("".join(p for p in access.ALL if form.get(f"perm_{p}")), row["kind"])
     access.check_grantable(user, "".join(p for p in perms if p not in (row["perms"] or "")))
@@ -350,21 +416,29 @@ async def update_user_server(request: Request, user_id: int, grant_id: int, pane
 @router.post("/settings/users/{user_id}/servers/{grant_id}/delete")
 def delete_user_server(request: Request, user_id: int, grant_id: int, panel: Panel = Depends(get_panel),
                        user: dict = Depends(require(Permission.ALLOW_MODIFYING_USERS))):  # fmt: skip
-    panel.db.execute("DELETE FROM grants WHERE id = ? AND user_id = ?", [grant_id, user_id])
+    row = panel.db.fetchone("SELECT * FROM grants WHERE id = ? AND user_id = ?", [grant_id, user_id])
+    if row and row.get("project_id"):
+        return toast(t("projects.grant_from_project"), "err", status=400)
+    if row:
+        panel.db.delete("grants", grant_id)
+        projects.resync(panel, row.get("app_id"))
     return redirect(request, f"/settings/users/{user_id}/servers", t("servers.removed"))
 
 
 # --- kopia zapasowa -----------------------------------------------------------------------------
 
-BACKUP_TABLES = ("settings", "access_lists", "certificates", "sites", "streams", "monitors")
+_DOWNLOADS: dict[str, tuple[str, bytes, float]] = {}  # sesja → pełna kopia do jednorazowego pobrania
 
 
 @router.get("/settings/backup")
 def backup_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
+    from ..services import panel_backup
+
     config = panel.db.setting("backup_config") or {}
     db_schedules = db_backups.schedules(panel)
     running = [s["id"] for s in db_schedules if db_backups.is_running(s["id"])]
     return render(request, "settings/backup.html", title=t("settings.tab_backup"), tab="backup", config=config,
+                  full_access=has(user, Permission.FULL_ACCESS), min_password=panel_backup.MIN_PASSWORD,
                   db_schedules=db_schedules, db_running=running, db_checking=[s["id"] for s in db_schedules if db_backups.is_checking(s["id"])])  # fmt: skip
 
 
@@ -442,30 +516,56 @@ async def run_backup_now(panel: Panel = Depends(get_panel), user: dict = Depends
 
 @router.get("/settings/backup/export")
 def export(secrets_included: bool = False, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
-    data = {"deployra": 1, "exported_at": now(), "tables": {}}
-    for table in BACKUP_TABLES:
-        rows = panel.db.fetchall(f"SELECT * FROM {table}")
-        if table == "settings":
-            rows = [r for r in rows if secrets_included or r["skey"] != "cloudflare_token"]
-            for r in rows:
-                value = json.loads(r["value"])
-                if r["skey"] == "cloudflare_token" and value:
-                    value = {"plain": panel.sealer.unseal(value)}
-                r["value"] = value
-        data["tables"][table] = rows
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
-    return Response(
-        json.dumps(data, ensure_ascii=False, indent=2),
-        media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="deployra-backup-{stamp}.json"'},
-    )
+    from ..services import backup_storage
+
+    name, data = backup_storage.create_backup_payload(panel, secrets_included)
+    return Response(data, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/settings/backup/full")
+async def full_backup(request: Request, password: str = Form(""), panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.FULL_ACCESS))):
+    """Plik czeka na jedno pobranie; hasło nie trafia do adresu."""
+    from ..services import panel_backup
+
+    raw = await run_in_threadpool(panel_backup.create, panel, password)
+    for old in [sid for sid, item in _DOWNLOADS.items() if item[2] < time.time()]:
+        del _DOWNLOADS[old]
+    _DOWNLOADS[user["sid"]] = (panel_backup.filename(), raw, time.time() + 300)
+    return redirect(request, "/settings/backup/full")
+
+
+@router.get("/settings/backup/full")
+def full_backup_file(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.FULL_ACCESS))):
+    name, raw, until = _DOWNLOADS.pop(user["sid"], ("", b"", 0.0))
+    if until < time.time():
+        return redirect(request, "/settings/backup")
+    return Response(raw, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.post("/settings/backup/password")
+def full_backup_password(request: Request, password: str = Form(""), panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.FULL_ACCESS))):
+    """Z tym hasłem kopie na magazyn są pełne; puste wraca do samych ustawień."""
+    from ..services import panel_backup
+
+    config = {**(panel.db.setting("backup_config") or {}), "password": panel.sealer.seal(panel_backup.check_password(password)) if password else None}
+    panel.db.set_setting("backup_config", config)
+    return redirect(request, "/settings/backup", t("msg.settings_saved"))
 
 
 @router.post("/settings/backup/import")
-async def import_backup(request: Request, file: UploadFile, panel: Panel = Depends(get_panel),
+async def import_backup(request: Request, file: UploadFile, password: str = Form(""), panel: Panel = Depends(get_panel),
                         user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):  # fmt: skip
+    from ..services import backup_storage, panel_backup
+
+    raw = await file.read()
+    if panel_backup.is_full(raw):
+        if not has(user, Permission.FULL_ACCESS):  # taka kopia podmienia także konta
+            raise HTTPException(403, t("fullbackup.need_full"))
+        done = await run_in_threadpool(panel_backup.restore, panel, raw, password)
+        await panel_backup.after(panel, request.app)
+        return redirect(request, "/login", t("fullbackup.restored", count=done["rows"]))
     try:
-        data = json.loads(await file.read())
+        data = json.loads(raw)
         if data.get("deployra") != 1 or not isinstance(data["tables"], dict):
             raise ValueError
     except (ValueError, AttributeError, KeyError):
@@ -478,21 +578,26 @@ async def import_backup(request: Request, file: UploadFile, panel: Panel = Depen
     try:
         with panel.db.transaction():
             for row in data["tables"].get("settings", []):
-                value = row["value"]
+                value = json.loads(row["value"]) if data.get("version") == 2 else row["value"]  # automatyczne kopie do 5.3.2: zapis z bazy
                 if row["skey"] == "cloudflare_token" and isinstance(value, dict):
                     value = panel.sealer.seal(value.get("plain"))
                 panel.db.set_setting(row["skey"], value)
-            for table in ("access_lists", "certificates", "sites", "streams"):
+            tables = [name for name in ("access_lists", "access_accounts", "access_keys", "certificates", "sites", "streams")
+                      if name in data["tables"] or name not in backup_storage.ONLY_WITH_SECRETS]  # fmt: skip
+            for table in tables:
                 panel.db.execute(f"DELETE FROM {table}")
                 for row in data["tables"].get(table, []):
                     if table == "sites" and not raw_nginx:
                         row = {**row, "advanced": "", "locations": [{**loc, "advanced": ""} for loc in row.get("locations") or [] if isinstance(loc, dict)]}
-                    panel.db.insert(table, **row)
+                    panel.db.insert(table, **backup_storage.seal_plain(panel, table, row))
                     restored += 1
             after = {row["id"]: row["name"] for row in panel.db.all("access_lists")}
             for acl_id in [i for i, name in lists.items() if after.get(i) != name]:  # pod tym numerem jest już inna lista
                 access_accounts.revoke_acl(panel, acl_id)
-                access_keys.delete_all(panel, acl_id)
+                if "access_keys" not in tables:
+                    access_keys.delete_all(panel, acl_id)
+            if "access_accounts" in tables:  # sesje wskazują konta po numerze, a pod nim może być już kto inny
+                panel.db.execute("DELETE FROM forward_sessions WHERE account_id IS NOT NULL")
     except Exception as exc:  # noqa: BLE001 - obcy albo uszkodzony plik; transakcja cofnęła wszystko
         return toast(t("msg.bad_backup", error=str(exc)[:200]), "err", status=400)
     from ..services import proxy_state
@@ -593,8 +698,6 @@ _FRESH_TOKENS: dict[str, tuple[str, float]] = {}  # sesja → (nowy token, do ki
 
 @router.get("/settings/mcp")
 def mcp_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
-    import time
-
     from ..services import tokens
     from ..services.mcp_server import registry
 
@@ -613,8 +716,6 @@ def mcp_page(request: Request, panel: Panel = Depends(get_panel), user: dict = D
 @router.post("/settings/mcp/tokens")
 async def create_mcp_token_route(request: Request, panel: Panel = Depends(get_panel),
                                  user: dict = Depends(require(Permission.ALLOW_SETTINGS, Permission.ALLOW_MCP))):  # fmt: skip
-    import time
-
     from ..services import tokens
 
     form = await request.form()
@@ -628,23 +729,28 @@ async def create_mcp_token_route(request: Request, panel: Panel = Depends(get_pa
 
 @router.get("/settings/api")
 def api_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
-    import time
-
     from ..services import tokens
 
     fresh = _FRESH_TOKENS.pop("api:" + (user.get("sid") or ""), None)
     rows = tokens.list_tokens(panel, None if has(user, Permission.FULL_ACCESS) else user["id"], api=True)
     apps = panel.db.fetchall("SELECT id, slug, name FROM apps ORDER BY name")
+    groups = panel.db.fetchall("SELECT id, name FROM projects ORDER BY name")
     return render(
-        request, "settings/api.html", title=t("api.title"), tab="api", tokens=rows, new_token=fresh[0] if fresh and fresh[1] > time.time() else "",
+        request, "settings/api.html", projects=groups, project_names={p["id"]: p["name"] for p in groups}, title=t("api.title"), tab="api", tokens=rows, new_token=fresh[0] if fresh and fresh[1] > time.time() else "",
         base_url=str(request.base_url).rstrip("/"), now_ts=time.time(), scopes=tokens.SCOPES, apps=apps, names={a["id"]: a["name"] for a in apps},
     )  # fmt: skip
 
 
+@router.get("/settings/api/docs")
+def api_docs_page(request: Request, user: dict = Depends(require(Permission.ALLOW_SETTINGS))):
+    from ..services import api_docs, tokens
+
+    base_url = str(request.base_url).rstrip("/")
+    return render(request, "settings/api_docs.html", title=t("apidoc.title"), tab="api", groups=api_docs.groups(base_url), scopes=tokens.SCOPES, errors=api_docs.ERRORS, base_url=base_url)
+
+
 @router.post("/settings/api/tokens")
 async def create_api_token(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_SETTINGS, Permission.ALLOW_MCP))):
-    import time
-
     from ..services import tokens
     from .api import NEEDS
 
@@ -654,13 +760,17 @@ async def create_api_token(request: Request, panel: Panel = Depends(get_panel), 
         return toast(t("api.pick_scope"), "err", status=400)
     if missing := [t(f"api.scope.{s}") for s in scopes if s in NEEDS and not has(user, NEEDS[s])]:
         return toast(t("api.you_cannot", what=", ".join(missing)), "err", status=403)
-    app_ids = None
-    if form.get("which") != "all":
+    app_ids = project_id = None
+    if form.get("which") == "project":
+        project_id = int(form["project_id"]) if str(form.get("project_id") or "").isdigit() else 0
+        if not panel.db.get("projects", project_id):
+            return toast(t("api.pick_project"), "err", status=400)
+    elif form.get("which") != "all":
         app_ids = [int(i) for i in form.getlist("app_ids") if str(i).isdigit() and panel.db.get("apps", int(i))]
         if not app_ids:
             return toast(t("api.pick_app"), "err", status=400)
     days = int(form["days"]) if str(form.get("days") or "").isdigit() else 90
-    raw, _ = tokens.create_token(panel, str(form.get("name") or "") or "API", user["id"], days=min(days, 3650) or None, scopes=scopes, app_ids=app_ids)
+    raw, _ = tokens.create_token(panel, str(form.get("name") or "") or "API", user["id"], days=min(days, 3650) or None, scopes=scopes, app_ids=app_ids, project_id=project_id)
     if user.get("sid"):
         _FRESH_TOKENS["api:" + user["sid"]] = (raw, time.time() + 300)
     return redirect(request, "/settings/api", t("mcp.token_created"))
@@ -745,7 +855,7 @@ async def database_move(request: Request, panel: Panel = Depends(get_panel), use
 
 
 @router.post("/settings/database/sqlite")
-def database_back(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
+async def database_back(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_RISKY_SETTINGS))):
     if panel.config.db_pinned or panel.db.dialect == "sqlite":
         return toast(t("dbmove.pinned"), "err", status=409)
     if any(job.kind == "db_move" and not job.done for job in panel.jobs.list()):

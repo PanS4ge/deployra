@@ -1,5 +1,5 @@
 import pytest
-from deployra_backend.services import docker_svc
+from deployra_backend.services import docker_svc, transfer
 
 
 def test_docker_svc_files_direct(ctx):
@@ -27,9 +27,9 @@ def test_docker_svc_files_direct(ctx):
     assert read_res["is_binary"] is False
 
     # 4. Pobieranie surowych bajtów
-    name, raw_data = docker_svc.get_container_file_bytes(fake, cid, "/app/config.txt")
-    assert name == "config.txt"
-    assert raw_data == b"hello container"
+    name, body, size = docker_svc.download_container_file(fake, cid, "/app/config.txt")
+    assert name == "config.txt" and size == 15
+    assert b"".join(body) == b"hello container"
 
     # 5. Tworzenie katalogu i usuwanie
     mkdir_res = docker_svc.mkdir_container(fake, cid, "/app/newdir")
@@ -152,8 +152,9 @@ def test_folder_upload_tree_and_zip_download(ctx):
     done = docker_svc.upload_container_tree(fake, cid, "/app", [("site/index.html", b"<h1>hi</h1>"), ("site/css/a.css", b"body{}")])
     assert [d["name"] for d in done] == ["site/index.html", "site/css/a.css"]
 
-    name, data = docker_svc.get_container_file_bytes(fake, cid, "/app/site")
-    assert name == "site.zip"
+    name, body, size = docker_svc.download_container_file(fake, cid, "/app/site", transfer.spool(ctx.config))
+    data = b"".join(body)
+    assert name == "site.zip" and size == len(data)
     zf = zipfile.ZipFile(io.BytesIO(data))
     assert zf.read("site/index.html") == b"<h1>hi</h1>"
     assert zf.read("site/css/a.css") == b"body{}"

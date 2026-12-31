@@ -1,0 +1,19 @@
+<form class="stack" hx-post="/projects/{{ project.id }}/items" hx-swap="none" x-data="{ q: '' }">
+  {% if groups %}
+  <input class="input" type="search" x-model="q" placeholder="{{ t('common.search') }}" aria-label="{{ t('common.search') }}" autocomplete="off">
+  <div class="project-pick stack">
+    {% for key, items in groups %}
+    <div class="stack" style="gap: 6px">
+      <div class="small muted">{{ t("projects." ~ key) }}</div>
+      {% for i in items %}
+      <label class="check" x-show="!q || $el.dataset.text.includes(q.toLowerCase())" data-text="{{ (i.name ~ ' ' ~ i.hint) | lower }}">
+        <input type="checkbox" name="item" value="{{ i.value }}"><span class="sw"></span>
+        <span style="min-width: 0; overflow-wrap: anywhere">{{ i.name }} <span class="muted small">{{ i.hint }}{% if i.at %} · {{ t("projects.now_in", name=i.at) }}{% endif %}</span></span>
+      </label>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <div class="row" style="justify-content: flex-end"><button class="btn primary"><i class="bi bi-plus-lg"></i> {{ t("projects.add_picked") }}</button></div>
+  {% else %}<div class="small muted">{{ t("projects.nothing_to_add") }}</div>{% endif %}
+</form>

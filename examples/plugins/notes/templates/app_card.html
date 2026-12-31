@@ -1,0 +1,7 @@
+{% include "plugins/notes/_list.html" %}
+<form class="card-body row" style="gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--border)" hx-post="/plugins/notes/add" hx-swap="none">
+  <input type="hidden" name="app" value="{{ app.id }}">
+  <input class="input" style="flex: 1; min-width: 200px" name="text" maxlength="2000" required placeholder="{{ t('plugin.notes.text') }}" aria-label="{{ t('plugin.notes.text') }}">
+  <input class="input" style="width: 160px" type="date" name="due" aria-label="{{ t('plugin.notes.due') }}">
+  <button class="btn"><i class="bi bi-plus-lg"></i> {{ t("plugin.notes.add") }}</button>
+</form>

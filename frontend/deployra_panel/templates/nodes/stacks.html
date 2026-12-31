@@ -6,13 +6,25 @@
 {% block content %}
 {% include "nodes/_tabs.html" %}
 {% if items and items | rejectattr("name", "in", apps) | list %}<div class="callout"><i class="bi bi-info-circle"></i><div class="small">{{ t("convert.stacks_hint") }}</div></div>{% endif %}
-{% if items %}
+{% if items or waiting %}
 <div class="grid grid-auto">
+  {% for row in waiting %}
+  <div class="card">
+    <div class="card-head"><i class="bi bi-git" style="color: var(--violet-2)"></i><h3><a href="/nodes/{{ node.id }}/stacks/new?edit={{ row.name }}{{ '&ep=' ~ ep if ep != 'local' }}">{{ row.name }}</a></h3><span class="badge err">{{ t("stackgit.not_deployed") }}</span></div>
+    <div class="card-body stack" style="gap: 8px">
+      <div class="small muted" style="overflow-wrap: anywhere">{{ row.git.url }}</div>
+      {% if has(user, P.ALLOW_DEPLOYMENT) %}<div class="row" style="gap: 6px"><a class="btn sm" href="/nodes/{{ node.id }}/stacks/new?edit={{ row.name }}{{ '&ep=' ~ ep if ep != 'local' }}"><i class="bi bi-pencil"></i> {{ t("stackgit.fix") }}</a>
+        {% if has(user, P.ALLOW_DEPLOYMENT_DELETE) %}<button class="btn sm ghost" hx-post="/nodes/{{ node.id }}/stacks/{{ row.name }}/remove{{ epq }}" hx-swap="none" hx-confirm="{{ t('stacks.remove_confirm', name=row.name) }}"><i class="bi bi-trash"></i></button>{% endif %}</div>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
   {% for s in items %}
   <div class="card">
     <div class="card-head">
       <i class="bi bi-layers" style="color: var(--violet-2)"></i>
       <h3>{% if s.managed and s.name not in apps and (has(user, P.ALLOW_DEPLOYMENT) or has(user, P.ALLOW_MODIFY_DOCKERS)) %}<a href="/nodes/{{ node.id }}/stacks/{{ s.name }}{{ epq }}">{{ s.name }}</a>{% else %}{{ s.name }}{% endif %}</h3>
+      {% if (known.get(s.name) or {}).git %}<span class="badge" title="{{ known[s.name].git.url }}"><i class="bi bi-git"></i> {{ known[s.name].git.branch }}</span>{% endif %}
+      {% if updates.get(s.name) %}<span class="badge info" title="{{ updates[s.name].lines | join('; ') }}"><i class="bi bi-arrow-up"></i> {{ updates[s.name].label }}</span>{% endif %}
       {% if s.name in apps %}<span class="badge violet">{{ t("stacks.app") }}</span>{% elif not s.managed %}<span class="badge" title="{{ t('stacks.external_hint') }}">{{ t("stacks.external") }}</span>{% endif %}
     </div>
     <div class="card-body stack" style="gap: 8px">
@@ -37,7 +49,7 @@
       {% elif s.name in apps %}
       <a class="small" href="/apps/{{ apps[s.name] }}">{{ t("stacks.manage_in_apps") }}</a>
       {% endif %}
-      {% if s.name not in apps and s.containers and has(user, P.ALLOW_DEPLOYMENT) %}
+      {% if s.name not in apps and s.containers and not (known.get(s.name) or {}).git and has(user, P.ALLOW_DEPLOYMENT) %}
       <a class="btn sm convert" href="/nodes/{{ node.id }}/stacks/{{ s.name }}/convert{{ epq }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.button") }}</a>
       {% endif %}
     </div>

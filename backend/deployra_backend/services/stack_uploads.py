@@ -15,11 +15,11 @@ from deployra_common.jobs import JobFailed
 
 from . import compose, static_sites
 
-RESERVED = {compose.COMPOSE_FILE, compose.OVERRIDE_FILE, compose.ENV_FILE, compose.CHANGED_FILE, compose.FITTED_FILE, compose.OFF_FILE}  # te pliki pisze Deployra
+RESERVED = {compose.COMPOSE_FILE, compose.OVERRIDE_FILE, compose.ENV_FILE, compose.CHANGED_FILE, compose.FITTED_FILE, compose.OFF_FILE, compose.GIT_FILE}  # te pliki pisze Deployra
 MAX_LISTED = 200
 
 
-def _open_target(root: Path, parts: tuple[str, ...]) -> Path:
+def open_target(root: Path, parts: tuple[str, ...], keep_link: bool = False) -> Path:
     """Ścieżka docelowa wewnątrz stacka; dowiązanie zostawione przez kontener nie może wyprowadzić zapisu na hosta."""
     folder = root
     for part in parts[:-1]:
@@ -29,7 +29,8 @@ def _open_target(root: Path, parts: tuple[str, ...]) -> Path:
         folder.mkdir(exist_ok=True)
     target = folder / parts[-1]
     if target.is_symlink():
-        target.unlink()
+        if not keep_link:
+            target.unlink()
     elif target.is_dir():
         raise JobFailed(tr("node.zip.unsafe", name="/".join(parts)))
     return target
@@ -47,7 +48,7 @@ def add_zip(stacks_dir: Path, name: str, archive: Path, max_total: int, flatten:
             raise JobFailed(tr("node.zip.empty"))
         root.mkdir(parents=True, exist_ok=True)
         for info, parts in members:
-            with source.open(info) as src, open(_open_target(root, parts), "wb") as dst:
+            with source.open(info) as src, open(open_target(root, parts), "wb") as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)
     (root / compose.CHANGED_FILE).touch()
     return len(members)

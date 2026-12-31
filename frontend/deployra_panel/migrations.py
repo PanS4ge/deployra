@@ -644,9 +644,89 @@ def v52(dialect: str) -> list[str]:
     ]
 
 
+def v53(dialect: str) -> list[str]:
+    """Logowanie kluczem dostępu (passkey) i zewnętrznym kontem, skrzynka panelu, aktywacja kont i 2FA na e-mail."""
+    t = _types(dialect)
+    i, s, x, n, r, tail = t["id"], t["str"], t["text"], t["int"], t["real"], t["tail"]
+    return [
+        f"ALTER TABLE users ADD COLUMN activation {s}",  # pending = czeka na kliknięcie linku z maila; NULL = konto działa
+        f"ALTER TABLE users ADD COLUMN email_2fa {n} NOT NULL DEFAULT 0",
+        f"ALTER TABLE users ADD COLUMN email_self {n} NOT NULL DEFAULT 0",  # adres wpisany przez samą osobę i niepotwierdzony
+        f"""CREATE TABLE passkeys (
+            id {i}, user_id {n} NOT NULL, name {s} NOT NULL, rp_id {s} NOT NULL, cred_hash {s} NOT NULL, credential_id {x} NOT NULL,
+            public_key {x} NOT NULL, sign_count {r} NOT NULL DEFAULT 0, created_at {s}, last_used_at {r}
+        ){tail}""",
+        "CREATE UNIQUE INDEX idx_passkeys_cred ON passkeys (cred_hash)",
+        f"""CREATE TABLE sso_providers (
+            id {i}, kind {s} NOT NULL, name {s} NOT NULL, client_id {x} NOT NULL, client_secret {x} NOT NULL, issuer {x},
+            allow_panel {n} NOT NULL DEFAULT 1, match_email {n} NOT NULL DEFAULT 0, trust_email {n} NOT NULL DEFAULT 0,
+            enabled {n} NOT NULL DEFAULT 1, created_at {s}
+        ){tail}""",
+        f"""CREATE TABLE sso_identities (
+            id {i}, provider_id {n} NOT NULL, subject {s} NOT NULL, user_id {n} NOT NULL, label {s}, created_at {s}, last_used_at {r}
+        ){tail}""",
+        "CREATE UNIQUE INDEX idx_sso_identities_subject ON sso_identities (provider_id, subject)",
+        f"ALTER TABLE access_lists ADD COLUMN sso {x}",  # {"providers": [id], "allow": ["jan@example.com", "@example.com"]}
+        f"ALTER TABLE forward_sessions ADD COLUMN sso_provider {n}",
+        f"ALTER TABLE forward_sessions ADD COLUMN sso_email {s}",
+        f"""CREATE TABLE email_codes (
+            id {i}, user_id {n} NOT NULL, kind {s} NOT NULL, code_hash {s} NOT NULL, email {s} NOT NULL, tries {n} NOT NULL DEFAULT 0,
+            created_at {r} NOT NULL, expires_at {r} NOT NULL
+        ){tail}""",
+        "CREATE INDEX idx_email_codes_user ON email_codes (user_id, kind)",
+        f"""CREATE TABLE mail_log (
+            id {i}, message_id {s} NOT NULL, kind {s} NOT NULL, recipient {s} NOT NULL, subject {x}, status {s} NOT NULL, error {x}, created_at {r} NOT NULL
+        ){tail}""",
+        "CREATE INDEX idx_mail_log_message ON mail_log (message_id)",
+    ]
+
+
+def v54(dialect: str) -> list[str]:
+    """Historia wersji aplikacji, stacki z Gita, aktualizacje i kopie zwykłych stacków, próby odtworzenia kopii."""
+    t = _types(dialect)
+    i, s, x, n, r, tail = t["id"], t["str"], t["text"], t["int"], t["real"], t["tail"]
+    return [
+        f"""CREATE TABLE app_versions (
+            id {i}, app_id {n} NOT NULL, spec {x} NOT NULL, artifact {x}, subject {s}, job_id {s}, created_at {r} NOT NULL, deployed_at {r} NOT NULL
+        ){tail}""",
+        "CREATE INDEX idx_app_versions_app ON app_versions (app_id, deployed_at)",
+        # to, czego węzeł nie wie o stacku: skąd są pliki, kiedy aktualizować; wiersz powstaje przy pierwszym takim ustawieniu
+        f"""CREATE TABLE stacks (
+            id {i}, node_id {n} NOT NULL, ep {s} NOT NULL, name {s} NOT NULL, git {x}, git_secret {x}, webhook_secret {x}, strict {n} NOT NULL DEFAULT 1,
+            update_policy {s}, items {x}, checked_at {r}, notified {s}, ignored {s}, last_job {s}, last_error {x}, created_at {s}
+        ){tail}""",
+        "CREATE UNIQUE INDEX idx_stacks_name ON stacks (node_id, ep, name)",
+        f"ALTER TABLE volume_backups ADD COLUMN folders {x}",  # stack: foldery hosta brane do kopii; `app_id` stacka to -stacks.id
+        f"ALTER TABLE volume_backups ADD COLUMN verify {n} NOT NULL DEFAULT 1",
+        f"ALTER TABLE volume_backups ADD COLUMN test_at {r}",
+        f"ALTER TABLE volume_backups ADD COLUMN test_status {s}",
+        f"ALTER TABLE volume_backups ADD COLUMN test_message {x}",
+    ]
+
+
+def v55(dialect: str) -> list[str]:
+    """Projekty (grupy aplikacji, stacków i baz z dostępem dla kont), godziny pracy aplikacji i budowanie obrazu na innym węźle."""
+    t = _types(dialect)
+    i, s, x, n, tail = t["id"], t["str"], t["text"], t["int"], t["tail"]
+    return [
+        f"CREATE TABLE projects (id {i}, name {s} NOT NULL, color {s} NOT NULL, note {x}, created_at {s}){tail}",
+        # rzecz należy najwyżej do jednego projektu; `item_id` to apps.id, stacks.id albo db_connections.id
+        f"CREATE TABLE project_items (kind VARCHAR(16) NOT NULL, item_id {n} NOT NULL, project_id {n} NOT NULL, PRIMARY KEY (kind, item_id)){tail}",
+        "CREATE INDEX idx_project_items_project ON project_items (project_id)",
+        f"CREATE TABLE project_members (project_id {n} NOT NULL, user_id {n} NOT NULL, perms {s} NOT NULL DEFAULT '', PRIMARY KEY (project_id, user_id)){tail}",
+        f"ALTER TABLE grants ADD COLUMN project_id {n}",  # przypisanie, które wynika z projektu; NULL = nadane osobno
+        f"ALTER TABLE api_tokens ADD COLUMN project_id {n}",  # token do jednego projektu, także do aplikacji dodanych później
+        f"ALTER TABLE apps ADD COLUMN work_hours {x}",  # {"on": true, "zone": "Europe/Warsaw", "windows": [{"days": [0-6], "from": "14:00", "to": "23:00"}]}
+        f"ALTER TABLE apps ADD COLUMN hours_state {s}",  # on/off ustawione ostatnio przez harmonogram
+        f"ALTER TABLE apps ADD COLUMN build_on {s}",  # NULL = jak w ustawieniach węzła, here = na miejscu, numer = tamten węzeł
+        f"ALTER TABLE apps ADD COLUMN built_on {n}",  # węzeł, na którym leżą obrazy z budowania; posprzątać przy zmianie
+        f"ALTER TABLE nodes ADD COLUMN build_node_id {n}",  # gdzie budować obrazy aplikacji tego węzła
+    ]
+
+
 MIGRATIONS: list[tuple[int, Callable[[str], list[str]]]] = [
     (1, v1), (2, v2), (3, v3), (4, v4), (5, v5), (6, v6), (7, v7), (8, v8), (9, v9), (10, v10), (11, v11), (12, v12), (13, v13),
     (14, v14), (15, v15), (16, v16), (17, v17), (18, v18), (19, v19), (20, v20), (21, v21), (22, v22), (23, v23), (24, v24), (25, v25), (26, v26), (27, v27), (28, v28),
     (29, v29), (30, v30), (31, v31), (32, v32), (33, v33), (34, v34), (35, v35), (36, v36), (37, v37), (38, v38), (39, v39), (40, v40), (41, v41), (42, v42), (43, v43), (44, v44), (45, v45), (46, v46),
-    (47, v47), (48, v48), (49, v49), (50, v50), (51, v51), (52, v52),
+    (47, v47), (48, v48), (49, v49), (50, v50), (51, v51), (52, v52), (53, v53), (54, v54), (55, v55),
 ]

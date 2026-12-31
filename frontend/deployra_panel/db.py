@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 JSON_COLUMNS = {"domains", "target", "redirect", "locations", "users", "clients", "lan_subnets", "info", "login_users", "external_wg", "vulns", "items",
                 "ignored_ids", "ssh", "backup_codes", "details", "default_dns",
-                "default_allowed_ips", "client_dns", "client_allowed_ips", "origin", "pinned", "quota", "dns_check", "app_ids", "sleep", "slept", "guard", "maintenance", "git", "preview", "cleanup", "cleanup_last", "net_mark", "billing", "open_paths", "paths"}  # fmt: skip
+                "default_allowed_ips", "client_dns", "client_allowed_ips", "origin", "pinned", "quota", "dns_check", "app_ids", "sleep", "slept", "guard", "maintenance", "git", "preview", "cleanup", "cleanup_last", "net_mark", "billing", "open_paths", "paths", "sso", "folders", "work_hours"}  # fmt: skip
 
 
 def now() -> str:
@@ -177,13 +177,14 @@ class Database:
 
     # --- migracje --------------------------------------------------------------------
 
-    def migrate(self) -> int:
+    def migrate(self, upto: int | None = None) -> int:
+        """Doprowadza bazę do najnowszej wersji (albo do `upto`, przy wczytywaniu starszej kopii)."""
         from .migrations import MIGRATIONS
 
         self.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
         current = self.scalar("SELECT MAX(version) FROM schema_version") or 0
         for version, statements in MIGRATIONS:
-            if version <= current:
+            if version <= current or (upto and version > upto):
                 continue
             for statement in statements(self.dialect):
                 self.execute(statement)

@@ -25,6 +25,7 @@ from .context import Panel
 from .deps import Forbidden, LoginRequired
 from .security import SESSION_COOKIE
 from .services import access, file_links
+from .services.account_security import has_2fa
 from .web import is_htmx, render, toast
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -42,6 +43,7 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
     async def lifespan(app: FastAPI):
         import asyncio
 
+        panel.loop = asyncio.get_running_loop()  # poczta w tle z tras działających w wątku roboczym
         from .services import db_backups, notify, resources, scheduled_tasks, updates, uptime, wg_peer
 
         await run_in_threadpool(wg_peer.ensure_up, panel)
@@ -89,6 +91,7 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
         yield
         for task in tasks:
             task.cancel()
+        panel.plugins.stop()
         await sftp_access.stop_gate(panel)
         await panel.aclose()
 
@@ -153,7 +156,7 @@ def create_app(config: Config | None = None, panel: Panel | None = None) -> Fast
                 if request.method == "GET" and "text/event-stream" not in request.headers.get("accept", ""):
                     return _redirect(request, "/login/password")
                 return JSONResponse({"detail": i18n.t("account.temp_password")}, status_code=403)
-            if (not session.get("totp_secret") and path.split("/")[1] not in TWOFA_FREE
+            if (not has_2fa(session) and path.split("/")[1] not in TWOFA_FREE
                     and await run_in_threadpool(panel.db.setting, "require_2fa")):
                 # administrator wymaga 2FA: bez włączonego 2FA zostaje tylko Moje konto (żeby je włączyć)
                 if request.method == "GET" and "text/event-stream" not in request.headers.get("accept", ""):

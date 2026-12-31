@@ -1,0 +1,29 @@
+{
+  "id": "notes",
+  "name": {"pl": "Notatki", "en": "Notes"},
+  "version": "1.0.0",
+  "author": "Deployra",
+  "description": {
+    "pl": "Notatki przy aplikacjach i przypomnienia z terminem. Dopisać je może też inny program albo AI.",
+    "en": "Notes next to your apps and reminders with a due date. Another program or AI can add them too."
+  },
+  "requires": "6.0.0",
+  "entry": "plugin.py",
+  "settings": [
+    {
+      "key": "days_before",
+      "type": "number",
+      "label": {"pl": "Ile dni wcześniej przypominać", "en": "Remind this many days ahead"},
+      "default": 3,
+      "min": 0,
+      "max": 60,
+      "required": true
+    },
+    {
+      "key": "dashboard",
+      "type": "switch",
+      "label": {"pl": "Pokazuj zbliżające się terminy na pulpicie", "en": "Show upcoming due dates on the dashboard"},
+      "default": true
+    }
+  ]
+}

@@ -21,7 +21,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import AppSpec
 
 from ..i18n import t
-from . import access, app_vpn, clone_compose, deploy, disk_care, env_groups, git_deploy, guest, migrate, node_join, relay, resources
+from . import access, app_vpn, clone_compose, deploy, disk_care, env_groups, git_deploy, guest, migrate, node_join, projects, relay, resources
 
 SINCE = (5, 2, 0)  # węzeł: paczka pod nową nazwą, oryginał rusza zaraz po spakowaniu
 VERSION = ".".join(map(str, SINCE))
@@ -301,9 +301,10 @@ async def create(panel: Any, app: dict, node: dict, name: str, domains: str = ""
         except ValueError:
             await app_vpn.forget_app(panel, settings)
             raise
-        panel.db.update("apps", app_id, status="deploying", owner_id=app.get("owner_id"), ram_cap_mb=app.get("ram_cap_mb"),
+        panel.db.update("apps", app_id, status="deploying", owner_id=app.get("owner_id"), ram_cap_mb=app.get("ram_cap_mb"), build_on=app.get("build_on"),
                         icon=app["icon"] if str(app.get("icon") or "").startswith("url:") else None)  # fmt: skip
     env_groups.set_attached(panel, app_id, env_groups.attached_ids(panel, app["id"]))
+    projects.follow(panel, app["id"], app_id)
     if git_deploy.has_repo(fresh):  # to samo konto Git, ale bez automatycznego wdrażania i bez webhooka w repozytorium
         git_deploy.update(panel, app_id, account=git_deploy.settings(app)["account"], auto=False, previews=False)
     if owner and (row := panel.db.fetchone("SELECT perms FROM grants WHERE user_id = ? AND kind = 'app' AND app_id = ?", [owner["id"], app["id"]])):
@@ -359,6 +360,7 @@ async def _discard(panel: Any, job: Job, app_id: int) -> None:
         job.log(t("deploy.node_error_removing", error=exc))
         access.forget_app(panel, app_id)
         env_groups.forget_app(panel, app_id)
+        projects.forget(panel, projects.APP, app_id)
         panel.db.delete("apps", app_id)
 
 

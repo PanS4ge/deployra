@@ -7,6 +7,10 @@
   <div style="flex: 1; min-width: 0"><b>{{ t("mcp.new_token_title") }}</b><div class="small muted" style="margin: 4px 0 8px">{{ t("mcp.new_token_desc") }}</div>{{ copy_pill(new_token) }}</div></div>
 {% endif %}
 
+<div class="card"><div class="card-body row between" style="gap: 10px">
+  <div><b><i class="bi bi-book"></i> {{ t("apidoc.link") }}</b><div class="small muted">{{ t("api.docs_hint") }}</div></div>
+  <a class="btn" href="/settings/api/docs">{{ t("apidoc.open") }}</a></div></div>
+
 <form class="card" hx-post="/settings/api/tokens" hx-swap="none" x-data="{ which: 'some', q: '' }">
   <div class="card-head"><h3><i class="bi bi-plus-circle"></i> {{ t("api.new") }}</h3></div>
   <div class="card-body stack">
@@ -25,8 +29,13 @@
       <input type="hidden" name="which" :value="which" value="some">
       <div class="row" style="gap: 6px">
         <button type="button" class="chip" :class="which === 'some' && 'active'" @click="which = 'some'">{{ t("api.some") }}</button>
+        {% if projects %}<button type="button" class="chip" :class="which === 'project' && 'active'" @click="which = 'project'">{{ t("api.one_project") }}</button>{% endif %}
         <button type="button" class="chip" :class="which === 'all' && 'active'" @click="which = 'all'">{{ t("api.all") }}</button>
       </div>
+      {% if projects %}<div x-show="which === 'project'" x-cloak style="margin-top: 10px">
+        <select class="select" name="project_id" aria-label="{{ t('api.one_project') }}">{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>
+        <div class="hint small muted" style="margin-top: 6px">{{ t("api.project_hint") }}</div>
+      </div>{% endif %}
       <div x-show="which === 'some'" style="margin-top: 10px">
         {% if apps | length > 12 %}<input class="input" x-model="q" placeholder="{{ t('common.search') }}" aria-label="{{ t('common.search') }}" style="margin-bottom: 8px">{% endif %}
         <div class="row api-apps">
@@ -48,7 +57,7 @@
       <tr>
         <td><span class="name">{{ tk.name }}</span><div class="small muted"><span class="mono">{{ tk.prefix }}</span> · {{ tk.user_email or "—" }}</div></td>
         <td>{% for s in (tk.scopes or "").split(",") if s %}<span class="badge">{{ t("api.scope." ~ s) }}</span> {% endfor %}</td>
-        <td class="small">{% if tk.app_ids is none %}{{ t("api.all") }}{% else %}{% for i in tk.app_ids %}{{ names.get(i, "—") }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</td>
+        <td class="small">{% if tk.project_id %}<i class="bi bi-folder2"></i> {{ project_names.get(tk.project_id) or t("api.project_gone") }}{% elif tk.app_ids is none %}{{ t("api.all") }}{% else %}{% for i in tk.app_ids %}{{ names.get(i, "—") }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</td>
         <td class="small muted">{{ tk.last_used_at | ago if tk.last_used_at else t("mcp.never_used") }}{% if tk.expires_at %}<div class="{{ 'err' if tk.expires_at < now_ts else 'dim' }}">{{ t("mcp.expires_at", date=tk.expires_at | dt) }}</div>{% endif %}</td>
         <td><div class="actions"><button class="btn icon sm ghost danger" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}" hx-post="/settings/mcp/tokens/{{ tk.id }}/delete" hx-swap="none" hx-confirm="{{ t('mcp.delete_confirm', name=tk.name) }}" data-danger><i class="bi bi-trash"></i></button></div></td>
       </tr>
@@ -60,7 +69,8 @@
 <div class="card" x-data="{ tab: 'actions' }">
   <div class="card-head"><h3><i class="bi bi-terminal"></i> {{ t("api.examples") }}</h3><span class="spacer"></span>
     <button type="button" class="chip" :class="tab === 'actions' && 'active'" @click="tab = 'actions'">GitHub Actions</button>
-    <button type="button" class="chip" :class="tab === 'curl' && 'active'" @click="tab = 'curl'">curl</button></div>
+    <button type="button" class="chip" :class="tab === 'curl' && 'active'" @click="tab = 'curl'">curl</button>
+    <button type="button" class="chip" :class="tab === 'prometheus' && 'active'" @click="tab = 'prometheus'">Prometheus + Grafana</button></div>
   <div class="card-body stack">
     <div x-show="tab === 'actions'" class="stack">
       <div class="small muted">{{ t("api.actions_hint") }}</div>
@@ -79,16 +89,20 @@
     exit 1</pre>
     </div>
     <div x-show="tab === 'curl'" x-cloak><pre class="code-block">curl -X POST -H "Authorization: Bearer dpl_api_…" {{ base_url }}/api/v1/apps/{{ slug }}/deploy</pre></div>
+    <div x-show="tab === 'prometheus'" x-cloak class="stack">
+      <div class="small muted">{{ t("api.prometheus_hint") }}</div>
+      <pre class="code-block">scrape_configs:
+  - job_name: deployra
+    scrape_interval: 60s
+    scheme: {{ base_url.split("://")[0] }}
+    metrics_path: /api/v1/metrics
+    authorization:
+      credentials: dpl_api_…
+    static_configs:
+      - targets: ["{{ base_url.split("://")[1] }}"]</pre>
+      <div class="row between" style="gap: 10px"><span class="small muted">{{ t("api.grafana_hint") }}</span>
+        <a class="btn sm" href="/static/grafana-deployra.json" download hx-boost="false"><i class="bi bi-download"></i> {{ t("api.grafana") }}</a></div>
+    </div>
   </div>
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th>{{ t("api.address") }}</th><th>{{ t("common.description") }}</th><th>{{ t("api.can") }}</th></tr></thead>
-    <tbody>
-      {% for method, path, key, scope in (
-        ("GET", "/api/v1", "about", ""), ("GET", "/api/v1/apps", "apps", "read"), ("GET", "/api/v1/apps/{slug}", "app", "read"),
-        ("POST", "/api/v1/apps/{slug}/deploy", "deploy", "deploy"), ("POST", "/api/v1/apps/{slug}/start · stop · restart", "power", "power"),
-        ("GET", "/api/v1/apps/{slug}/logs?tail=100", "logs", "logs"), ("GET", "/api/v1/jobs/{job}?wait=30", "job", "deploy"), ("GET", "/api/v1/nodes", "nodes", "read")) %}
-      <tr><td class="mono small"><b>{{ method }}</b> {{ path }}</td><td class="small">{{ t("api.about." ~ key) }}</td><td>{% if scope %}<span class="badge">{{ t("api.scope." ~ scope) }}</span>{% else %}—{% endif %}</td></tr>
-      {% endfor %}
-    </tbody></table></div>
 </div>
 {% endblock %}

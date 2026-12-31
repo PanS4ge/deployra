@@ -52,7 +52,7 @@ def from_git(ctx: Any, job: Job, spec: AppSpec) -> tuple[Path, str]:
     """Świeża wersja z repozytorium w katalogu obok: (katalog, commit). Aplikacja dostaje ją dopiero po udanej instalacji zależności,
     więc zepsuty commit niczego nie wyłącza. `data/` i `.deployra/` pochodzą z repozytorium tylko za pierwszym razem."""
     cfg, source = ctx.config, spec.source
-    repo, sha = git_build.checkout(job, cfg.builds_dir, cfg.data_dir, spec.slug, source.git_url or "", source.git_branch, source.git_token, source.git_ssh_key)
+    repo, sha = git_build.checkout(job, cfg.builds_dir, cfg.data_dir, spec.slug, source.git_url or "", source.git_branch, source.git_token, source.git_ssh_key, source.git_commit)
     folder = git_build.inside(repo, source.build_context)
     if not folder.is_dir():
         raise JobFailed(tr("node.git.no_folder", folder=source.build_context))

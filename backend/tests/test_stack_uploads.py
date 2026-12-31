@@ -27,7 +27,7 @@ def test_upload_adds_files_and_keeps_data_and_own_files(tmp_path):
     assert stack_uploads.add_zip(root, "web", archive, 10**6, True) == 2
     assert (root / "web" / "Dockerfile").read_text() == "FROM x" and (root / "web" / "conf" / ".env").read_text() == "ok"
     assert (root / "web" / "dane" / "baza.db").read_text() == "dane"
-    assert compose.read_stack(root, "web") == {"name": "web", "compose": "services: {web: {build: .}}", "env": {"HASLO": "tajne"}}
+    assert compose.read_stack(root, "web") == {"name": "web", "compose": "services: {web: {build: .}}", "env": {"HASLO": "tajne"}, "git": None}
     assert [f["path"] for f in stack_uploads.list_files(root, "web")["files"]] == ["Dockerfile", "conf/.env", "dane/baza.db"]
 
 

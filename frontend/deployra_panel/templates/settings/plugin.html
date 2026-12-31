@@ -1,0 +1,62 @@
+{% extends "settings/_layout.html" %}
+{% from "_macros.html" import copy_pill, empty with context %}
+{% block crumbs %}<div class="crumbs"><a href="/settings/plugins">{{ t("settings.tab_plugins") }}</a> /</div>{% endblock %}
+{% block settings %}
+{% if fields %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-sliders"></i> {{ t("nav.settings") }}</h3><span class="spacer"></span><span class="muted small mono">{{ plugin.manifest.version }}</span></div>
+  <form class="card-body stack" hx-post="/settings/plugins/{{ plugin.id }}/settings" hx-swap="none">
+    <div class="form-grid">
+      {% for f in fields %}{% set s = f.spec %}
+      <div class="field {{ 'full' if s.type in ('textarea', 'switch') }}">
+        {% if s.type == "switch" %}
+        <label class="check"><input type="checkbox" name="{{ s.key }}" value="1" {{ "checked" if f.value }}><span class="sw"></span><span>{{ text(s.label) }}</span></label>
+        {% else %}
+        <label for="p-{{ s.key }}">{{ text(s.label) }}{% if s.required %} *{% endif %}</label>
+        {% if s.type == "textarea" %}<textarea class="input" id="p-{{ s.key }}" name="{{ s.key }}" rows="4" placeholder="{{ s.placeholder }}">{{ f.value or "" }}</textarea>
+        {% elif s.type == "select" %}
+        <select class="input" id="p-{{ s.key }}" name="{{ s.key }}">
+          {% if not s.required %}<option value=""></option>{% endif %}
+          {% for value, label in s.options.items() %}<option value="{{ value }}" {{ "selected" if value == f.value }}>{{ text(label) }}</option>{% endfor %}
+        </select>
+        {% elif s.type == "secret" %}
+        <input class="input mono" type="password" id="p-{{ s.key }}" name="{{ s.key }}" autocomplete="new-password" placeholder="{{ t('plugins.secret_saved') if f.value else s.placeholder }}">
+        {% if f.value and not s.required %}<label class="check small"><input type="checkbox" name="clear_{{ s.key }}" value="1"><span class="sw"></span><span>{{ t("plugins.secret_clear") }}</span></label>{% endif %}
+        {% else %}
+        <input class="input" id="p-{{ s.key }}" name="{{ s.key }}" type="{{ {'number': 'number', 'url': 'url'}.get(s.type, 'text') }}" {% if s.type == "number" %}step="any"{% endif %}
+               {% if s.min is not none %}min="{{ s.min }}"{% endif %} {% if s.max is not none %}max="{{ s.max }}"{% endif %} value="{{ f.value if f.value is not none else '' }}" placeholder="{{ s.placeholder }}">
+        {% endif %}{% endif %}
+        {% if s.hint %}<div class="hint">{{ text(s.hint) }}</div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <div class="row"><button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>
+  </form>
+</div>
+{% endif %}
+
+{% if hooks %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-link-45deg"></i> {{ t("plugins.hooks") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("plugins.hooks_text") }}</div>
+    {% for h in hooks %}
+    <div class="field">
+      <span class="label">{{ h.label }}</span>
+      <div class="row" style="gap: 8px"><span class="trunc" style="min-width: 0">{{ copy_pill(h.url) }}</span>
+        <button class="btn sm ghost" type="button" hx-post="/settings/plugins/{{ plugin.id }}/hooks/{{ h.name }}/renew" hx-swap="none" hx-confirm="{{ t('plugins.hook_renew_confirm') }}" data-danger><i class="bi bi-arrow-repeat"></i> {{ t("plugins.hook_renew") }}</button></div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if plugin.tools %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-robot"></i> {{ t("plugins.tools") }}</h3></div>
+  <div class="card-body row" style="gap: 6px; flex-wrap: wrap">{% for name in plugin.tools %}<span class="badge mono">{{ name }}</span>{% endfor %}</div>
+</div>
+{% endif %}
+
+{% if not (fields or hooks or plugin.tools) %}<div class="card">{{ empty("sliders", t("plugins.no_settings")) }}</div>{% endif %}
+{% endblock %}

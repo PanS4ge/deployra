@@ -19,6 +19,10 @@ from .compose import run_streaming
 
 
 REMOTE_TIMEOUT = 90
+HISTORY_DEPTH = 1000  # commitów, gdy serwer nie wydaje pojedynczego
+MAX_COMPOSE = 512_000
+MAX_FOUND = 40
+STANDARD = ("compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml")
 
 
 def _auth_env(token: str | None) -> dict[str, str]:
@@ -47,8 +51,9 @@ def _git(job: Job, args: list[str], cwd: Path | None, env: dict[str, str], token
     run_streaming(job, cmd, cwd=cwd, env={"GIT_TERMINAL_PROMPT": "0", **_auth_env(token), **env}, shown=shown)
 
 
-def checkout(job: Job, builds_dir: Path, data_dir: Path, slug: str, url: str, branch: str, token: str | None, ssh_key: str | None) -> tuple[Path, str]:
-    """Zwraca (katalog repozytorium, sha). Klon płytki (--depth 1)."""
+def checkout(job: Job, builds_dir: Path, data_dir: Path, slug: str, url: str, branch: str, token: str | None, ssh_key: str | None,
+             commit: str | None = None) -> tuple[Path, str]:  # fmt: skip
+    """Zwraca (katalog repozytorium, sha). Klon płytki (--depth 1); `commit` — wcześniejsza wersja zamiast końca gałęzi."""
     work = builds_dir / slug
     work.mkdir(parents=True, exist_ok=True)
     repo = work / "repo"
@@ -62,11 +67,41 @@ def checkout(job: Job, builds_dir: Path, data_dir: Path, slug: str, url: str, br
     else:
         shutil.rmtree(repo, ignore_errors=True)
         _git(job, ["clone", "--depth", "1", "--branch", branch, url, str(repo)], None, env, token, f"git clone {_safe_url(url)} ({branch})")
+    if commit:
+        _go_to(job, repo, env, token, branch, commit)
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=False).stdout.strip()
     if not sha:
         raise JobFailed(tr("node.git.no_commit"))
     job.log(f"Commit {sha[:12]}")
     return repo, sha
+
+
+def _go_to(job: Job, repo: Path, env: dict[str, str], token: str | None, branch: str, commit: str) -> None:
+    """Przełącza pobrane repozytorium na wskazany commit. Nie każdy serwer Gita wydaje pojedynczy commit, wtedy pobieramy historię gałęzi."""
+
+    def here() -> bool:
+        return subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=repo, capture_output=True, check=False).returncode == 0
+
+    if not here():
+        try:
+            _git(job, ["fetch", "--depth", "1", "origin", commit], repo, env, token, f"git fetch origin {commit[:12]}")
+        except JobFailed:
+            _git(job, ["fetch", "--depth", str(HISTORY_DEPTH), "origin", branch], repo, env, token, f"git fetch origin {branch}")
+        if not here():
+            raise JobFailed(tr("node.git.commit_gone", commit=commit[:12]))
+    _git(job, ["checkout", "--force", commit], repo, env, None, f"git checkout {commit[:12]}")
+    _git(job, ["clean", "-fdx"], repo, env, None, "git clean -fdx")
+
+
+def subject(repo: Path) -> str:
+    """Pierwsza linia opisu commita, do historii wersji."""
+    done = subprocess.run(["git", "log", "-1", "--format=%s"], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    return done.stdout.strip()[:150] if done.returncode == 0 else ""
+
+
+def tracked(repo: Path) -> list[str]:
+    done = subprocess.run(["git", "ls-files", "-z"], cwd=repo, capture_output=True, check=True)
+    return [name for name in done.stdout.decode("utf-8", errors="surrogateescape").split("\0") if name]
 
 
 def remote_heads(data_dir: Path, builds_dir: Path, url: str, token: str | None, ssh_key: str | None) -> dict[str, Any]:
@@ -97,6 +132,54 @@ def inspect(data_dir: Path, builds_dir: Path, source: Any) -> dict[str, Any]:
         if not folder.is_dir():
             raise JobFailed(tr("node.git.no_folder", folder=source.build_context))
         return {"branch": branch, "branches": sorted(heads["branches"]), "found": detect(folder)}
+
+
+def composes(data_dir: Path, builds_dir: Path, source: Any) -> dict[str, Any]:
+    """Pliki compose w repozytorium (bywa ich kilka: produkcja, testy, przykłady) — człowiek wybiera, który wdrożyć."""
+    heads = remote_heads(data_dir, builds_dir, source.git_url, source.git_token, source.git_ssh_key)
+    branch = source.git_branch if source.git_branch in heads["branches"] else heads["default"]
+    if not branch:
+        raise JobFailed(tr("node.git.empty_repo"))
+    with tempfile.TemporaryDirectory(dir=_made(builds_dir), prefix=".git-", ignore_cleanup_errors=True) as tmp:
+        repo = Path(tmp) / "repo"
+        _quiet(["clone", "--quiet", "--depth", "1", "--branch", branch, source.git_url, str(repo)], None,
+               {"GIT_LFS_SKIP_SMUDGE": "1", **_auth_env(source.git_token), **_ssh_env(Path(tmp), data_dir, source.git_ssh_key)})  # fmt: skip
+        return {"branch": branch, "branches": sorted(heads["branches"]), "sha": heads["branches"].get(branch), "files": _compose_files(repo)}
+
+
+def _compose_files(repo: Path) -> list[dict[str, Any]]:
+    from .compose import parse_compose
+
+    names = [n for n in tracked(repo) if n.lower().endswith((".yml", ".yaml")) and "node_modules" not in n.split("/")]
+    names.sort(key=lambda n: (n.count("/"), STANDARD.index(n.rsplit("/", 1)[-1]) if n.rsplit("/", 1)[-1] in STANDARD else len(STANDARD), n))
+    found: list[dict[str, Any]] = []
+    for name in names:
+        text = _text(repo, name, MAX_COMPOSE)
+        if text is None or "services" not in text:
+            continue
+        try:
+            services = parse_compose(text)["services"]
+        except ValueError:
+            continue
+        if not any(isinstance(s, dict) and (s.get("image") or s.get("build") or s.get("extends")) for s in services.values()):
+            continue
+        folder = name.rpartition("/")[0]
+        beside = [f"{folder}/{n}".lstrip("/") for n in (".env.example", ".env.sample", ".env.dist", "env.example")]
+        example = next((sample for sample in (_text(repo, n, 64_000) for n in beside) if sample is not None), "")
+        found.append({"path": name, "compose": text, "services": [str(s) for s in services], "example": example})
+        if len(found) >= MAX_FOUND:
+            break
+    return found
+
+
+def _text(repo: Path, name: str, limit: int) -> str | None:
+    path = repo / name
+    try:
+        if not path.resolve().is_relative_to(repo.resolve()) or not path.is_file() or path.stat().st_size > limit:
+            return None
+        return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _made(path: Path) -> Path:

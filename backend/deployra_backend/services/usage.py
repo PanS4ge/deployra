@@ -165,6 +165,7 @@ class UsageSampler:
         with self._lock:  # zapominamy kontenery, których już nie ma
             alive = {c["Id"] for c in raw_containers}
             self._prev = {k: v for k, v in self._prev.items() if k in alive}
+        ctx.vitals.memory.note_used(sum(c["mem"] or 0 for c in containers))
         self._in_stack &= alive
         stack_files.follow(ctx, raw_containers, self._in_stack)
         return {"apps": aggregate(containers), "containers": containers, "cut_off": netns.cut_off(ctx, raw_containers)}

@@ -25,18 +25,27 @@ class Sealer:
     PREFIX = "v1:"
 
     def __init__(self, key_path: Path) -> None:
-        if not key_path.exists():
-            key_path.write_bytes(AESGCM.generate_key(bit_length=256))
-            try:
-                os.chmod(key_path, 0o600)
-            except OSError:
-                pass
-        self._key = key_path.read_bytes()
-        self._aes = AESGCM(self._key)
+        self._path = key_path
+        if key_path.exists():
+            self.key = key_path.read_bytes()
+            self._aes = AESGCM(self.key)
+        else:
+            self.replace(AESGCM.generate_key(bit_length=256))
+
+    def replace(self, key: bytes) -> None:
+        """Nowy klucz panelu (pierwszy start, wczytanie pełnej kopii). Sekrety zapisane starym przestają się otwierać."""
+        aes, tmp = AESGCM(key), self._path.with_name(self._path.name + ".tmp")
+        tmp.write_bytes(key)
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(self._path)
+        self.key, self._aes = key, aes
 
     def derive(self, purpose: str) -> bytes:
         """Osobny klucz do podpisów (HMAC) dla danego celu — nie ten sam co do szyfrowania sekretów."""
-        return hmac.new(self._key, b"deployra:" + purpose.encode(), hashlib.sha256).digest()
+        return hmac.new(self.key, b"deployra:" + purpose.encode(), hashlib.sha256).digest()
 
     def seal(self, value: str | bytes | None) -> str | None:
         if value is None or value == "":

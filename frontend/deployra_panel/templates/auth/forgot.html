@@ -1,0 +1,17 @@
+{% extends "auth_base.html" %}
+{% block content %}
+<div class="card glow">
+  <div class="card-head"><h2><i class="bi bi-key"></i> {{ t("mail.reset_title") }}</h2></div>
+  <div class="card-body">
+    <form class="stack" hx-post="/login/forgot" hx-swap="none">
+      <div class="small muted">{{ t("mail.forgot_hint") }}</div>
+      <div class="field">
+        <label for="email">{{ t("common.email") }}</label>
+        <input class="input" id="email" name="email" type="email" autocomplete="username" required autofocus>
+      </div>
+      <button class="btn primary" type="submit"><span class="spin"></span><i class="bi bi-send"></i> {{ t("mail.forgot_send") }}</button>
+      <a class="small muted" href="/login" style="text-align: center">{{ t("fwd.back") }}</a>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -6,18 +6,23 @@ import asyncio
 import json
 import re
 import socket
-
+import tempfile
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
 from deployra_common.i18n import tr
+from deployra_common.jobs import JobFailed
 from deployra_common.schemas import ContainerSpec, NetworkSpec, VolumeSpec
+from deployra_common.server import receive_verified_upload
 
 from ..context import Context, get_ctx
-from ..services import disk, docker_svc
+from ..services import disk, docker_svc, transfer
 from . import job_response, signed, signed_upload
 
 router = APIRouter(prefix="/api", dependencies=[Depends(signed)])
@@ -121,15 +126,24 @@ def container_profile(cid: str, client: Any = Depends(dk)) -> dict:
 
 
 @router.api_route("/containers/{cid}/action/quick/{action_id}", methods=["GET", "POST"])
-def container_quick_action(cid: str, action_id: str, client: Any = Depends(dk)):
-    code, output, is_dump, filename = docker_svc.run_quick_action(client, cid, action_id)
+def container_quick_action(cid: str, action_id: str, client: Any = Depends(dk), ctx: Context = Depends(get_ctx)):
+    code, output, is_dump, filename = _disk_call(docker_svc.run_quick_action, client, cid, action_id, transfer.spool(ctx.config))
     if is_dump:
-        return Response(
-            content=output,
-            media_type="application/gzip",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
+        size = output.seek(0, 2)
+        output.seek(0)
+        return _send(docker_svc.pieces(output), size, "application/gzip", f'attachment; filename="{filename}"')
     return {"exit_code": code, "output": output}
+
+
+def _disk_call(fn: Callable, *args: Any) -> Any:
+    try:
+        return fn(*args)
+    except JobFailed as exc:  # za mało miejsca na dysku
+        raise HTTPException(507, str(exc)) from exc
+
+
+def _send(body: Iterator[bytes], size: int, media_type: str, disposition: str) -> StreamingResponse:
+    return StreamingResponse(body, media_type=media_type, headers={"Content-Length": str(size), "Content-Disposition": disposition})
 
 
 class ExecRequest(BaseModel):
@@ -145,16 +159,26 @@ def container_exec_run(cid: str, body: ExecRequest, client: Any = Depends(dk)) -
 
 @router.post("/containers/{cid}/action/restore")
 async def container_restore(cid: str, request: Request, client: Any = Depends(dk)) -> dict:
-    """Przywrócenie zrzutu bazy (surowe body, gzip). Podpis żądania już obejmuje całe body."""
-    payload = await request.body()
-    return await asyncio.to_thread(docker_svc.restore_dump, client, cid, payload)
+    """Przywrócenie zrzutu bazy (surowe body, gzip) dla panelu sprzed 6.0.0; nowszy wysyła plik na `/restore`."""
+    return await asyncio.to_thread(docker_svc.restore_dump, client, cid, await request.body())
 
 
 @router.post("/containers/{cid}/action/restore-test")
 async def container_restore_test(cid: str, request: Request, client: Any = Depends(dk)) -> dict:
-    """Próbne przywrócenie zrzutu w tymczasowym kontenerze obok; bazy w `cid` nie dotyka."""
-    payload = await request.body()
-    return await asyncio.to_thread(docker_svc.restore_test, client, cid, payload)
+    """Próbne przywrócenie zrzutu dla panelu sprzed 6.0.0."""
+    return await asyncio.to_thread(docker_svc.restore_test, client, cid, await request.body())
+
+
+@upload_router.post("/containers/{cid}/restore")
+async def container_restore_file(cid: str, request: Request, test: bool = False, client: Any = Depends(dk), ctx: Context = Depends(get_ctx)) -> dict:
+    """Przywrócenie zrzutu bazy przez plik na dysku. `test`: na próbę, w tymczasowym kontenerze obok; bazy w `cid` nie dotyka."""
+    cfg = ctx.config
+    await asyncio.to_thread(_disk_call, transfer.need_room, cfg, int(request.headers.get("content-length") or 0))
+    with tempfile.TemporaryDirectory(dir=cfg.srv_dir) as tmp:
+        dump = Path(tmp) / "dump.gz"
+        await receive_verified_upload(request, str(dump), cfg.max_transfer_mb * 1024 * 1024)
+        work = docker_svc.restore_test if test else docker_svc.restore_dump
+        return await asyncio.to_thread(_disk_call, work, client, cid, dump, lambda need: transfer.need_room(cfg, need))
 
 
 # po trasach „restore”: wcześniej przechwytywałaby je jako nieznaną akcję
@@ -225,13 +249,13 @@ def container_files_read(cid: str, path: str, client: Any = Depends(dk)) -> dict
 
 
 @router.get("/containers/{cid}/files/download")
-def container_files_download(cid: str, path: str, client: Any = Depends(dk)) -> Response:
+def container_files_download(cid: str, path: str, client: Any = Depends(dk), ctx: Context = Depends(get_ctx)) -> StreamingResponse:
     from urllib.parse import quote
 
-    filename, data = _files_call(docker_svc.get_container_file_bytes, client, cid, path)
+    filename, body, size = _disk_call(_files_call, docker_svc.download_container_file, client, cid, path, transfer.spool(ctx.config))
     disposition = f"attachment; filename*=UTF-8''{quote(filename)}"  # polskie znaki nie psują nagłówka
     media = "application/zip" if filename.endswith(".zip") else "application/octet-stream"
-    return Response(content=data, media_type=media, headers={"Content-Disposition": disposition})
+    return _send(body, size, media, disposition)
 
 
 @router.post("/containers/{cid}/files/write")
@@ -259,10 +283,6 @@ async def container_files_upload_tar(cid: str, request: Request, dir_path: str =
                                      ctx: Context = Depends(get_ctx)) -> dict:  # fmt: skip
     """Pliki i foldery jako archiwum tar strumieniem na dysk — pamięć węzła nie rośnie z rozmiarem wysyłki."""
     import tarfile
-    import tempfile
-    from pathlib import Path
-
-    from deployra_common.server import receive_verified_upload
 
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / "upload.tar"

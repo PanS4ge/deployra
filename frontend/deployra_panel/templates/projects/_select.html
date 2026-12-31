@@ -1,0 +1,9 @@
+{# lista projektów w formularzu aplikacji; bez projektów pola nie ma #}
+{% if projects %}
+<div class="field"><label for="f-project">{{ t("projects.one") }}</label>
+  <select class="select" id="f-project" name="project_id">
+    <option value="">{{ t("projects.no_project") }}</option>
+    {% for p in projects %}<option value="{{ p.id }}" {{ "selected" if p.id == current }}>{{ p.name }}</option>{% endfor %}
+  </select>
+</div>
+{% endif %}

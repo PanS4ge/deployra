@@ -1,0 +1,4 @@
+{# karty pluginów: miejsce w `place`, na stronie aplikacji także `app` #}
+{% for c in panel.plugins.cards(place, user) %}
+<div class="card plugin-card" hx-get="/plugins/{{ c.plugin }}/_card/{{ c.index }}{% if place == "app" %}?app={{ app.id }}{% endif %}" hx-trigger="load, {{ c.plugin }}-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
+{% endfor %}

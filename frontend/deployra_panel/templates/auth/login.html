@@ -1,7 +1,7 @@
 {% extends "auth_base.html" %}
 {% block content %}
 <div class="card glow">
-  <div class="card-body">
+  <div class="card-body stack">
     <form class="stack" hx-post="/login" hx-swap="none">
       <input type="hidden" name="next" value="{{ next }}">
       <div class="field">
@@ -13,7 +13,15 @@
         <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
       </div>
       <button class="btn primary" type="submit"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("auth.login") }}</button>
+      {% if forgot %}<a class="small muted" href="/login/forgot" style="text-align: center">{{ t("mail.forgot") }}</a>{% endif %}
     </form>
+    {% if passkey or providers %}
+    <div class="or-line"><span>{{ t("sso.or") }}</span></div>
+    <div class="stack" style="gap: 8px">
+      {% if passkey %}<button type="button" class="btn" x-data="{ busy: false }" :disabled="busy" @click="busy = true; passkeyLogin({{ next | jsonattr }}).finally(() => busy = false)"><i class="bi bi-fingerprint"></i> {{ t("passkey.login") }}</button>{% endif %}
+      {% for p in providers %}<a class="btn" href="/login/sso/{{ p.id }}?next={{ next | urlencode }}" hx-boost="false"><i class="bi bi-{{ p.icon }}"></i> {{ t("sso.login_with", name=p.name) }}</a>{% endfor %}
+    </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

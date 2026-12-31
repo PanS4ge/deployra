@@ -156,7 +156,7 @@ def test_refreshed_copy_replaces_files_without_leaving_backups(ctx, monkeypatch)
         (work / "index.html").write_text(text, encoding="utf-8")
         inner = ctx.config.srv_dir / "bundle"
         inner.mkdir(exist_ok=True)
-        transfer._tar_dir(work, inner / "files.tar.gz")
+        transfer._tar_dir(ctx.config, work, inner / "files.tar.gz")
         (inner / "manifest.json").write_text('{"slug": "www", "files": true}', encoding="utf-8")
         tid = transfer.new_id()
         transfer.transfer_dir(ctx.config).mkdir(parents=True, exist_ok=True)

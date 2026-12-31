@@ -2,13 +2,19 @@ import os
 
 os.environ.setdefault("DEPLOYRA_SCRYPT_N", "16384")  # testy: tańszy scrypt (produkcja 2^15, p=3)
 
+import functools
 import re
 
 import pytest
+from fastapi.dependencies import utils as fastapi_utils
 from fastapi.testclient import TestClient
 
 from deployra_panel.app import create_app
 from deployra_panel.config import Config
+
+# FastAPI czyta podpisy wszystkich tras przy pierwszym żądaniu, a testy stawiają panel od nowa setki razy (2 s za każdym).
+# Podpis funkcji się nie zmienia, więc wystarczy go odczytać raz na proces.
+fastapi_utils.get_typed_signature = functools.cache(fastapi_utils.get_typed_signature)
 
 
 @pytest.fixture

@@ -85,7 +85,8 @@ async def add(panel: Any, provider: str, base_url: str, token: str, name: str = 
 
 
 def in_use(panel: Any, account_id: int) -> list[str]:
-    return [a["name"] for a in panel.db.all("apps") if (a.get("git") or {}).get("account") == account_id]
+    rows = panel.db.all("apps") + panel.db.all("stacks")
+    return [row["name"] for row in rows if (row.get("git") or {}).get("account") == account_id]
 
 
 def repo_of(account: dict[str, Any] | None, url: str | None) -> str | None:

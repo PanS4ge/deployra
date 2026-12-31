@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, app_icon, empty with context %}
+{% set url = "/projects/" ~ project.id %}
+{% set may = has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+{% set people = has(user, P.ALLOW_MODIFYING_USERS) %}
+{% macro remove(kind, id) -%}
+  {% if may %}<button class="btn sm ghost icon" title="{{ t('projects.take_out') }}" aria-label="{{ t('projects.take_out') }}" hx-post="{{ url }}/items/{{ kind }}/{{ id }}/remove" hx-swap="none"><i class="bi bi-x-lg"></i></button>{% endif %}
+{%- endmacro %}
+{% macro perm_boxes(current="") -%}
+  <div class="row" style="gap: 12px; flex-wrap: wrap">
+    {% for p in perms %}<label class="check small"><input type="checkbox" name="perm_{{ p }}" value="1" {{ "checked" if p in current }}><span class="sw"></span><span>{{ t("servers.perm." ~ names[p]) }}</span></label>{% endfor %}
+  </div>
+{%- endmacro %}
+{% block crumbs %}<div class="crumbs"><a href="/projects">{{ t("projects.title") }}</a> /</div>{% endblock %}
+{% block heading %}<span class="row" style="gap: 10px; display: inline-flex; --project: {{ colors.get(project.color) }}"><span class="project-dot"></span> <span>{{ title }}</span></span>{% endblock %}
+{% block actions %}
+{% if (apps or stacks) and has(user, P.ALLOW_MODIFY_DOCKERS) and has(user, P.ALLOW_DEPLOYMENT) %}
+<button class="btn ghost" hx-post="{{ url }}/run/start" hx-swap="none"><span class="spin"></span><i class="bi bi-play-fill"></i> {{ t("projects.do_start") }}</button>
+<button class="btn ghost" hx-post="{{ url }}/run/restart" hx-swap="none" hx-confirm="{{ t('projects.restart_confirm', name=project.name) }}"><span class="spin"></span><i class="bi bi-arrow-clockwise"></i> {{ t("projects.do_restart") }}</button>
+<button class="btn ghost" hx-post="{{ url }}/run/stop" hx-swap="none" hx-confirm="{{ t('projects.stop_confirm', name=project.name) }}"><span class="spin"></span><i class="bi bi-stop-fill"></i> {{ t("projects.do_stop") }}</button>
+{% endif %}
+{% endblock %}
+{% block content %}
+{% if project.note %}<div class="dim" style="white-space: pre-line; overflow-wrap: anywhere">{{ project.note }}</div>{% endif %}
+
+<div class="card" x-data="{ adding: false }">
+  <div class="card-head"><h3><i class="bi bi-folder2-open"></i> {{ t("projects.inside") }}</h3>
+    {% if has(user, P.ALLOW_DEPLOYMENT) %}<a class="btn sm ghost" href="/apps/new?project={{ project.id }}"><i class="bi bi-rocket-takeoff"></i> {{ t("apps.new") }}</a>{% endif %}
+    {% if may %}<button type="button" class="btn sm" @click="adding = !adding; if (adding) htmx.ajax('GET', '{{ url }}/add', { target: '#project-add', swap: 'innerHTML' })"><i class="bi bi-plus-lg"></i> {{ t("common.add") }}</button>{% endif %}
+  </div>
+  {% if may %}<div class="card-body" id="project-add" x-show="adding" x-cloak><span class="muted small">{{ t("common.loading") }}</span></div>{% endif %}
+  {% if apps or stacks or dbs %}
+  <div class="table-wrap"><table class="table project-items"><tbody>
+    {% for a in apps %}<tr>
+      <td><div class="row" style="gap: 10px; flex-wrap: nowrap">{{ app_icon(a, 22) }}<div style="min-width: 0"><a class="name" href="/apps/{{ a.id }}">{{ a.name }}</a><div class="small muted">{{ t("servers.kind_app") }} · {{ nodes.get(a.node_id, "—") }}{% if a.domains %} · {{ a.domains[0] }}{% endif %}</div></div></div></td>
+      <td>{{ status_badge(a.status) }}</td>
+      <td class="mono small">{% if a.usage %}{{ "%.0f" | format(a.usage.cpu or 0) }}% · {{ a.usage.mem | bytes }}{% endif %}</td>
+      <td class="right">{{ remove("app", a.id) }}</td>
+    </tr>{% endfor %}
+    {% for s in stacks %}<tr>
+      <td><div class="row" style="gap: 10px; flex-wrap: nowrap"><i class="bi bi-layers"></i><div style="min-width: 0"><a class="name" href="{{ s.href }}">{{ s.name }}</a><div class="small muted">{{ t("projects.stack") }} · {{ nodes.get(s.node_id, "—") }}</div></div></div></td>
+      <td></td><td></td><td class="right">{{ remove("stack", s.id) }}</td>
+    </tr>{% endfor %}
+    {% for d in dbs %}<tr>
+      <td><div class="row" style="gap: 10px; flex-wrap: nowrap"><i class="bi bi-database"></i><div style="min-width: 0">{% if has(user, P.ALLOW_DATABASES) %}<a class="name" href="/databases/c{{ d.id }}">{{ d.name }}</a>{% else %}<span class="name">{{ d.name }}</span>{% endif %}<div class="small muted">{{ t("projects.db") }} · {{ nodes.get(d.node_id, "—") }}</div></div></div></td>
+      <td></td><td></td><td class="right">{{ remove("db", d.id) }}</td>
+    </tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}{{ empty("folder2", t("projects.nothing_title"), t("projects.nothing_text")) }}{% endif %}
+</div>
+
+{% if people %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-people"></i> {{ t("projects.access") }}</h3></div>
+  <div class="card-body small dim">{{ t("projects.access_hint") }}</div>
+  {% if members %}<div class="table-wrap"><table class="table"><tbody>
+    {% for m in members %}<tr>
+      <td style="min-width: 180px"><span class="name">{{ m.email }}</span>{% if not m.scoped %}<div class="small muted">{{ t("projects.sees_all") }}</div>{% endif %}</td>
+      <td><form hx-post="{{ url }}/members" hx-trigger="change" hx-swap="none"><input type="hidden" name="user_id" value="{{ m.user_id }}"><input type="hidden" name="quiet" value="1">{{ perm_boxes(m.perms) }}</form></td>
+      <td class="right"><button class="btn sm ghost icon" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}" hx-post="{{ url }}/members/{{ m.user_id }}/remove" hx-swap="none"><i class="bi bi-x-lg"></i></button></td>
+    </tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+  {% if accounts %}
+  <form class="card-body stack" hx-post="{{ url }}/members" hx-swap="none">
+    <select class="select" name="user_id" aria-label="{{ t('common.user') }}">{% for u in accounts %}<option value="{{ u.id }}">{{ u.email }}{% if not u.scoped %} ({{ t("projects.sees_all") }}){% endif %}</option>{% endfor %}</select>
+    {{ perm_boxes("PL") }}
+    <div class="row" style="justify-content: flex-end"><button class="btn primary"><i class="bi bi-person-plus"></i> {{ t("projects.give_access") }}</button></div>
+  </form>{% endif %}
+</div>
+{% endif %}
+
+{% if may %}
+<form class="card" hx-post="{{ url }}" hx-swap="none">
+  <div class="card-head"><h3><i class="bi bi-gear"></i> {{ t("nav.settings") }}</h3></div>
+  <div class="card-body form-grid">{% include "projects/_form.html" %}
+    <div class="row between" style="grid-column: 1 / -1">
+      <button type="button" class="btn danger" hx-post="{{ url }}/delete" hx-swap="none" hx-confirm="{{ t('projects.delete_confirm', name=project.name) }}"><i class="bi bi-trash"></i> {{ t("projects.delete") }}</button>
+      <button class="btn primary"><i class="bi bi-check-lg"></i> {{ t("common.save") }}</button>
+    </div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

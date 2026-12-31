@@ -1,0 +1,12 @@
+{# nazwa, kolor i opis projektu; `project` puste przy nowym #}
+<div class="field"><label for="p-name">{{ t("common.name") }}</label>
+  <input class="input" id="p-name" name="name" value="{{ project.name if project else '' }}" maxlength="60" required placeholder="{{ t('projects.name_ph') }}"></div>
+<div class="field"><label>{{ t("projects.color") }}</label>
+  <div class="row project-colors">
+    {% for key, hex in colors.items() %}
+    <label title="{{ t('projects.colors.' ~ key) }}"><input type="radio" name="color" value="{{ key }}" {{ "checked" if (project.color if project else "violet") == key }} aria-label="{{ t('projects.colors.' ~ key) }}"><span style="background: {{ hex }}"></span></label>
+    {% endfor %}
+  </div>
+</div>
+<div class="field full"><label for="p-note">{{ t("common.description") }}</label>
+  <textarea class="textarea" id="p-note" name="note" rows="2" maxlength="500">{{ project.note or "" if project else "" }}</textarea></div>

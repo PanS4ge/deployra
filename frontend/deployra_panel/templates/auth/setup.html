@@ -1,7 +1,21 @@
 {% extends "auth_base.html" %}
 {% block content %}
-<div class="card glow wide">
-  <form hx-post="/setup" hx-swap="none">
+<div class="card glow wide" x-data="{ restore: false }">
+  <form hx-post="/setup/restore" hx-encoding="multipart/form-data" hx-swap="none" x-show="restore" x-cloak>
+    <div class="card-head"><h2><i class="bi bi-arrow-counterclockwise"></i> {{ t("fullbackup.setup_title") }}</h2></div>
+    <div class="card-body form-grid">
+      <div class="small muted full">{{ t("fullbackup.setup_hint") }}</div>
+      <div class="field full"><label for="r-code">{{ t("setup.code") }}</label><input class="input mono" id="r-code" name="setup_code" required autocomplete="off" placeholder="XXXX-XXXX-XXXX">
+        <div class="hint">{{ t("setup.code_hint") }}</div></div>
+      <div class="field"><label for="r-file">{{ t("fullbackup.file") }}</label><input class="input" id="r-file" type="file" name="file" accept=".dpb" required></div>
+      <div class="field"><label for="r-pass">{{ t("fullbackup.password") }}</label><input class="input" id="r-pass" type="password" name="password" autocomplete="off" required></div>
+    </div>
+    <div class="card-body row between" style="border-top: 1px solid var(--border)">
+      <button class="btn ghost" type="button" @click="restore = false"><i class="bi bi-arrow-left"></i> {{ t("common.back") }}</button>
+      <button class="btn primary" type="submit"><span class="spin"></span><i class="bi bi-arrow-counterclockwise"></i> {{ t("backup.restore") }}</button>
+    </div>
+  </form>
+  <form hx-post="/setup" hx-swap="none" x-show="!restore">
     <div class="card-head"><h2><i class="bi bi-person-badge"></i> {{ t("setup.admin_account") }}</h2></div>
     <div class="card-body form-grid">
       <div class="field full"><label>{{ t("setup.code") }}</label><input class="input mono" name="setup_code" required autocomplete="off" placeholder="XXXX-XXXX-XXXX">
@@ -39,7 +53,8 @@
         <div class="small">{{ t("setup.database", db=t("setup.db_sqlite") if db == "sqlite" else "MySQL/MariaDB") }}</div>
       </div>
     </div>
-    <div class="card-body row" style="justify-content: flex-end; border-top: 1px solid var(--border)">
+    <div class="card-body row between" style="border-top: 1px solid var(--border)">
+      <button class="btn ghost" type="button" @click="restore = true"><i class="bi bi-arrow-counterclockwise"></i> {{ t("fullbackup.setup_link") }}</button>
       <button class="btn primary" type="submit"><span class="spin"></span><i class="bi bi-stars"></i> {{ t("setup.start") }}</button>
     </div>
   </form>

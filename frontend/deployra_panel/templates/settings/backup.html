@@ -240,6 +240,29 @@
     </div>
   </div>
 
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-safe"></i> {{ t("fullbackup.title") }}</h3>{% if config.password %}<span class="badge ok"><i class="bi bi-check-circle"></i> {{ t("fullbackup.auto_on") }}</span>{% endif %}</div>
+    <div class="card-body stack">
+      <div class="small dim">{{ t("fullbackup.hint") }}</div>
+      {% if full_access %}
+      <div class="grid grid-2">
+        <form class="field" hx-post="/settings/backup/full" hx-swap="none">
+          <label for="full-pass">{{ t("fullbackup.now") }}</label>
+          <div class="row" style="gap: 8px"><input class="input" id="full-pass" style="flex: 1 1 200px" type="password" name="password" minlength="{{ min_password }}" autocomplete="new-password" placeholder="{{ t('fullbackup.password') }}" required>
+            <button class="btn primary"><span class="spin"></span><i class="bi bi-download"></i> {{ t("backup.download") }}</button></div>
+          <div class="hint">{{ t("fullbackup.password_hint") }}</div>
+        </form>
+        <form class="field" hx-post="/settings/backup/password" hx-swap="none">
+          <label for="auto-pass">{{ t("fullbackup.auto") }}</label>
+          <div class="row" style="gap: 8px"><input class="input" id="auto-pass" style="flex: 1 1 200px" type="password" name="password" minlength="{{ min_password }}" autocomplete="new-password" placeholder="{{ '••••••••' if config.password else t('fullbackup.password') }}">
+            <button class="btn"><i class="bi bi-check-lg"></i> {{ t("common.save") }}</button></div>
+          <div class="hint">{{ t("fullbackup.auto_hint") }}</div>
+        </form>
+      </div>
+      {% else %}<div class="small muted">{{ t("fullbackup.need_full") }}</div>{% endif %}
+    </div>
+  </div>
+
   <div class="grid grid-2">
     <div class="card">
       <div class="card-head"><h3><i class="bi bi-download"></i> {{ t("backup.export") }}</h3></div>
@@ -254,7 +277,9 @@
     <div class="card">
       <div class="card-head"><h3><i class="bi bi-upload"></i> {{ t("backup.restore_title") }}</h3></div>
       <form class="card-body stack" hx-post="/settings/backup/import" hx-encoding="multipart/form-data" hx-swap="none" hx-confirm="{{ t('backup.restore_confirm') }}" data-danger>
-        <input class="input" type="file" name="file" accept=".json" required>
+        <input class="input" type="file" name="file" accept=".json,.dpb" aria-label="{{ t('fullbackup.file') }}" required>
+        <input class="input" type="password" name="password" autocomplete="off" placeholder="{{ t('fullbackup.restore_password') }}" aria-label="{{ t('fullbackup.restore_password') }}">
+        <div class="small muted">{{ t("fullbackup.restore_hint") }}</div>
         <div class="row" style="justify-content: flex-end"><button class="btn danger"><i class="bi bi-arrow-counterclockwise"></i> {{ t("backup.restore") }}</button></div>
       </form>
     </div>

@@ -138,3 +138,19 @@ def test_composer_runs_only_when_the_repository_needs_it(api, ctx, repo, monkeyp
     commit(repo, {"composer.json": "{}"})
     assert deploy(api, spec)["job"]["status"] == "ok"
     assert ctx.docker.api.oneoff_runs[0]["image"] == "composer:2"
+
+
+def test_return_to_an_earlier_commit(api, ctx, repo, monkeypatch):
+    real = git_build.checkout
+    monkeypatch.setattr(git_build, "checkout", lambda job, b, d, slug, url, branch, *rest: real(job, b, d, slug, repo.as_uri(), "trunk", *rest))
+    commit(repo, {"app.py": "app = 1\n"})
+    source = {"kind": "runtime", "runtime": "python-script", "git_url": "https://example.com/r.git", "git_branch": "trunk"}
+    first = deploy(api, {"slug": "bot", "source": source})["job"]["result"]
+    assert len(first["sha"]) == 40 and first["subject"]
+    commit(repo, {"app.py": "app = 2\n"})
+    second = deploy(api, {"slug": "bot", "source": source})["job"]["result"]
+    assert second["sha"] != first["sha"]
+    back = deploy(api, {"slug": "bot", "source": {**source, "git_commit": first["sha"]}})
+    assert back["job"]["result"]["sha"] == first["sha"], back["lines"]
+    assert (ctx.config.sites_dir / "bot" / "app.py").read_text() == "app = 1\n"
+    assert api.request("POST", "/api/apps/deploy", json={"slug": "bot", "source": {**source, "git_commit": "--upload-pack=x"}}).status_code == 422

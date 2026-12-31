@@ -594,12 +594,13 @@ async def delete_stream(request: Request, stream_id: int, panel: Panel = Depends
 def _acl_page(request: Request, panel: Panel, acl: dict, title: str):
     import time
 
-    from ..services import access_accounts, access_keys
+    from ..services import access_accounts, access_keys, sso
 
     return render(request, "proxy/access_form.html", title=title, acl=acl, acl_mode=access_accounts.mode_of(acl) if acl.get("id") else "none",
                   panel_users=_panel_users(panel), accounts=access_accounts.accounts(panel, acl["id"]) if acl.get("id") else [],
                   sessions=access_accounts.sessions_of(panel, acl["id"]) if acl.get("id") else [], now_ts=time.time(),
-                  keys=access_keys.listing(panel, acl["id"]) if acl.get("id") else [])  # fmt: skip
+                  keys=access_keys.listing(panel, acl["id"]) if acl.get("id") else [],
+                  providers=[p for p in sso.providers(panel) if p["enabled"]])  # fmt: skip
 
 
 @router.get("/proxy/access/new")
@@ -626,7 +627,7 @@ def _panel_users(panel: Panel) -> list[dict[str, Any]]:
 
 @router.post("/proxy/access/save")
 async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(require(Permission.ALLOW_PROXY))):
-    from ..services import access_accounts, access_keys
+    from ..services import access_accounts, access_keys, sso
 
     form = await request.form()
     acl_id = int(form.get("id") or 0) or None
@@ -661,6 +662,14 @@ async def save_acl(request: Request, panel: Panel = Depends(get_panel), user: di
             values["passphrase"] = None
         elif phrase:
             values["passphrase"] = await run_in_threadpool(access_accounts.hash_passphrase, phrase)
+        if "sso_allow" in form or mode != "deployra":
+            chosen = {int(v) for v in form.getlist("sso_providers") if str(v).isdigit()} & {p["id"] for p in sso.providers(panel)} if mode == "deployra" else set()
+            allow = sso.parse_allow(str(form.get("sso_allow") or "")) if chosen else []
+            if chosen and not allow:
+                raise ValueError(t("sso.need_allow"))
+            if chosen and values["require_totp"]:
+                raise ValueError(t("sso.no_totp"))  # nie wiemy, czy dostawca pytał o drugi składnik
+            values["sso"] = {"providers": sorted(chosen), "allow": allow} if chosen else None
         if values["require_totp"] and values.get("passphrase", (old or {}).get("passphrase")):
             raise ValueError(t("access.passphrase_totp"))  # wspólne hasło omijałoby wymagany drugi składnik
     except (ValidationError, ValueError) as exc:

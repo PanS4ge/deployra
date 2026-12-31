@@ -14,6 +14,7 @@ RUN apk add --no-cache --virtual .build build-base libffi-dev \
     && apk del .build
 
 COPY frontend/deployra_panel ./deployra_panel
+COPY examples ./examples
 RUN python -m compileall -q /app/deployra_panel
 
 LABEL deployra.component=panel

@@ -93,6 +93,8 @@
     if (xhr.status >= 400 && !trigger) window.toast((I18N.error_status || "Error {status}").replace("{status}", xhr.status), "err");
   }
 
+  window.followHtmx = followHtmx;
+
   // ---------- Menedżer plików kontenera (edytor w modalu, drag&drop) ----------
   document.addEventListener("alpine:init", () => {
     Alpine.data("containerFiles", (urls) => {
@@ -177,10 +179,8 @@
 
   // ---------- Źródło „Git” w kreatorze i ustawieniach aplikacji ----------
   document.addEventListener("alpine:init", () => {
-    Alpine.data("gitSource", (o) => ({
-      account: String(o.account ?? ""), appId: o.app || "", url: o.url, branch: o.branch, dir: o.dir, sdir: o.sdir,
-      rt: o.runtime, gentry: o.entry, gstart: o.start, ginstall: o.install,
-      repos: [], branches: [], q: "", open: false, loading: false, busy: false, note: "", bad: false,
+    const gitRepo = (o) => ({  // konto, lista repozytoriów, adres i gałąź; po wyborze woła `inspect()`
+      account: String(o.account ?? ""), url: o.url, branch: o.branch, repos: [], branches: [], q: "", open: false, loading: false, busy: false, note: "", bad: false,
       async loadRepos(q) {
         if (!this.account) { this.repos = []; return; }
         this.loading = true;
@@ -194,21 +194,48 @@
         Object.assign(this, {url: repo.url, branch: repo.branch, q: repo.name, open: false});
         this.inspect();
       },
+      async ask(address, more) {  // wysyła repozytorium do sprawdzenia; null, gdy się nie udało (powód jest pod polem)
+        const field = (name) => this.$root.closest("form").querySelector(`[name="${name}"]`)?.value || "";
+        const body = new URLSearchParams({git_url: this.url, git_branch: this.branch, git_account: this.account, git_token: field("git_token"), git_ssh_key: field("git_ssh_key"), ...more});
+        Object.assign(this, {busy: true, note: "", bad: false});
+        const res = await fetch(address, {method: "POST", body, headers: {"X-CSRF-Token": document.querySelector("meta[name=csrf-token]").content}}).catch(() => null);
+        const data = res ? await res.json().catch(() => null) : null;
+        this.busy = false;
+        if (!res?.ok || !data) { Object.assign(this, {bad: true, note: data?.error || I18N.offline}); return null; }
+        Object.assign(this, {branch: data.branch, branches: data.branches});
+        return data;
+      },
+    });
+    Alpine.data("stackGit", (o) => ({
+      ...gitRepo(o), kind: "git", path: o.path, files: [], host: [],
+      init() { if (o.like) this.inspect(); },
+      async inspect() {
+        const data = await this.ask(`/nodes/${o.node}/stacks/git/files?ep=${o.ep}`, {like: o.like});
+        if (!data) return;
+        this.files = data.files;
+        const found = data.files.find((f) => f.path === this.path) || (data.files.length === 1 && !o.like ? data.files[0] : null);
+        if (found) this.pick(found);
+        else Object.assign(this, {path: "", host: [], bad: !data.files.length || !!o.like, note: data.files.length ? I18N.stack_pick : I18N.stack_no_files});
+      },
+      pick(file) {
+        Object.assign(this, {path: file.path, host: file.host || []});
+        const form = this.$root, env = form.querySelector("#stack-env"), box = form.querySelector("#stack-compose");
+        if (!o.like && (!env.value.trim() || env.dataset.example === env.value)) { env.value = file.example; env.dataset.example = file.example; }  // własnych zmiennych nie ruszamy
+        box.value = file.compose;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+    }));
+    Alpine.data("gitSource", (o) => ({
+      ...gitRepo(o), appId: o.app || "", dir: o.dir, sdir: o.sdir, rt: o.runtime, gentry: o.entry, gstart: o.start, ginstall: o.install,
       useRuntime(id) {
         const info = this.rts[id] || {};
         Object.assign(this, {rt: id, gentry: "", gstart: "", ginstall: "", cport: info.port || ""});
         if ("mem" in this) this.mem = info.memory || this.mem;
       },
       async inspect() {
-        const field = (name) => this.$root.closest("form").querySelector(`[name="${name}"]`)?.value || "";
-        const body = new URLSearchParams({git_url: this.url, git_branch: this.branch, build_context: this.dir || ".", git_account: this.account, app_id: this.appId,
-          node_id: field("node_id"), git_token: field("git_token"), git_ssh_key: field("git_ssh_key")});
-        Object.assign(this, {busy: true, note: "", bad: false});
-        const res = await fetch("/git/inspect", {method: "POST", body, headers: {"X-CSRF-Token": document.querySelector("meta[name=csrf-token]").content}}).catch(() => null);
-        const data = res ? await res.json().catch(() => null) : null;
-        this.busy = false;
-        if (!res?.ok || !data) { Object.assign(this, {bad: true, note: data?.error || I18N.offline}); return; }
-        Object.assign(this, {branch: data.branch, branches: data.branches});
+        const node = this.$root.closest("form").querySelector('[name="node_id"]')?.value || "";
+        const data = await this.ask("/git/inspect", {build_context: this.dir || ".", app_id: this.appId, node_id: node});
+        if (!data) return;
         const found = data.found;
         if (!found) { this.note = I18N.git_unknown; return; }
         this.gmode = found.mode;
@@ -311,12 +338,15 @@
       // kontenery spoza aplikacji (wszystkie węzły): ładowane przy pierwszym włączeniu przełącznika
       const OTHER_STATE = { running: ["running"], stopped: STOPPED, error: ["dead", "restarting"], sleeping: [] };
       return {
-        q: "", status: load("apps.status", ""), sort: load("apps.sort", "name"), ranks: {}, matches: {},
+        q: "", status: load("apps.status", ""), sort: load("apps.sort", "name"), project: "", ranks: {}, matches: {},
         others: load("apps.others", "") === "1", othersLoaded: false,
         init() {
           this.$watch("sort", (v) => { save("apps.sort", v); this.recompute(); });
           this.$watch("status", (v) => { save("apps.status", v); this.recompute(); });
           this.$watch("q", () => this.recompute());
+          const kept = load("apps.project", "");  // projekt mógł zniknąć albo stracić ostatnią aplikację
+          this.project = items.some((it) => String(it.project) === kept) ? kept : "";
+          this.$watch("project", (v) => { save("apps.project", v); this.recompute(); });
           this.recompute();
           if (this.others) this.$nextTick(() => this.loadOthers());
         },
@@ -340,7 +370,7 @@
           const matches = {};
           for (const it of items) {
             const okStatus = !this.status || (this.status === "stopped" ? STOPPED.includes(it.status) : it.status === this.status);
-            matches[it.id] = okStatus && words.every((w) => it.text.includes(w));
+            matches[it.id] = okStatus && (!this.project || String(it.project) === this.project) && words.every((w) => it.text.includes(w));
           }
           const ranks = {};
           [...items].sort(SORTS[this.sort] || byName).forEach((it, i) => { ranks[it.id] = i; });
@@ -821,3 +851,62 @@ window.pushCard = function (key, known) {
     },
   };
 };
+
+// Klucze dostępu (passkeys): serwer daje opcje w JSON-ie (dane binarne jako base64url), przeglądarka je podpisuje
+(() => {
+  const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const text = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const post = (url, body, json) => fetch(url, {method: "POST", body: json ? JSON.stringify(body) : body, headers: {
+    "HX-Request": "true", "X-CSRF-Token": (document.querySelector("meta[name=csrf-token]") || {}).content || "", ...(json ? {"Content-Type": "application/json"} : {})}});
+  const finish = (res) => window.followHtmx({status: res.status, getResponseHeader: (name) => res.headers.get(name)});
+  const ids = (list) => (list || []).map((c) => ({...c, id: bytes(c.id)}));
+  const pack = (c) => {
+    const response = {};
+    for (const key of ["clientDataJSON", "attestationObject", "authenticatorData", "signature", "userHandle"]) if (c.response[key]) response[key] = text(c.response[key]);
+    return {id: c.id, rawId: text(c.rawId), type: c.type, authenticatorAttachment: c.authenticatorAttachment || null, clientExtensionResults: {}, response};
+  };
+  const say = (error) => window.toast({NotAllowedError: I18N.passkey_cancelled, AbortError: I18N.passkey_cancelled, InvalidStateError: I18N.passkey_exists}[error.name] || error.message || String(error), "err");
+  const ready = () => {
+    if (window.PublicKeyCredential && navigator.credentials) return true;
+    window.toast(I18N.passkey_unsupported, "err");
+    return false;
+  };
+
+  window.passkeyLogin = async (next) => {
+    if (!ready()) return;
+    try {
+      const res = await post("/login/passkey/options");
+      if (!res.ok) return finish(res);
+      const options = await res.json();
+      const credential = await navigator.credentials.get({publicKey: {...options, challenge: bytes(options.challenge), allowCredentials: ids(options.allowCredentials)}});
+      finish(await post("/login/passkey", {credential: pack(credential), next}, true));
+    } catch (error) { say(error); }
+  };
+
+  window.passkeyCard = () => ({
+    busy: false,
+    async add(form) {
+      if (!ready()) return;
+      this.busy = true;
+      try {
+        const res = await post("/account/passkeys/options", new URLSearchParams(new FormData(form)));
+        if (!res.ok) return finish(res);
+        const options = await res.json();
+        const credential = await navigator.credentials.create({publicKey: {...options, challenge: bytes(options.challenge),
+          user: {...options.user, id: bytes(options.user.id)}, excludeCredentials: ids(options.excludeCredentials)}});
+        finish(await post("/account/passkeys", {credential: pack(credential), name: form.elements.name.value}, true));
+      } catch (error) { say(error); } finally { this.busy = false; }
+    },
+  });
+
+  // Ustawienia → Poczta: wybór znanej skrzynki wpisuje adresy serwerów
+  window.mailForm = (presets) => ({
+    use(key) {
+      const form = this.$root, preset = presets[key];
+      for (const name of ["smtp_host", "smtp_port", "smtp_security", "imap_host"]) form.elements[name].value = preset[name];
+      form.elements.imap_port.value = 993;
+      form.elements.imap_security.value = "ssl";
+      form.elements.smtp_username.focus();
+    },
+  });
+})();

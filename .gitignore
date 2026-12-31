@@ -29,6 +29,8 @@ legacy/
 
 # Środowisko deweloperskie (scripts/dev_stack.py)
 .dev/
+# kopie robione przez panel uruchomiony z repozytorium
+/frontend/backups/
 
 # Lokalne skrypty robocze / diagnostyczne w katalogu głównym
 /check_*.py

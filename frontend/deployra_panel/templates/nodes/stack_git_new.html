@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block crumbs %}<div class="crumbs"><a href="/nodes/{{ node.id }}">{{ node.name }}</a> / <a href="/nodes/{{ node.id }}/stacks{{ epq }}">{{ t("stacks.crumb") }}</a> /</div>{% endblock %}
+{% block content %}
+{% if not edit %}{% include "nodes/_stack_source.html" %}{% endif %}
+{% if git_since %}<div class="callout warn"><i class="bi bi-arrow-up-circle"></i><div class="small">{{ t("guest.old_node", version=git_since) }}</div></div>
+{% else %}
+{% if like and like.last_error and edit %}<div class="callout err"><i class="bi bi-x-octagon"></i><div class="small" style="white-space: pre-line; overflow-wrap: anywhere">{{ like.last_error }}</div></div>{% endif %}
+{% set accounts = GIT_ACCOUNTS(panel) %}
+{% set src = {"git_token": own.token, "git_ssh_key": own.ssh_key} %}
+{% set read_label = t("stackgit.read") %}
+<form class="stack" hx-post="/nodes/{{ node.id }}/stacks/git{{ epq }}" hx-swap="none" x-data="stackGit({{ {
+    'node': node.id, 'ep': ep, 'like': like.id if like else '', 'account': conf.account or '', 'url': conf.url or '', 'branch': conf.branch or 'main', 'path': conf.path or '',
+  } | tojson | forceescape }})">
+  {% if like %}<input type="hidden" name="like" value="{{ like.id }}">{% endif %}
+  {% if edit %}<input type="hidden" name="edit" value="{{ like.id }}"><input type="hidden" name="name" value="{{ stack.name }}">{% endif %}
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-git"></i> {{ t("stackgit.repo") }}</h3></div>
+    <div class="card-body stack">
+      {% if not edit %}
+      <div class="field"><label for="stack-name">{{ t("stacks.name") }}</label>
+        <input class="input mono" id="stack-name" name="name" value="{{ stack.name }}" required pattern="[a-z0-9][a-z0-9_\-]*" maxlength="63" placeholder="{{ t('stacks.name_placeholder') }}"></div>
+      {% endif %}
+      {% include "partials/git_repo.html" %}
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h3><i class="bi bi-filetype-yml"></i> {{ t("stackgit.which") }}</h3></div>
+    <div class="card-body stack">
+      <input type="hidden" name="path" :value="path">
+      <div class="small muted" x-show="!files.length && !path">{{ t("stackgit.which_first") }}</div>
+      <div class="small" x-show="!files.length && path" x-cloak><span class="mono" x-text="path"></span></div>
+      <div class="choice-cards" x-show="files.length" x-cloak>
+        <template x-for="f in files" :key="f.path">
+          <label class="choice"><input type="radio" name="path_choice" :value="f.path" :checked="f.path === path" @change="pick(f)"><i class="bi bi-filetype-yml"></i>
+            <div style="min-width: 0"><b class="mono" style="overflow-wrap: anywhere" x-text="f.path"></b><span x-text="f.services.join(', ')"></span></div></label>
+        </template>
+      </div>
+      <div class="callout warn" x-show="host.length" x-cloak><i class="bi bi-shield-exclamation"></i>
+        <div class="stack small" style="gap: 10px; min-width: 0"><div style="overflow-wrap: anywhere">{{ t("stackgit.host_found") }} <span x-text="host.join('; ')"></span></div>
+          {% if not has(user, P.ALLOW_DOCKER_HOST) %}<div>{{ t("stackgit.host_ask") }}</div>{% endif %}</div></div>
+      {% if has(user, P.ALLOW_DOCKER_HOST) %}
+      <div {% if not (like and not like.strict) %}x-show="host.length" x-cloak{% endif %}>
+        <label class="check"><input type="checkbox" name="host" value="1" {{ "checked" if like and not like.strict }}><span class="sw"></span><span>{{ t("stackgit.host_allow") }}</span></label>
+        <div class="hint small muted">{{ t("stackgit.host_hint") }}</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  <div class="grid stack-editor" x-show="path && (files.length || {{ 'true' if like else 'false' }})" x-cloak x-data="stackFile">
+    <div class="card">
+      <div class="card-head"><h3><i class="bi bi-filetype-yml"></i> <span class="mono" x-text="path"></span></h3></div>
+      <div class="card-body"><textarea class="textarea tall" id="stack-compose" name="compose" spellcheck="false" readonly aria-label="docker-compose.yml">{{ stack.compose }}</textarea></div>
+    </div>
+    <div class="stack">
+      <div class="card">
+        <div class="card-head"><h3><i class="bi bi-eye"></i> {{ t("stacks.preview") }}</h3></div>
+        <div class="card-body stack" id="stack-check" hx-post="/nodes/{{ node.id }}/stacks/check{{ epq }}" hx-params="compose,env,profiles"
+             hx-trigger="input delay:300ms from:#stack-compose, input delay:600ms from:#stack-env, change" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
+          {% if stack.compose %}{% include "nodes/_stack_check.html" %}{% endif %}
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3><i class="bi bi-key"></i> .env</h3></div>
+        <div class="card-body stack">
+          <textarea class="textarea" id="stack-env" name="env" rows="8" spellcheck="false" placeholder="POSTGRES_PASSWORD=...">{{ env_text }}</textarea>
+          <div class="hint small muted">{{ t("stackgit.env_hint") }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-body stack">
+      <label class="check"><input type="checkbox" name="git_auto" value="1" {{ "checked" if not like or conf.auto }}><span class="sw"></span><span>{{ t("git.auto") }}</span></label>
+      <label class="check"><input type="checkbox" name="pull" value="1"><span class="sw"></span><span>{{ t("stacks.pull_before") }}</span></label>
+      <div class="row" style="justify-content: flex-end">
+        <a class="btn ghost" href="/nodes/{{ node.id }}/stacks{{ epq }}">{{ t("common.cancel") }}</a>
+        <button class="btn primary" :disabled="!path"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("stacks.save_deploy") }}</button>
+      </div>
+    </div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

@@ -25,7 +25,7 @@ from loguru import logger
 
 from ..context import Panel, get_panel
 from ..i18n import lang, t
-from ..services import access_accounts, access_keys, forward_auth
+from ..services import access_accounts, access_keys, forward_auth, sso
 from ..web import redirect, safe_next, templates
 
 router = APIRouter()
@@ -87,10 +87,12 @@ def _page(request: Request, panel: Panel, host: str, acl: dict, *, status: int =
     if acl.get("allow_panel", 1) and domain and step == "login":
         start = f"{forward_auth.START_PATH}?" + urlencode({"rd": f"https://{host}{rd}"})
         panel_login = f"https://{domain}/login?" + urlencode({"next": start})
+    back = urlencode({"rd": f"https://{host}{rd}"})
+    outside = [{**p, "url": f"https://{domain}/login/sso/{p['id']}?{back}"} for p in sso.of_list(panel, acl)] if domain and step == "login" else []
     response = templates.TemplateResponse(
         request, "auth/forward_login.html",
         {"t": t, "lang": lang(), "host": host, "csrf": csrf, "rd": rd, "step": step, "panel_login": panel_login,
-         "shared": bool(acl.get("passphrase")), "has_accounts": bool(access_accounts.accounts(panel, acl["id"])), **ctx},
+         "shared": bool(acl.get("passphrase")), "has_accounts": bool(access_accounts.accounts(panel, acl["id"])), "outside": outside, **ctx},
         status_code=status,
     )  # fmt: skip
     response.set_cookie(CSRF_COOKIE, csrf, max_age=1800, httponly=True, secure=_https(request), samesite="strict", path="/__deployra_auth")
@@ -317,15 +319,34 @@ def forward_start(request: Request, rd: str = "", panel: Panel = Depends(get_pan
 def forward_callback(request: Request, token: str = "", panel: Panel = Depends(get_panel)):
     """Host aplikacji: wymienia token na sesję dla tego hosta (bez ciasteczka panelu) i wraca do rd."""
     host = forward_auth.hostname(request.headers.get("host"))
+    if guest := forward_auth.consume_sso(panel, token, host):
+        return _sso_enter(request, panel, host, *guest)
     taken = forward_auth.consume_token(panel, token, host)
     user = forward_auth.authorize(panel, host, taken[0]) if taken else None
     acl = forward_auth.site_acl(panel, host) if user else None
     if not taken or not user or not acl:
         return PlainTextResponse(t("auth.forward_expired"), status_code=401, headers={"Cache-Control": "no-store"})
     raw = access_accounts.create_session(panel, acl, host, _ip(request, panel), request.headers.get("user-agent"), user_id=user["id"])
-    response = RedirectResponse(f"https://{host}{taken[1]}", status_code=302)
-    secure = True  # callback zawsze przez https:// (adres buduje forward_auth.start)
-    response.set_cookie(COOKIE_SECURE if secure else COOKIE_PLAIN, raw, max_age=int(acl.get("session_hours") or 12) * 3600,
-                        httponly=True, secure=secure, samesite="lax", path="/")  # fmt: skip
+    return _landed(acl, raw, host, taken[1])
+
+
+def _landed(acl: dict, raw: str, host: str, path: str) -> Response:
+    """Sesja na hoście aplikacji. Callback zawsze idzie przez https:// (adres buduje forward_auth)."""
+    response = RedirectResponse(f"https://{host}{path}", status_code=302)
+    response.set_cookie(COOKIE_SECURE, raw, max_age=int(acl.get("session_hours") or access_accounts.DEFAULT_SESSION_HOURS) * 3600,
+                        httponly=True, secure=True, samesite="lax", path="/")  # fmt: skip
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _sso_enter(request: Request, panel: Panel, host: str, provider_id: int, email: str, path: str) -> Response:
+    """Osoba bez konta, potwierdzona przez Google, GitHub albo inny serwer z listy dostępu."""
+    from ..services import audit
+
+    acl = forward_auth.site_acl(panel, host)
+    if not acl or not sso.still_allowed(panel, acl, provider_id, email):
+        return PlainTextResponse(t("auth.forward_expired"), status_code=401, headers={"Cache-Control": "no-store"})
+    ip = _ip(request, panel)
+    raw = access_accounts.create_session(panel, acl, host, ip, request.headers.get("user-agent"), sso=(provider_id, email))
+    audit.record(panel, "access_login", email=email, ip=ip, target=host)
+    return _landed(acl, raw, host, path)

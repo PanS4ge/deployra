@@ -7,17 +7,26 @@ nie widzi /var/lib/docker — katalog transferu ma tę samą ścieżkę na hośc
 
 Tą samą paczką robi się klon aplikacji (`import_copy`): dane trafiają pod nową nazwę i do nowych wolumenów, a oryginał
 rusza z powrotem zaraz po spakowaniu (`resume`).
+
+Na małym serwerze paczka nie może zaszkodzić temu, co działa: pakowanie ustępuje aplikacjom procesor, a gdy na dysku robi się
+ciasno, przerywa się i sprząta po sobie.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
 import shutil
 import tarfile
+import tempfile
+import threading
 import time
+import zlib
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from deployra_common.i18n import tr
@@ -29,11 +38,15 @@ from . import apps, compose, docker_svc, runtime, static_sites, vpn
 from .vitals import format_bytes
 
 HELPER_IMAGE = "alpine:3.20"
+RESERVE = 512 * 1024**2  # tyle wolnego miejsca zostaje dla aplikacji (na małym dysku 5%)
+STEP, WATCH = 32 * 1024**2, 2.0  # co ile bajtów i co ile sekund patrzymy na wolne miejsce
+QUIET = 128  # udział w procesorze (zwykły kontener ma 1024): liczy się dopiero, gdy procesora brakuje
 SKIP_FILES = (".deployra", "node_modules")  # odbudowywane przy wdrożeniu na nowym węźle
 _ID = re.compile(r"^[0-9a-f]{16}$")
 _VOLUME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$")
 _ANONYMOUS = re.compile(r"^[0-9a-f]{64}$")
 _PROJECT, _KEY = "com.docker.compose.project", "com.docker.compose.volume"
+SYSTEM_PATHS = ("/proc", "/sys", "/dev", "/run", "/var/run", "/boot", "/var/lib/docker", "/var/lib/deployra", "/etc/localtime", "/etc/timezone", "/usr")
 _PAIRED = "plugins/DeployraBridge/config.yml"  # sekret parowania serwera Minecraft: kopia z nim podszywałaby się pod oryginał
 
 
@@ -51,15 +64,98 @@ def new_id() -> str:
     return secrets.token_hex(8)
 
 
+def _room(cfg: Any, need: int = 0) -> str | None:
+    """Czego brakuje, żeby zapisać `need` bajtów i zostawić zapas (None = miejsce jest)."""
+    disk = shutil.disk_usage(cfg.srv_dir)
+    need += min(RESERVE, disk.total // 20)
+    return None if disk.free >= need else tr("node.transfer.no_space", free=format_bytes(disk.free), need=format_bytes(need))
+
+
+def need_room(cfg: Any, need: int = 0) -> None:
+    if problem := _room(cfg, need):
+        raise JobFailed(problem)
+
+
+@contextlib.contextmanager
+def _watch_disk(cfg: Any, stop: Callable[[], Any]) -> Iterator[list[str]]:
+    """Patrzy na dysk w trakcie pracy kontenera i woła `stop`, zanim skończy się miejsce."""
+    done, found = threading.Event(), []
+
+    def look() -> None:
+        while not done.wait(WATCH):
+            if problem := _room(cfg):
+                found.append(problem)
+                with contextlib.suppress(Exception):  # kontener mógł właśnie skończyć
+                    stop()
+                return
+
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    try:
+        yield found
+    finally:
+        done.set()
+        thread.join()
+
+
+class Careful:
+    """Plik do zapisu, który co `STEP` bajtów sprawdza, czy zostało miejsce. Bez ścieżki: tymczasowy, znika po zamknięciu."""
+
+    def __init__(self, cfg: Any, path: Path | None = None) -> None:
+        self.cfg, self.file, self.left = cfg, open(path, "wb") if path else tempfile.TemporaryFile(dir=cfg.srv_dir), 0
+
+    def write(self, data: bytes) -> int:
+        if self.left <= 0:
+            need_room(self.cfg, STEP)
+            self.left = STEP
+        self.left -= len(data)
+        return self.file.write(data)
+
+    def flush(self) -> None:
+        self.file.flush()
+
+    def tell(self) -> int:
+        return self.file.tell()
+
+    def read(self, size: int = -1) -> bytes:
+        return self.file.read(size)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return self.file.seek(offset, whence)
+
+    def close(self) -> None:
+        self.file.close()
+
+    def __enter__(self) -> Careful:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.file.close()
+
+
+def careful(cfg: Any, path: Path) -> Careful:
+    """Plik do zapisu, który pilnuje miejsca na dysku."""
+    return Careful(cfg, path)
+
+
+def spool(cfg: Any) -> Callable[[], Careful]:
+    """Pliki tymczasowe na duże zrzuty i archiwa, które nie zapchają dysku."""
+    return lambda: Careful(cfg)
+
+
 def _helper(ctx: Any, job: Job, binds: dict[str, dict[str, str]], command: list[str]) -> None:
     client = ctx.docker
+    need_room(ctx.config)
     runtime.ensure_image(client, job, HELPER_IMAGE)
-    host_config = client.api.create_host_config(binds=binds, network_mode="none")
+    host_config = client.api.create_host_config(binds=binds, network_mode="none", cpu_shares=QUIET)
     cid = client.api.create_container(HELPER_IMAGE, command=command, labels={docker_svc.SYSTEM_LABEL: "transfer"},
                                       host_config=host_config)["Id"]  # fmt: skip
     try:
         client.api.start(cid)
-        code = client.api.wait(cid, timeout=6 * 3600).get("StatusCode", 1)
+        with _watch_disk(ctx.config, lambda: client.api.kill(cid)) as full:
+            code = client.api.wait(cid, timeout=6 * 3600).get("StatusCode", 1)
+        if full:
+            raise JobFailed(full[0])
         if code != 0:
             logs = client.api.logs(cid, tail=20)
             text = logs.decode(errors="replace") if isinstance(logs, bytes) else str(logs)
@@ -68,12 +164,12 @@ def _helper(ctx: Any, job: Job, binds: dict[str, dict[str, str]], command: list[
         client.api.remove_container(cid, force=True)
 
 
-def _tar_dir(source: Path, target: Path, skip: tuple[str, ...] = ()) -> None:
+def _tar_dir(cfg: Any, source: Path, target: Path, skip: tuple[str, ...] = ()) -> None:
     def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         parts = info.name.split("/")
         return None if len(parts) > 1 and parts[1] in skip else info
 
-    with tarfile.open(target, "w:gz") as tar:
+    with Careful(cfg, target) as out, tarfile.open(fileobj=out, mode="w|gz", compresslevel=6) as tar:  # poziom 9 pracuje parę razy dłużej dla 1–2%
         tar.add(source, arcname=".", filter=keep)
 
 
@@ -105,6 +201,23 @@ def _set_aside(path: Path, job: Job, quiet: bool = False) -> Path | None:
     if not quiet:
         job.log(tr("node.transfer.set_aside", path=str(path), backup=backup.name))
     return backup
+
+
+def host_folders(client: Any, name: str, root: Path) -> list[str]:
+    """Foldery i pliki hosta montowane w stacku spoza jego katalogu — kopia bierze je tylko na życzenie."""
+    found: dict[str, None] = {}
+    for c in client.api.containers(all=True, filters={"label": f"{_PROJECT}={name}"}):
+        for mount in (c.get("Mounts") or []) if (c.get("Labels") or {}).get(_PROJECT) == name else []:
+            source = str(mount.get("Source") or "").rstrip("/")
+            if mount.get("Type") == "bind" and source and not source.startswith(f"{root / name}/") and source != str(root / name) and _host_path_ok(source):
+                found[source] = None
+    return sorted(found)
+
+
+def _host_path_ok(path: str) -> bool:
+    """Dane, a nie system: bez całego dysku, gniazd i wirtualnych systemów plików."""
+    return bool(re.fullmatch(r"/[^\x00:]{1,400}", path)) and ".." not in path.split("/") and not path.endswith(".sock") \
+        and not any(path == bad or path.startswith(bad + "/") for bad in SYSTEM_PATHS)  # fmt: skip
 
 
 def app_volumes(ctx: Any, slug: str, spec: AppSpec) -> tuple[list[dict[str, Any]], list[str]]:
@@ -140,7 +253,7 @@ def _active(ctx: Any, slug: str, kind: str) -> bool:
 
 def set_running(ctx: Any, job: Job, slug: str, kind: str, running: bool) -> None:
     """Zatrzymanie aplikacji na czas pakowania (spójne dane) i ponowne uruchomienie, gdy coś pójdzie nie tak."""
-    check_slug(slug)
+    compose.check_name(slug)
     if kind == "compose":
         root = compose.stacks_root(ctx.config.stacks_dir, "local")
         if (root / slug / compose.COMPOSE_FILE).exists():
@@ -158,11 +271,20 @@ def set_running(ctx: Any, job: Job, slug: str, kind: str, running: bool) -> None
         job.log(tr("node.transfer.started" if running else "node.transfer.stopped", name=apps.container_name(slug)))
 
 
-def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool, resume: bool = False, data: bool = True) -> dict[str, Any]:
+def export_stack(ctx: Any, job: Job, name: str, stop: bool, folders: list[str]) -> dict[str, Any]:
+    """Kopia zwykłego stacka: jego katalog (plik, zmienne, `./dane`), wolumeny i wskazane foldery hosta."""
+    known = host_folders(ctx.docker, name, compose.stacks_root(ctx.config.stacks_dir, "local"))
+    spec: Any = SimpleNamespace(source=SimpleNamespace(kind="compose", git_static_dir=None), volumes=[])
+    # wskazany folder bierzemy też wtedy, gdy stack jest właśnie wyłączony i nie ma kontenerów, które by go pokazały
+    return export(ctx, job, name, spec, stop, resume=True, folders=[f for f in folders if _host_path_ok(f)], left=[f for f in known if f not in folders])
+
+
+def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool, resume: bool = False, data: bool = True, folders: list[str] | None = None,
+           left: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
     """`resume`: aplikacja rusza z powrotem zaraz po spakowaniu (klon), a nie zostaje zatrzymana (przenosiny).
     `data=False`: same pliki aplikacji, bez wolumenów i folderu `data`."""
     cfg, kind = ctx.config, spec.source.kind
-    check_slug(slug)
+    compose.check_name(slug)  # nazwa stacka może mieć „_”, a identyfikator aplikacji też tu pasuje
     transfer_id = new_id()
     root = transfer_dir(cfg)
     work = root / f".out-{transfer_id}"
@@ -173,14 +295,14 @@ def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool, resume: boo
             set_running(ctx, job, slug, kind, False)
             stopped = True
         manifest: dict[str, Any] = {"version": 1, "slug": slug, "kind": kind, "files": False, "stack": False, "volumes": [], "sftp": {}}
-        site = static_sites.site_dir(cfg.sites_dir, slug)
-        if (kind in ("static", "runtime") or (kind == "git" and spec.source.git_static_dir)) and site.is_dir():
+        has_files = kind in ("static", "runtime") or (kind == "git" and spec.source.git_static_dir)
+        if has_files and (site := static_sites.site_dir(cfg.sites_dir, slug)).is_dir():
             job.log(tr("node.transfer.packing_files"))
-            _tar_dir(site, work / "files.tar.gz", (*SKIP_FILES, *(() if data else KEEP_DIRS)) if kind == "runtime" else ())
+            _tar_dir(cfg, site, work / "files.tar.gz", (*SKIP_FILES, *(() if data else KEEP_DIRS)) if kind == "runtime" else ())
             manifest["files"] = True
         stack = compose.stacks_root(cfg.stacks_dir, "local") / slug
         if kind == "compose" and stack.is_dir():
-            _tar_dir(stack, work / "stack.tar.gz")
+            _tar_dir(cfg, stack, work / "stack.tar.gz")
             manifest["stack"] = True
         volumes, skipped = app_volumes(ctx, slug, spec) if data else ([], [])
         for volume in volumes:
@@ -188,7 +310,12 @@ def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool, resume: boo
             _helper(ctx, job, {volume["name"]: {"bind": "/v", "mode": "ro"}, str(work / "volumes"): {"bind": "/out", "mode": "rw"}},
                     ["tar", "czf", f"/out/{volume['name']}.tar.gz", "-C", "/v", "."])  # fmt: skip
             manifest["volumes"].append(volume)
-        for path in skipped:
+        for index, path in enumerate(folders or []):
+            job.log(tr("node.transfer.packing_volume", name=path))
+            _helper(ctx, job, {path: {"bind": "/v", "mode": "ro"}, str(work / "volumes"): {"bind": "/out", "mode": "rw"}},
+                    ["sh", "-c", f"if [ -d /v ]; then tar czf /out/host-{index}.tar.gz -C /v .; else tar czf /out/host-{index}.tar.gz -C / v; fi"])  # fmt: skip
+            manifest.setdefault("folders", []).append({"path": path, "file": f"host-{index}"})
+        for path in [*skipped, *(left or [])]:
             job.log(tr("node.transfer.skipped_bind", path=path))
         if resume:
             for name in _unlisted(ctx, slug, spec) if data else []:
@@ -197,10 +324,17 @@ def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool, resume: boo
                 set_running(ctx, job, slug, kind, True)
                 stopped = False
         manifest["sftp"] = {name: info for name, info in (ctx.state.get("sftp_users") or {}).items() if info.get("slug") == slug}
+        manifest["parts"] = _count_parts(work)
         (work / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         bundle = root / f"{transfer_id}.tar"
-        with tarfile.open(bundle, "w") as tar:
-            tar.add(work, arcname=".")
+        try:
+            with Careful(cfg, bundle) as out, tarfile.open(fileobj=out, mode="w|") as tar:
+                for path in sorted(p for p in work.rglob("*") if p.is_file()):  # część znika zaraz po dołożeniu, więc dane nie leżą tu dwa razy
+                    tar.add(path, arcname=path.relative_to(work).as_posix())
+                    path.unlink()
+        except BaseException:
+            bundle.unlink(missing_ok=True)
+            raise
         size = bundle.stat().st_size
         job.log(tr("node.transfer.packed", size=format_bytes(size)))
         return {"transfer": transfer_id, "size": size, "volumes": [v["name"] for v in volumes], "skipped": skipped}
@@ -213,16 +347,14 @@ def export(ctx: Any, job: Job, slug: str, spec: AppSpec, stop: bool, resume: boo
 
 
 def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str, replace: bool = False) -> dict[str, Any]:
-    """Rozpakowuje paczkę. To, co już leżało na jej miejscu, zostaje obok jako `.bak-…`; z `replace` (kopia na zapasowym
-    węźle odświeżana co jakiś czas) znika po udanym rozpakowaniu, a po nieudanym wraca na swoje miejsce."""
+    """Rozpakowuje paczkę. To, co już leżało na jej miejscu, zostaje obok jako `.bak-…`, a po błędzie wraca na miejsce;
+    z `replace` (kopia na zapasowym węźle odświeżana co jakiś czas) znika po udanym rozpakowaniu."""
     cfg = ctx.config
-    check_slug(slug)
+    compose.check_name(slug)
     bundle = bundle_path(cfg, transfer_id)
     if not bundle.is_file():
         raise JobFailed(tr("node.transfer.missing"))
-    free = shutil.disk_usage(cfg.srv_dir).free
-    if free < bundle.stat().st_size * 2:
-        raise JobFailed(tr("node.transfer.no_space", free=format_bytes(free), need=format_bytes(bundle.stat().st_size * 2)))
+    need_room(cfg, bundle.stat().st_size)
     work = transfer_dir(cfg) / f".in-{transfer_id}"
     aside: dict[Path, Path] = {}
 
@@ -237,6 +369,8 @@ def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str, replace: bool
         manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
         if manifest.get("slug") != slug:
             raise JobFailed(tr("node.transfer.wrong_app", slug=manifest.get("slug")))
+        found = _check(work, manifest)  # zanim ruszymy obecne dane
+        need_room(cfg, _unpacked(ctx, manifest, found))
         if manifest.get("files"):
             job.log(tr("node.transfer.unpacking_files"))
             site = static_sites.site_dir(cfg.sites_dir, slug)
@@ -257,16 +391,91 @@ def import_bundle(ctx: Any, job: Job, slug: str, transfer_id: str, replace: bool
             job.log(tr("node.transfer.unpacking_volume", name=name))
             _helper(ctx, job, {name: {"bind": "/v", "mode": "rw"}, str(work / "volumes"): {"bind": "/in", "mode": "ro"}},
                     ["sh", "-c", f"find /v -mindepth 1 -delete && tar xzf /in/{name}.tar.gz -C /v"])  # fmt: skip
+        for folder in manifest.get("folders") or []:  # folder hosta bywa wspólny, więc niczego w nim nie kasujemy
+            path, file = str(folder.get("path")), str(folder.get("file"))
+            if not _host_path_ok(path) or not re.fullmatch(r"host-\d{1,3}", file):
+                raise JobFailed(tr("node.transfer.bad_id"))
+            job.log(tr("node.transfer.unpacking_volume", name=path))
+            _helper(ctx, job, {path: {"bind": "/v", "mode": "rw"}, str(work / "volumes"): {"bind": "/in", "mode": "ro"}},
+                    ["sh", "-c", f"if [ -d /v ]; then tar xzf /in/{file}.tar.gz -C /v; else tar xzOf /in/{file}.tar.gz v > /v; fi"])  # fmt: skip
         imported = _import_sftp(ctx, job, manifest.get("sftp") or {}, slug)
         if replace:
             for backup in aside.values():
                 shutil.rmtree(backup, ignore_errors=True)
         return {"files": bool(manifest.get("files")), "volumes": [v["name"] for v in manifest.get("volumes") or []], "sftp": imported}
     except BaseException:
-        for path, backup in aside.items() if replace else ():
+        for path, backup in aside.items():
             shutil.rmtree(path, ignore_errors=True)
             backup.rename(path)
         raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        bundle.unlink(missing_ok=True)
+
+
+def _count(archive: Path) -> dict[str, int]:
+    """Przechodzi całe archiwum (gzip sprawdza przy tym sumy kontrolne) i liczy pliki oraz bajty."""
+    files = size = 0
+    with tarfile.open(archive, "r|gz") as tar:
+        for member in tar:
+            if member.isfile():
+                files, size = files + 1, size + member.size
+                stream = tar.extractfile(member)
+                while stream and stream.read(1 << 20):
+                    pass
+    return {"files": files, "size": size}
+
+
+def _count_parts(work: Path) -> dict[str, dict[str, int]]:
+    return {path.relative_to(work).as_posix(): _count(path) for path in sorted(work.rglob("*.tar.gz"))}
+
+
+def _check(work: Path, manifest: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Czy rozpakowana paczka ma wszystko, co obiecuje, i czy każde archiwum da się przeczytać do końca."""
+    try:
+        found = _count_parts(work)
+    except (OSError, tarfile.TarError, EOFError, zlib.error) as exc:
+        raise JobFailed(tr("node.transfer.damaged", error=str(exc)[:200])) from exc
+    wanted = [f"volumes/{v['name']}.tar.gz" for v in manifest.get("volumes") or []] + [f"volumes/{f['file']}.tar.gz" for f in manifest.get("folders") or []]
+    wanted += [name for name, key in (("files.tar.gz", "files"), ("stack.tar.gz", "stack")) if manifest.get(key)]
+    saved = manifest.get("parts") or {}  # paczka ze starszego węzła nie ma spisu
+    bad = [name for name in wanted if name not in found or (name in saved and saved[name] != found[name])]
+    if bad:
+        raise JobFailed(tr("node.transfer.damaged", error=", ".join(bad)))
+    return found
+
+
+def _unpacked(ctx: Any, manifest: dict[str, Any], found: dict[str, dict[str, int]]) -> int:
+    """Ile przybędzie na dysku. Wolumen, który już jest, zostanie zastąpiony, a poprzednie pliki aplikacji zostają obok."""
+    there = set()
+    for volume in manifest.get("volumes") or []:
+        with contextlib.suppress(Exception):  # brak wolumenu
+            ctx.docker.api.inspect_volume(volume["name"])
+            there.add(f"volumes/{volume['name']}.tar.gz")
+    return sum(part["size"] for name, part in found.items() if name not in there)
+
+
+def verify(ctx: Any, job: Job, transfer_id: str) -> dict[str, Any]:
+    """Próba odtworzenia bez dotykania aplikacji: całość rozpakowuje się na bok i porównuje z tym, co zapisała kopia. Paczka potem znika.
+    Brak miejsca na próbę to nie wina kopii, więc wtedy wynik ma tylko `skipped`."""
+    cfg = ctx.config
+    bundle = bundle_path(cfg, transfer_id)
+    if not bundle.is_file():
+        raise JobFailed(tr("node.transfer.missing"))
+    work = transfer_dir(cfg) / f".in-{transfer_id}"
+    try:
+        if problem := _room(cfg, bundle.stat().st_size):
+            job.log(problem)
+            return {"skipped": problem}
+        try:
+            _untar(bundle, work)
+            manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, tarfile.TarError, EOFError) as exc:
+            raise JobFailed(tr("node.transfer.damaged", error=str(exc)[:200])) from exc
+        found = _check(work, manifest)
+        for name, part in found.items():
+            job.log(f"  ✔ {name}: {part['files']} · {format_bytes(part['size'])}")
+        return {"files": sum(p["files"] for p in found.values()), "size": sum(p["size"] for p in found.values()), "parts": len(found), "slug": manifest.get("slug")}
     finally:
         shutil.rmtree(work, ignore_errors=True)
         bundle.unlink(missing_ok=True)
@@ -292,9 +501,7 @@ def import_copy(ctx: Any, job: Job, slug: str, transfer_id: str, source: str, na
     folders: list[Path] = []
     created: list[str] = []
     try:
-        size, free = bundle.stat().st_size, shutil.disk_usage(cfg.srv_dir).free
-        if free < size * 2:
-            raise JobFailed(tr("node.transfer.no_space", free=format_bytes(free), need=format_bytes(size * 2)))
+        need_room(cfg, bundle.stat().st_size * 2)
         _untar(bundle, work)
         manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
         if manifest.get("slug") != source or slug == source:

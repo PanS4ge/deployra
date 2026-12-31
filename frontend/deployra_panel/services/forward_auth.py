@@ -157,17 +157,21 @@ def consume_token(panel: Any, value: str | None, host: str) -> tuple[int, str] |
     data = _unpack(panel, "token", value)
     if not data or data.get("h") != host or not isinstance(data.get("u"), int) or not isinstance(data.get("p"), str):
         return None
-    nonce = str(data.get("n") or "")
+    return (data["u"], data["p"]) if _spend(str(data.get("n") or ""), float(data["e"])) else None
+
+
+def _spend(nonce: str, expires: float) -> bool:
+    """Zużywa jednorazową wartość; False za drugim razem."""
     if not nonce:
-        return None
+        return False
     now = time.time()
     with _used_lock:
         for old in [n for n, exp in _used.items() if exp < now]:
             del _used[old]
         if nonce in _used:
-            return None
-        _used[nonce] = float(data["e"])
-    return data["u"], data["p"]
+            return False
+        _used[nonce] = expires
+    return True
 
 
 def start(panel: Any, user_id: int, rd: str) -> str | None:
@@ -179,6 +183,20 @@ def start(panel: Any, user_id: int, rd: str) -> str | None:
     if not authorize(panel, host, user_id):
         return None
     return f"https://{host}{GATEWAY_CALLBACK}?token={make_token(panel, user_id, host, path)}"
+
+
+def sso_start(panel: Any, provider_id: int, email: str, host: str, path: str) -> str:
+    """Callback z jednorazowym tokenem dla osoby bez konta, którą potwierdził zewnętrzny dostawca (services/sso.py)."""
+    data = {"p": provider_id, "m": email, "h": host, "r": path, "n": secrets.token_urlsafe(16), "e": time.time() + TOKEN_TTL}
+    return f"https://{host}{GATEWAY_CALLBACK}?token={_pack(panel, 'sso-token', data)}"
+
+
+def consume_sso(panel: Any, value: str | None, host: str) -> tuple[int, str, str] | None:
+    """Jednorazowy token → (id dostawcy, e-mail, ścieżka powrotu)."""
+    data = _unpack(panel, "sso-token", value)
+    if not data or data.get("h") != host or not _spend(str(data.get("n") or ""), float(data["e"])):
+        return None
+    return int(data["p"]), str(data["m"]), str(data["r"])
 
 
 def panel_auth(panel: Any) -> PanelAuth | None:

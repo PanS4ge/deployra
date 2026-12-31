@@ -1,0 +1,22 @@
+{% extends "auth_base.html" %}
+{# strona z linku w mailu: aktywacja konta, potwierdzenie nowego adresu, nowe hasło #}
+{% block content %}
+<div class="card glow">
+  <div class="card-head"><h2><i class="bi bi-{{ {'activate': 'person-check', 'email': 'envelope-check', 'reset': 'key'}[kind] }}"></i> {{ title }}</h2></div>
+  <div class="card-body">
+    {% if found %}
+    <form class="stack" hx-post="/login/{{ kind }}" hx-swap="none">
+      <input type="hidden" name="token" value="{{ token }}">
+      <input class="input" name="email" value="{{ email }}" autocomplete="username" readonly aria-label="{{ t('common.email') }}">
+      {% if new_password %}
+      <div class="field"><label for="password">{{ t("account.new_password") }}</label><input class="input" id="password" name="password" type="password" minlength="8" autocomplete="new-password" required autofocus></div>
+      <div class="field"><label for="password_repeat">{{ t("common.password_repeat") }}</label><input class="input" id="password_repeat" name="password_repeat" type="password" minlength="8" autocomplete="new-password" required></div>
+      {% endif %}
+      <button class="btn primary" type="submit"><span class="spin"></span><i class="bi bi-check2"></i> {{ {"activate": t("mail.activate_button"), "email": t("mail.change_button"), "reset": t("mail.reset_button")}[kind] }}</button>
+    </form>
+    {% else %}
+    <div class="stack"><div>{{ t("mail.link_dead") }}</div><a class="btn" href="/login">{{ t("sso.back") }}</a></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+{
+  "plugin": {
+    "notes": {
+      "title": "Notes",
+      "new": "New note",
+      "text": "Note text",
+      "app": "App",
+      "no_app_option": "no app",
+      "due": "Due date (reminder)",
+      "add": "Add",
+      "added": "Note added",
+      "deleted": "Note deleted",
+      "delete_confirm": "Delete this note?",
+      "empty": "No notes yet",
+      "coming": "Upcoming due dates",
+      "late": "overdue",
+      "reminder": "Reminder for {due}: {text}",
+      "hook": "Adding notes",
+      "bad_text": "Enter the text, at most {max} characters",
+      "bad_date": "The due date must look like YYYY-MM-DD",
+      "no_app": "No such app",
+      "full": "There can be at most {max} notes"
+    }
+  }
+}

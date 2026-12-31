@@ -74,8 +74,9 @@ def versions(root: Path, name: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for path in _paths(root, name):
         if entry := _load(path):
-            out.append({"id": path.stem, "at": int(path.stem) / 1000, "note": entry.get("note") or "", "ok": entry.get("ok"),
-                        "current": not any(v["current"] for v in out) and entry.get("compose") == now.get("compose") and entry.get("env") == now.get("env"),
+            out.append({"id": path.stem, "at": int(path.stem) / 1000, "note": entry.get("note") or "", "ok": entry.get("ok"), "sha": entry.get("sha"),
+                        "current": not any(v["current"] for v in out) and entry.get("compose") == now.get("compose") and entry.get("env") == now.get("env")
+                        and entry.get("sha") == (now.get("git") or {}).get("sha"),
                         "profiles": compose.split_profiles((entry.get("env") or {}).get(compose.PROFILES_VAR))})  # fmt: skip
     return out
 
@@ -87,18 +88,19 @@ def version(root: Path, name: str, version_id: str) -> dict[str, Any]:
     return {"id": version_id, "at": int(version_id) / 1000, **entry}
 
 
-def remember(root: Path, name: str, text: str, env: dict[str, str], note: str = "", ok: bool | None = None) -> Path:
-    """Dopisuje wersję; ponowne wdrożenie tego samego nie robi kolejnego wpisu."""
+def remember(root: Path, name: str, text: str, env: dict[str, str], note: str = "", ok: bool | None = None, about: dict[str, Any] | None = None) -> Path:
+    """Dopisuje wersję; ponowne wdrożenie tego samego nie robi kolejnego wpisu. `about` — commit, gdy stack jest z Gita."""
     folder = _folder(root, name)
     folder.mkdir(parents=True, exist_ok=True)
     os.chmod(folder, 0o700)
     known = _paths(root, name)
-    if known and (last := _load(known[0])) and last.get("compose") == text and last.get("env") == env:
+    if known and (last := _load(known[0])) and last.get("compose") == text and last.get("env") == env \
+            and last.get("sha") == (about or {}).get("sha"):  # fmt: skip
         _save(known[0], {**last, "note": note or last.get("note") or "", "ok": ok})
         return known[0]
     stamp = max(int(time.time() * 1000), int(known[0].stem) + 1 if known else 0)
     path = folder / f"{stamp}.json"
-    _save(path, {"compose": text, "env": env, "note": note, "ok": ok})
+    _save(path, {"compose": text, "env": env, "note": note, "ok": ok, **(about or {})})
     for old in _paths(root, name)[KEEP:]:
         old.unlink(missing_ok=True)
     return path
@@ -238,23 +240,30 @@ def _guarded(job: Job, client: Any, name: str, start: Callable[[], None], back: 
         raise JobFailed(tr("node.stack.went_back", error=exc)) from exc
 
 
-def deploy(job: Job, root: Path, name: str, spec: StackSpec, *, pull: bool = False, env: dict[str, str] | None = None, client: Any = None) -> None:
-    """Nowa zawartość stacka. Z `spec.rollback` nieudane wdrożenie działającego stacka wraca do poprzedniej wersji."""
+def deploy(job: Job, root: Path, name: str, spec: StackSpec, *, pull: bool = False, env: dict[str, str] | None = None, client: Any = None,
+           lay: Callable[[], None] | None = None, undo: Callable[[], None] | None = None, about: dict[str, Any] | None = None) -> None:  # fmt: skip
+    """Nowa zawartość stacka. Z `spec.rollback` nieudane wdrożenie działającego stacka wraca do poprzedniej wersji.
+
+    `lay` układa pliki stacka z Gita, `undo` cofa je do poprzedniego commita, `about` trafia do historii."""
     try:
         before = compose.read_stack(root, name)
     except FileNotFoundError:
         before = None
     if before and not _paths(root, name):  # stack sprzed historii: bez tego pierwsza zmiana nie miałaby do czego wrócić
-        remember(root, name, before["compose"], before["env"])
+        remember(root, name, before["compose"], before["env"], about={"sha": sha} if (sha := (before["git"] or {}).get("sha")) else None)
 
     entry: list[Path] = []
 
     def start() -> None:
+        if lay:
+            lay()
         compose.write_stack(root, name, spec.compose, spec.env)
-        entry.append(remember(root, name, spec.compose, spec.env, spec.note))
+        entry.append(remember(root, name, spec.compose, spec.env, spec.note, about=about))
         compose.up(job, root, name, pull=pull, env=env, client=client)
 
     def back() -> None:
+        if undo:
+            undo()
         compose.write_stack(root, name, before["compose"], before["env"])
         compose.up(job, root, name, env=env, client=client)
 

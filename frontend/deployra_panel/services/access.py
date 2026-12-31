@@ -52,7 +52,7 @@ class Target:
 
 
 def grants_for(panel: Any, user_id: int) -> list[dict[str, Any]]:
-    rows = panel.db.fetchall("SELECT * FROM grants WHERE user_id = ? ORDER BY id", [user_id])
+    rows = panel.db.fetchall("SELECT g.*, p.name AS project FROM grants g LEFT JOIN projects p ON p.id = g.project_id WHERE g.user_id = ? ORDER BY g.id", [user_id])
     for row in rows:
         row["app"] = panel.db.get("apps", row["app_id"]) if row["kind"] == "app" and row.get("app_id") else None
         node_id = row["app"]["node_id"] if row["app"] else row.get("node_id")
@@ -111,7 +111,7 @@ def add(panel: Any, user_id: int, kind: str, perms: str, app_id: int | None = No
     if kind == "app":
         if not app_id or not panel.db.get("apps", app_id):
             raise ValueError(t("servers.pick_app"))
-        exists = panel.db.fetchone("SELECT id FROM grants WHERE user_id = ? AND kind = 'app' AND app_id = ?", [user_id, app_id])
+        exists = panel.db.fetchone("SELECT id FROM grants WHERE user_id = ? AND kind = 'app' AND app_id = ? AND project_id IS NULL", [user_id, app_id])
         node_id, container = None, None
     elif kind == "container":
         import re
@@ -125,8 +125,12 @@ def add(panel: Any, user_id: int, kind: str, perms: str, app_id: int | None = No
         raise ValueError(t("servers.pick_app"))
     if exists:
         raise ValueError(t("servers.duplicate"))
-    return panel.db.insert("grants", user_id=user_id, kind=kind, app_id=app_id, node_id=node_id, container=container,
-                           perms=clean_perms(perms, kind), created_at=now())  # fmt: skip
+    grant_id = panel.db.insert("grants", user_id=user_id, kind=kind, app_id=app_id, node_id=node_id, container=container,
+                               perms=clean_perms(perms, kind), created_at=now())  # fmt: skip
+    from . import projects
+
+    projects.resync(panel, app_id)  # osobne przypisanie zastępuje to, które wynikało z projektu
+    return grant_id
 
 
 def forget_app(panel: Any, app_id: int) -> None:

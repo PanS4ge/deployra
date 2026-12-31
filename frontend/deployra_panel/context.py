@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections import defaultdict
 from typing import Any
 
 from fastapi import Request
@@ -36,6 +37,7 @@ class Panel:
         self.fwd_limiter = LoginLimiter(self.db, limit=20, window=3600, free=5, scope="fwd")
         self.file_limiter = LoginLimiter(self.db, limit=20, window=3600, free=5, scope="file")  # hasła do udostępnionych plików
         self._trusted: tuple[float, set[str]] = (0.0, set())
+        self.turns: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)  # ciężkie prace, które na jednym węźle idą po kolei
         self.jobs = PersistentJobRegistry(self.db, origin=f"panel {__version__}")
         self.updates = UpdateAgent(config.update_dir)
         self.default_language: str | None = self.db.setting("language") or config.language or None  # odświeżane przy zapisie ustawień
@@ -72,6 +74,16 @@ class Panel:
             pass
         logger.warning(t("setup.code_log", code=code))
         return code
+
+    def forget_cached(self) -> None:
+        """Po wczytaniu pełnej kopii: wszystko, co panel pamiętał o poprzedniej bazie."""
+        from .services import alerts, resources
+
+        self._clients.clear()
+        self._trusted = (0.0, set())
+        self.default_language = self.db.setting("language") or self.config.language or None
+        resources.LATEST.clear()
+        alerts.forget_settings_cache()
 
     def drop_setup_code(self) -> None:
         (self.config.data_dir / "setup.code").unlink(missing_ok=True)

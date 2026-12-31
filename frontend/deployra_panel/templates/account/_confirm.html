@@ -1,0 +1,7 @@
+{# potwierdzenie tożsamości przed dodaniem sposobu logowania; po świeżym potwierdzeniu pola znikają #}
+{% if not fresh %}
+<div class="small muted" style="flex-basis: 100%">{{ t("account.confirm_first") }}</div>
+<input class="input" name="password" type="password" style="flex: 1 1 150px; max-width: 220px" autocomplete="current-password" placeholder="{{ t('common.password') }}" aria-label="{{ t('common.password') }}" required>
+{% if has_2fa %}<input class="input mono" name="code" style="flex: 1 1 110px; max-width: 140px" inputmode="numeric" autocomplete="one-time-code" placeholder="{{ t('account.code_ph') }}" aria-label="{{ t('account.code') }}" required>
+{% if by_email %}<button type="button" class="btn sm ghost" hx-post="/account/2fa/email/send" hx-params="none" hx-swap="none"><span class="spin"></span><i class="bi bi-envelope"></i> {{ t("mail.code_resend") }}</button>{% endif %}{% endif %}
+{% endif %}

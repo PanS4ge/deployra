@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import ValidationError
 
@@ -26,7 +26,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, node_or_404, require, require_any
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import disk_care, ram_balance, relay, resources, sftp_access
+from ..services import disk_care, ram_balance, relay, remote_build, resources, sftp_access
 from ..web import host_access_denied, redirect, render, templates, toast, toast_headers
 from .jobs import line_html
 
@@ -315,29 +315,44 @@ async def quick_action(request: Request, panel: Panel, node: dict, cid: str, ep:
     return response
 
 
-async def _dump(panel: Panel, node: dict, cid: str, ep: str) -> tuple[bytes, str]:
-    res = await _client(panel, node).request("GET", _p(f"/api/containers/{cid}/action/quick/dump_sql", ep), timeout=300)
-    name = res.headers.get("content-disposition", "").split("filename=")[-1].strip('"') or f"dump_{cid[:12]}.sql.gz"
-    return res.content, name
+async def _from_node(panel: Panel, node: dict, path: str, **kwargs: Any) -> StreamingResponse:
+    """Plik z węzła prosto do przeglądarki. Błąd węzła wychodzi, zanim odpowiedź się zacznie."""
+    source = _client(panel, node).stream("GET", path, **kwargs)
+    answer = await source.__aenter__()
+
+    async def body():
+        try:
+            async for piece in answer.aiter_raw(1 << 18):
+                yield piece
+        finally:
+            await source.__aexit__(None, None, None)
+
+    headers = {k: v for k in ("content-length", "content-disposition") if (v := answer.headers.get(k))}
+    return StreamingResponse(body(), media_type=answer.headers.get("content-type") or "application/octet-stream",
+                             headers={"content-disposition": "attachment", **headers, "X-Accel-Buffering": "no"})  # fmt: skip
 
 
 async def dump_download(panel: Panel, node: dict, cid: str, ep: str) -> Response:
-    content, name = await _dump(panel, node, cid, ep)
-    return Response(content=content, media_type="application/gzip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return await _from_node(panel, node, _p(f"/api/containers/{cid}/action/quick/dump_sql", ep))
+
+
+def _dump_name(cid: str, headers: Any) -> str:
+    name = headers.get("content-disposition", "").split("filename=")[-1].strip('"')
+    return name if re.fullmatch(r"[\w.-]{1,150}", name) else f"dump_{cid[:12]}.sql.gz"
 
 
 async def dump_to_storage(panel: Panel, node: dict, cid: str, ep: str) -> Response:
-    from ..services import backup_storage
+    from ..services import backup_storage, db_backups
 
     driver = backup_storage.get_driver(panel)
     if not driver:
         return toast(t("containers.no_backup_storage"), "err")
-    try:
-        content, name = await _dump(panel, node, cid, ep)
+    try:  # put tworzy podkatalogi
+        key, _ = await db_backups.store_dump(panel, _client(panel, node), _p(f"/api/containers/{cid}/action/quick/dump_sql", ep),
+                                             lambda headers: f"database/{node['name']}/{_dump_name(cid, headers)}", driver)  # fmt: skip
     except RemoteError as exc:
         return toast(t("containers.dump_failed", error=str(exc.detail)[:100]), "err")
-    await asyncio.to_thread(driver.put, f"database/{node['name']}/{name}", content)  # put tworzy podkatalogi
-    return toast(t("containers.dump_saved", name=name))
+    return toast(t("containers.dump_saved", name=key.rpartition("/")[2]))
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/action/quick/{action_id}")
@@ -555,7 +570,7 @@ async def wg_port_save(request: Request, port: int = Form(...), redirect_url: st
 def node_settings(request: Request, node: dict = Depends(node_or_404), ep: str = Depends(ep_param), panel: Panel = Depends(get_panel),
                   user: dict = Depends(require_any(Permission.ALLOW_MODIFY_DOCKERS, Permission.ALLOW_SETTINGS, Permission.ALLOW_TUNNEL, Permission.ALLOW_NODE_SSH))):  # fmt: skip
     return render(request, "nodes/settings.html", title=f"{node['name']} · {t('nav.settings').lower()}", node=node, tab="settings", gateways=panel.gateways(),
-                  ram=ram_balance.table(panel, node))  # fmt: skip
+                  ram=ram_balance.table(panel, node), builders=remote_build.choices(panel, node["id"]))  # fmt: skip
 
 
 # --- pomocnicze -------------------------------------------------------------------------------
@@ -866,10 +881,7 @@ async def container_file_download(
     panel: Panel = Depends(get_panel),
     user: dict = Depends(require(Permission.ALLOW_CONTAINER_FILES)),
 ):
-    res = await _client(panel, node).request("GET", _p(f"/api/containers/{cid}/files/download", ep), params={"path": path}, timeout=300)
-    disposition = res.headers.get("content-disposition") or "attachment"
-    return Response(content=res.content, media_type=res.headers.get("content-type", "application/octet-stream"),
-                    headers={"Content-Disposition": disposition})  # fmt: skip
+    return await _from_node(panel, node, _p(f"/api/containers/{cid}/files/download", ep), params={"path": path})
 
 
 @router.post("/nodes/{node_id}/containers/{cid}/files/write")

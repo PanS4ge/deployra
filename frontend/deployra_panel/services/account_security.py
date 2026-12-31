@@ -1,4 +1,4 @@
-"""Bezpieczeństwo kont panelu: 2FA (TOTP + kody zapasowe), potwierdzanie tożsamości."""
+"""Bezpieczeństwo kont panelu: 2FA (kod z aplikacji albo z e-maila, kody zapasowe), potwierdzanie tożsamości."""
 
 from __future__ import annotations
 
@@ -10,16 +10,26 @@ from deployra_common.passwords import hash_password, verify_password
 
 
 def has_2fa(user: dict | None) -> bool:
-    return bool(user and user.get("totp_secret"))
+    return bool(user and (user.get("totp_secret") or user.get("email_2fa")))
+
+
+def by_email(user: dict | None) -> bool:
+    """Drugim składnikiem są kody wysyłane na e-mail. Aplikacja ma pierwszeństwo, więc przy niej kodów nie wysyłamy."""
+    return bool(user and user.get("email_2fa") and not user.get("totp_secret"))
 
 
 def check_code(panel: Any, user: dict, code: str) -> bool:
-    """Kod z aplikacji (bez powtórki tego samego kroku) albo jednorazowy kod zapasowy."""
-    secret = panel.sealer.unseal(user.get("totp_secret"))
-    step = totp.verify(secret, code, user.get("totp_step"))
-    if step is not None:
-        panel.db.update("users", user["id"], totp_step=step)
-        return True
+    """Kod z aplikacji (bez powtórki tego samego kroku), z e-maila albo jednorazowy kod zapasowy."""
+    if by_email(user):
+        from .account_mail import check_code as check_email_code
+
+        if check_email_code(panel, user, code):
+            return True
+    elif user.get("totp_secret"):
+        step = totp.verify(panel.sealer.unseal(user["totp_secret"]), code, user.get("totp_step"))
+        if step is not None:
+            panel.db.update("users", user["id"], totp_step=step)
+            return True
     return use_backup_code(panel, user, code)
 
 

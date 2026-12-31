@@ -21,12 +21,12 @@
         <tr>
           <td style="min-width: 200px">
             <span class="name">{{ g.label }}</span>
-            <div class="small muted">{{ t("servers.kind_app") if g.kind == "app" else t("servers.kind_container") }}{% if g.node %} · {{ g.node.name }}{% endif %}</div>
+            <div class="small muted">{{ t("servers.kind_app") if g.kind == "app" else t("servers.kind_container") }}{% if g.node %} · {{ g.node.name }}{% endif %}{% if g.project_id %} · {{ t("projects.from_project") }} <a href="/projects/{{ g.project_id }}">{{ g.project }}</a>{% endif %}</div>
           </td>
           <td>
-            <form hx-post="/settings/users/{{ target.id }}/servers/{{ g.id }}" hx-trigger="change" hx-swap="none">{{ perm_boxes(g.kind, g.perms) }}</form>
+            <form hx-post="/settings/users/{{ target.id }}/servers/{{ g.id }}" hx-trigger="change" hx-swap="none"><fieldset {{ "disabled" if g.project_id }} style="border: 0; padding: 0; margin: 0">{{ perm_boxes(g.kind, g.perms) }}</fieldset></form>
           </td>
-          <td class="right"><button class="btn sm ghost icon" title="{{ t('common.delete') }}" hx-post="/settings/users/{{ target.id }}/servers/{{ g.id }}/delete" hx-swap="none"><i class="bi bi-x-lg"></i></button></td>
+          <td class="right">{% if not g.project_id %}<button class="btn sm ghost icon" title="{{ t('common.delete') }}" hx-post="/settings/users/{{ target.id }}/servers/{{ g.id }}/delete" hx-swap="none"><i class="bi bi-x-lg"></i></button>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>

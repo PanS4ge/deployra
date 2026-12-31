@@ -140,3 +140,12 @@ def test_compose_does_not_see_node_secrets(tmp_path, monkeypatch):
     lines = []
     compose.run_streaming(type("J", (), {"log": lambda self, line: lines.append(line)})(), [sys.executable, "-c", "import os; print(sorted(k for k in os.environ if k.startswith('DEPLOYRA')))"])
     assert lines[-1] == "[]"
+
+
+def test_usage_answer_saves_second_round_of_docker_questions(ctx):
+    asked = []
+    ctx.vitals.memory.containers_used = lambda: asked.append(1) or 5
+    ctx.usage.collect(ctx)
+    assert ctx.vitals.memory._containers() is not None and not asked  # suma jest już z odczytu zużycia
+    ctx.vitals.memory._asked["used"] = 0  # dawno nikt nie pytał o zużycie
+    assert ctx.vitals.memory._containers() == 5 and asked

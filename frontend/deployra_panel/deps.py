@@ -15,6 +15,7 @@ from .context import Panel, get_panel
 from .i18n import t
 from .permissions import Permission, has
 from .security import SESSION_COOKIE
+from .services.account_security import has_2fa
 
 WS_CHECK_SECONDS = 20
 CONTAINER = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
@@ -75,7 +76,7 @@ async def ws_session(websocket: WebSocket, panel: Panel) -> dict[str, Any] | Non
     session = await run_in_threadpool(panel.sessions.load, websocket.cookies.get(SESSION_COOKIE))
     if session and session.get("must_change_password"):
         return None
-    if session and not session.get("totp_secret") and await run_in_threadpool(panel.db.setting, "require_2fa"):
+    if session and not has_2fa(session) and await run_in_threadpool(panel.db.setting, "require_2fa"):
         return None
     return session
 

@@ -107,4 +107,15 @@
   <div class="card-body small muted">{{ t("appupd.no_apps") }}</div>
   {% endif %}
 </div>
+{% if stacks %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-layers"></i> {{ t("appupd.stacks") }}</h3></div>
+  {% for s in stacks %}
+  <div class="card-body row between" style="gap: 8px 12px">
+    <div style="min-width: 0"><a class="name" href="{{ s.url }}">{{ s.name }}</a> <span class="small muted">{{ s.node }}</span>{% for line in s.lines %}<div class="small muted" style="overflow-wrap: anywhere">{{ line }}</div>{% endfor %}</div>
+    <a class="btn sm" href="{{ s.url }}"><i class="bi bi-box-arrow-in-right"></i> {{ t("stacks.open") }}</a>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
 {% endblock %}

@@ -1,0 +1,47 @@
+{% extends "settings/_layout.html" %}
+{% block crumbs %}<div class="crumbs"><a href="/settings">{{ t("nav.settings") }}</a> / <a href="/settings/api">{{ t("api.title") }}</a> /</div>{% endblock %}
+{% macro ticks(text) %}{% for part in text.split("`") %}{% if loop.index is divisibleby 2 %}<code>{{ part }}</code>{% else %}{{ part }}{% endif %}{% endfor %}{% endmacro %}
+{% macro code(text) %}<div class="snippet"><pre class="code-block">{{ text }}</pre><button type="button" class="btn sm ghost icon" data-copy="{{ text }}" title="{{ t('common.copy') }}" aria-label="{{ t('common.copy') }}"><i class="bi bi-clipboard"></i></button></div>{% endmacro %}
+{% block settings %}
+<div class="apidoc" x-data="{ q: '', hit(text) { return !this.q || this.q.toLowerCase().split(/\s+/).every(w => text.includes(w)) } }">
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-book"></i> {{ t("apidoc.start") }}</h3><span class="spacer"></span>
+    <a class="btn sm" href="/api/v1/openapi.json" target="_blank" rel="noopener" hx-boost="false"><i class="bi bi-filetype-json"></i> {{ t("apidoc.openapi") }}</a></div>
+  <div class="card-body stack">
+    <div>{{ ticks(t("apidoc.auth")) }}</div>
+    {{ code('export TOKEN=dpl_api_…\ncurl -H "Authorization: Bearer $TOKEN" ' ~ base_url ~ '/api/v1') }}
+    <ul class="small">{% for n in range(1, 7) %}<li>{{ ticks(t("apidoc.rule." ~ n)) }}</li>{% endfor %}</ul>
+  </div>
+</div>
+<div class="grid apidoc-two">
+  <div class="card"><div class="card-head compact"><h3>{{ t("apidoc.scopes") }}</h3></div><div class="card-body apidoc-list">
+    {% for s in scopes %}<div><code>{{ s }}</code></div><div><b>{{ t("api.scope." ~ s) }}</b><br>{{ t("apidoc.s." ~ s) }}</div>{% endfor %}</div></div>
+  <div class="card"><div class="card-head compact"><h3>{{ t("apidoc.errors") }}</h3></div><div class="card-body apidoc-list">
+    {% for e in errors %}<div><code>{{ e }}</code></div><div>{{ ticks(t("apidoc.e." ~ e)) }}</div>{% endfor %}</div></div>
+</div>
+<div class="apidoc-bar"><input class="input" type="search" x-model="q" placeholder="{{ t('apidoc.search') }}" aria-label="{{ t('apidoc.search') }}">
+  <div class="apidoc-nav">{% for g in groups %}<a class="chip" href="#api-{{ g.key }}" hx-boost="false">{{ g.title }}</a>{% endfor %}</div></div>
+{% for g in groups %}
+<section id="api-{{ g.key }}" class="card" x-show="{{ g.routes | map(attribute='name') | list | jsonattr }}.some(n => hit($refs[n].dataset.find))">
+  <div class="card-head compact"><h3>{{ g.title }}</h3></div>
+  {% for r in g.routes %}
+  <details class="apidoc-op" x-ref="{{ r.name }}" data-find="{{ (g.title ~ ' ' ~ r.method ~ ' ' ~ r.path ~ ' ' ~ r.summary ~ ' ' ~ r.scope ~ ' ' ~ r.more) | lower }}" x-show="hit($el.dataset.find)">
+    <summary><span class="apidoc-method m-{{ r.method | lower }}">{{ r.method }}</span><span class="mono apidoc-path">{{ r.path }}</span><span class="apidoc-name">{{ r.summary }}</span>{% if r.scope %}<code>{{ r.scope }}</code>{% endif %}</summary>
+    <div class="stack">
+      {% if r.more %}<div>{{ ticks(r.more) }}</div>{% endif %}
+      {% if r.params or r.fields %}
+      <div class="apidoc-list">
+        {% for f in r.params + r.fields %}{% set must = f.required or f["in"] == "path" %}
+        <div><span class="mono">{{ f.name }}</span>{% if must %} <span class="err" title="{{ t('apidoc.required') }}">*</span>{% endif %}<div class="mono muted">{{ f.type }}</div></div>
+        <div>{{ ticks(f.about) }}{% if f.default %} <span class="muted">({{ t("apidoc.default") }}: <code>{{ f.default }}</code>)</span>{% endif %}</div>{% endfor %}
+      </div>
+      {% endif %}
+      <div class="small muted">{{ t("apidoc.request") }}</div>{{ code(r.curl) }}
+      <div class="small muted">{{ t("apidoc.answer") }}</div>{{ code(r.answer) }}
+    </div>
+  </details>
+  {% endfor %}
+</section>
+{% endfor %}
+</div>
+{% endblock %}

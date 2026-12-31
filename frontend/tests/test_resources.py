@@ -21,7 +21,7 @@ def host(ram=40.0, cpu=10.0, disk=30.0, free_mb=2048):
 
 class FakeResponse:
     def __init__(self, body: bytes):
-        self.body = body
+        self.body, self.headers = body, {"content-length": str(len(body))}
 
     async def aiter_bytes(self, size=1 << 20):
         yield self.body

@@ -44,7 +44,7 @@ def test_deploy_only_chosen_app(world, panel):
                                  ("get", "/apps", 403), ("get", "/apps/blog", 403), ("get", "/apps/blog/logs", 403), ("get", "/nodes", 403), ("get", "/jobs/nie-ma", 404)):  # fmt: skip
         response = getattr(script, method)("/api/v1" + path, headers=auth)
         assert response.status_code == status and set(response.json()) == {"error"}, path
-    assert ran == [apps["blog"]] and script.get("/api/v1", headers=auth).json() == {"token": "CI", "scopes": ["deploy"], "apps": ["blog"]}
+    assert ran == [apps["blog"]] and script.get("/api/v1", headers=auth).json() == {"token": "CI", "scopes": ["deploy"], "apps": ["blog"], "project": None}
     other = script.post("/api/v1/apps/sklep/deploy?wait=10", headers=token(app_ids=None)).json()["job"]
     assert script.get(f"/api/v1/jobs/{other}", headers=auth).status_code == 404  # cudze zadanie
     assert "sekretna" in str(script.get(f"/api/v1/jobs/{other}", headers=token(app_ids=None, scopes=["read", "logs"])).json()["log"])

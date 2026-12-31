@@ -9,10 +9,11 @@ import io
 import json
 import os
 import posixpath
+import shutil
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import quote, urlencode, urlparse
 from xml.etree import ElementTree
 
@@ -21,43 +22,53 @@ import httpx
 from ..context import Panel
 from ..db import now
 
-BACKUP_TABLES = (
-    "settings",
-    "access_lists",
-    "certificates",
-    "sites",
-    "streams",
-    "monitors",
-    "apps",
-    "nodes",
-    "dns_records",
-    "gateway",
-    "wg_servers",
-    "wg_clients",
-)
-WG_SECRETS = {"wg_servers": ("private_key",), "wg_clients": ("private_key", "psk")}  # zaszyfrowane kluczem panelu (secret.key)
+BACKUP_TABLES = ("settings", "access_lists", "access_accounts", "access_keys", "certificates", "sites", "streams", "monitors", "apps", "nodes", "dns_records",
+                 "gateway", "wg_servers", "wg_clients")  # fmt: skip
+# zaszyfrowane kluczem panelu: w pliku jawnie (do odbudowy bez secret.key) albo wcale
+SECRETS = {"wg_servers": ("private_key",), "wg_clients": ("private_key", "psk"), "access_accounts": ("totp_secret",)}
+ONLY_WITH_SECRETS = ("access_accounts", "access_keys")  # skróty haseł i kluczy
+PREFIX, SUFFIXES = "deployra-backup-", (".json", ".dpb")
+CHUNK = 1 << 20
+
+
+def is_backup(name: str) -> bool:
+    return name.startswith(PREFIX) and name.endswith(SUFFIXES)
 
 
 def create_backup_payload(panel: Panel, secrets_included: bool = True) -> tuple[str, bytes]:
-    """Generuje plik kopii zapasowej JSON i zwraca (filename, bytes)."""
-    data = {"deployra": 1, "version": 2, "exported_at": now(), "tables": {}}
+    """Kopia ustawień w czytelnym JSON-ie (bez kont panelu i jego klucza); zwraca (nazwa, treść). Wszystko naraz: `panel_backup`."""
+    data = {"deployra": 1, "version": 3, "exported_at": now(), "tables": {}}
     for table in BACKUP_TABLES:
-        try:
-            rows = panel.db.fetchall(f"SELECT * FROM {table}")
-            if table == "settings" and not secrets_included:
-                rows = [r for r in rows if r.get("skey") not in ("cloudflare_token", "backup_config")]
-            for row in rows if table in WG_SECRETS else []:  # klucze WireGuarda: jawnie (do odbudowy bez secret.key) albo wcale
-                for col in WG_SECRETS[table]:
-                    sealed = row.pop(col, None)
-                    if secrets_included and sealed:
-                        row[f"{col}_plain"] = panel.sealer.unseal(sealed)
-            data["tables"][table] = rows
-        except Exception:
-            pass
+        if table in ONLY_WITH_SECRETS and not secrets_included:
+            continue
+        rows = panel.db.fetchall(f"SELECT * FROM {table}")
+        if table == "settings":
+            rows = [r for r in rows if secrets_included or r["skey"] not in ("cloudflare_token", "backup_config")]
+            for row in rows:
+                value = json.loads(row["value"])
+                row["value"] = {"plain": panel.sealer.unseal(value)} if row["skey"] == "cloudflare_token" and value else value
+        for row in rows if table in SECRETS else []:
+            for col in SECRETS[table]:
+                sealed = row.pop(col, None)
+                if secrets_included and sealed:
+                    row[f"{col}_plain"] = panel.sealer.unseal(sealed)
+        data["tables"][table] = rows
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")[:22]
-    filename = f"deployra-backup-{stamp}.json"
-    content = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
-    return filename, content
+    return f"{PREFIX}{stamp}.json", json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def seal_plain(panel: Panel, table: str, row: dict[str, Any]) -> dict[str, Any]:
+    """Wiersz z kopii: jawne sekrety z powrotem pod klucz tego panelu."""
+    row = dict(row)
+    for col in SECRETS.get(table, ()):
+        if (plain := row.pop(f"{col}_plain", None)) is not None:
+            row[col] = panel.sealer.seal(plain)
+    return row
+
+
+def _source(data: bytes | Path) -> BinaryIO:
+    """Kopia danych bywa większa niż cała pamięć panelu, więc idzie z pliku po kawałku."""
+    return open(data, "rb") if isinstance(data, Path) else io.BytesIO(data)
 
 
 def _split_key(key: str) -> tuple[str, str]:
@@ -87,7 +98,7 @@ class LocalDriver:
 
     def _prune(self) -> None:
         try:
-            files = sorted(self.path.glob("deployra-backup-*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+            files = sorted((f for f in self.path.iterdir() if is_backup(f.name)), key=lambda f: f.stat().st_mtime, reverse=True)
             for old in files[self.retention:]:
                 try:
                     old.unlink()
@@ -97,13 +108,17 @@ class LocalDriver:
             pass
 
     # Obiekty pod dowolnymi kluczami (kopie baz danych); klucz względem katalogu magazynu, z „/”.
-    def put(self, key: str, data: bytes) -> None:
+    def put(self, key: str, data: bytes | Path) -> None:
         target = self.path / key
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        with _source(data) as src, open(target, "wb") as out:
+            shutil.copyfileobj(src, out, CHUNK)
 
     def get(self, key: str) -> bytes:
         return (self.path / key).read_bytes()
+
+    def fetch(self, key: str, target: Path) -> None:
+        shutil.copyfile(self.path / key, target)
 
     def list_files(self, folder: str) -> list[dict[str, Any]]:
         base = self.path / folder
@@ -156,7 +171,7 @@ class FtpDriver:
             ftp.storbinary(f"STOR {filename}", io.BytesIO(data))
             try:
                 names = ftp.nlst()
-                backups = sorted([n for n in names if n.startswith("deployra-backup-") and n.endswith(".json")], reverse=True)
+                backups = sorted([n for n in names if is_backup(n)], reverse=True)
                 for old in backups[self.retention:]:
                     try:
                         ftp.delete(old)
@@ -178,20 +193,28 @@ class FtpDriver:
                 ftp.cwd(part)
         return True
 
-    def put(self, key: str, data: bytes) -> None:
+    def put(self, key: str, data: bytes | Path) -> None:
         folder, name = _split_key(key)
         with self._connect() as ftp:
             self._enter(ftp, folder, create=True)
-            ftp.storbinary(f"STOR {name}", io.BytesIO(data))
+            with _source(data) as src:
+                ftp.storbinary(f"STOR {name}", src)
 
-    def get(self, key: str) -> bytes:
+    def _retrieve(self, key: str, write: Any) -> None:
         folder, name = _split_key(key)
-        buf = io.BytesIO()
         with self._connect() as ftp:
             if not self._enter(ftp, folder, create=False):
                 raise FileNotFoundError(key)
-            ftp.retrbinary(f"RETR {name}", buf.write)
+            ftp.retrbinary(f"RETR {name}", write)
+
+    def get(self, key: str) -> bytes:
+        buf = io.BytesIO()
+        self._retrieve(key, buf.write)
         return buf.getvalue()
+
+    def fetch(self, key: str, target: Path) -> None:
+        with open(target, "wb") as out:
+            self._retrieve(key, out.write)
 
     def list_files(self, folder: str) -> list[dict[str, Any]]:
         out = []
@@ -259,7 +282,7 @@ class SftpDriver:
                 f.write(data)
             try:
                 files = sftp.listdir()
-                backups = sorted([n for n in files if n.startswith("deployra-backup-") and n.endswith(".json")], reverse=True)
+                backups = sorted([n for n in files if is_backup(n)], reverse=True)
                 for old in backups[self.retention:]:
                     try:
                         sftp.remove(old)
@@ -282,13 +305,13 @@ class SftpDriver:
             except IOError:  # już istnieje
                 pass
 
-    def put(self, key: str, data: bytes) -> None:
+    def put(self, key: str, data: bytes | Path) -> None:
         folder, name = _split_key(key)
         ssh, sftp = self._connect()
         try:
             self._mkdirs(sftp, folder)
-            with sftp.file(posixpath.join(folder, name), "wb") as f:
-                f.write(data)
+            with _source(data) as src:
+                sftp.putfo(src, posixpath.join(folder, name))
         finally:
             sftp.close()
             ssh.close()
@@ -298,6 +321,14 @@ class SftpDriver:
         try:
             with sftp.file(key, "rb") as f:
                 return f.read()
+        finally:
+            sftp.close()
+            ssh.close()
+
+    def fetch(self, key: str, target: Path) -> None:
+        ssh, sftp = self._connect()
+        try:
+            sftp.get(key, str(target))
         finally:
             sftp.close()
             ssh.close()
@@ -323,7 +354,7 @@ class SftpDriver:
             ssh.close()
 
 
-def _sigv4_headers(method: str, url: str, body: bytes, access_key: str, secret_key: str, region: str = "us-east-1", service: str = "s3", query: str = "") -> dict[str, str]:
+def _sigv4_headers(method: str, url: str, body: bytes | Path, access_key: str, secret_key: str, region: str = "us-east-1", service: str = "s3", query: str = "") -> dict[str, str]:
     """Nagłówki SigV4; `query` to już zakodowany i posortowany ciąg zapytania (np. przy ListObjectsV2)."""
     parsed = urlparse(url)
     host = parsed.netloc
@@ -331,7 +362,8 @@ def _sigv4_headers(method: str, url: str, body: bytes, access_key: str, secret_k
     now_dt = datetime.now(timezone.utc)
     amz_date = now_dt.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now_dt.strftime("%Y%m%d")
-    payload_hash = hashlib.sha256(body).hexdigest()
+    with _source(body) as src:
+        payload_hash = hashlib.file_digest(src, "sha256").hexdigest()
 
     canonical_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
     signed_headers = "host;x-amz-content-sha256;x-amz-date"
@@ -396,17 +428,25 @@ class S3Driver:
             resp = client.put(url, headers=headers, content=data)
             if resp.status_code not in (200, 204):
                 raise ValueError(f"Błąd wysyłania do S3: HTTP {resp.status_code} {resp.text[:200]}")
-            return f"Wysłano do S3 '{self.bucket}/{key}'"
+        self._prune()
+        return f"Wysłano do S3 '{self.bucket}/{key}'"
+
+    def _prune(self) -> None:
+        try:
+            for old in sorted((f["name"] for f in self.list_files("") if is_backup(f["name"])), reverse=True)[self.retention:]:
+                self.delete(old)
+        except Exception:  # noqa: BLE001 — nowa kopia już jest; stare posprząta następna
+            pass
 
     def _object_key(self, key: str) -> str:
         return f"{self.prefix}/{key}" if self.prefix else key
 
-    def put(self, key: str, data: bytes) -> None:
+    def put(self, key: str, data: bytes | Path) -> None:
         url = self._url(self._object_key(key))
         headers = _sigv4_headers("PUT", url, data, self.access_key, self.secret_key, self.region)
         headers["Content-Type"] = "application/octet-stream"
-        with httpx.Client(timeout=120.0) as client:
-            resp = client.put(url, headers=headers, content=data)
+        with httpx.Client(timeout=120.0) as client, _source(data) as src:
+            resp = client.put(url, headers=headers, content=src)
         if resp.status_code not in (200, 204):
             raise ValueError(f"Błąd wysyłania do S3: HTTP {resp.status_code} {resp.text[:200]}")
 
@@ -418,6 +458,15 @@ class S3Driver:
         if resp.status_code != 200:
             raise ValueError(f"Błąd pobierania z S3: HTTP {resp.status_code}")
         return resp.content
+
+    def fetch(self, key: str, target: Path) -> None:
+        url = self._url(self._object_key(key))
+        headers = _sigv4_headers("GET", url, b"", self.access_key, self.secret_key, self.region)
+        with httpx.Client(timeout=120.0) as client, client.stream("GET", url, headers=headers) as resp, open(target, "wb") as out:
+            if resp.status_code != 200:
+                raise ValueError(f"Błąd pobierania z S3: HTTP {resp.status_code}")
+            for chunk in resp.iter_bytes(CHUNK):
+                out.write(chunk)
 
     def list_files(self, folder: str) -> list[dict[str, Any]]:
         base = self._object_key(folder) if folder else self.prefix
@@ -453,18 +502,21 @@ class S3Driver:
             raise ValueError(f"Błąd usuwania z S3: HTTP {resp.status_code}")
 
 
+def _secret(panel: Panel, value: str | None) -> str:
+    """Hasło magazynu: w ustawieniach leży zaszyfrowane, a serwer kopii ma dostać prawdziwe."""
+    return (panel.sealer.unseal(value) if (value or "").startswith(panel.sealer.PREFIX) else value) or ""
+
+
 def get_driver(panel: Panel, config: dict | None = None) -> Any:
     conf = config or panel.db.setting("backup_config") or {}
     target = conf.get("target") or "local"
     retention = int(conf.get("retention") or 10)
 
     if target == "local":
-        path = conf.get("local_path") or "./backups"
-        return LocalDriver(path=path, retention=retention)
+        # ścieżka względna leży w danych panelu: katalog roboczy kontenera znika przy każdej aktualizacji, razem z kopiami
+        return LocalDriver(path=str(panel.config.data_dir / (conf.get("local_path") or "./backups")), retention=retention)
     elif target == "ftp":
-        pwd = conf.get("ftp_password") or ""
-        if isinstance(pwd, dict) and "sealed" in pwd:
-            pwd = panel.sealer.unseal(pwd)
+        pwd = _secret(panel, conf.get("ftp_password"))
         return FtpDriver(
             host=conf.get("ftp_host") or "127.0.0.1",
             port=conf.get("ftp_port") or 21,
@@ -475,9 +527,7 @@ def get_driver(panel: Panel, config: dict | None = None) -> Any:
             retention=retention,
         )
     elif target == "sftp":
-        pwd = conf.get("sftp_password") or ""
-        if isinstance(pwd, dict) and "sealed" in pwd:
-            pwd = panel.sealer.unseal(pwd)
+        pwd = _secret(panel, conf.get("sftp_password"))
         return SftpDriver(
             host=conf.get("sftp_host") or "127.0.0.1",
             port=conf.get("sftp_port") or 22,
@@ -487,9 +537,7 @@ def get_driver(panel: Panel, config: dict | None = None) -> Any:
             retention=retention,
         )
     elif target == "s3":
-        secret = conf.get("s3_secret_key") or ""
-        if isinstance(secret, dict) and "sealed" in secret:
-            secret = panel.sealer.unseal(secret)
+        secret = _secret(panel, conf.get("s3_secret_key"))
         return S3Driver(
             endpoint=conf.get("s3_endpoint") or "https://s3.amazonaws.com",
             bucket=conf.get("s3_bucket") or "backups",
@@ -505,11 +553,14 @@ def get_driver(panel: Panel, config: dict | None = None) -> Any:
 
 def run_backup(panel: Panel, config: dict | None = None) -> dict[str, Any]:
     conf = dict(config or panel.db.setting("backup_config") or {})
-    driver = get_driver(panel, conf)
-    secrets_included = conf.get("secrets_included", True)
-    filename, data = create_backup_payload(panel, secrets_included=secrets_included)
-
     try:
+        driver = get_driver(panel, conf)
+        if password := _secret(panel, conf.get("password")):
+            from . import panel_backup
+
+            filename, data = panel_backup.filename(), panel_backup.create(panel, password)
+        else:
+            filename, data = create_backup_payload(panel, secrets_included=conf.get("secrets_included", True))
         msg = driver.upload(filename, data)
         conf.update(
             last_run=now(),

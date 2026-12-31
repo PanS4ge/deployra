@@ -14,8 +14,8 @@
       <div class="card-head">
         <img class="avatar" src="{{ gravatar(u.email, 64, panel.db.setting('gravatar_default', 'identicon')) }}" alt="" referrerpolicy="no-referrer">
         <div style="flex: 1; min-width: 0"><div class="name trunc">{{ u.name }} {{ u.surname }}</div><div class="small muted trunc">{{ u.email }}</div></div>
-        {% if u.totp_secret %}<span class="badge ok" title="2FA"><i class="bi bi-shield-check"></i></span>{% endif %}
-        {% if u.must_change_password %}<span class="badge warn" title="{{ t('users.temp_password_hint') }}">{{ t("users.temp_password") }}</span>{% endif %}
+        {% if u.totp_secret or u.email_2fa %}<span class="badge ok" title="2FA"><i class="bi bi-shield-check"></i></span>{% endif %}
+        {% if u.activation %}<span class="badge warn">{{ t("mail.waiting") }}</span>{% elif u.must_change_password %}<span class="badge warn" title="{{ t('users.temp_password_hint') }}">{{ t("users.temp_password") }}</span>{% endif %}
         {% if u.quota %}<span class="badge info">{{ t("guest.badge") }}</span>{% elif u.scoped %}<span class="badge info">{{ t("servers.scoped_badge") }}</span>{% elif P.FULL_ACCESS in perms %}<span class="badge violet">{{ t("users.full_access") }}</span>{% endif %}
       </div>
       <div class="card-body row between">
@@ -23,7 +23,9 @@
         <div class="row" style="gap: 4px">
           {% if has(user, P.ALLOW_MODIFYING_USERS) %}<a class="btn sm" href="/settings/users/{{ u.id }}/servers" title="{{ t('servers.my_servers') }}"><i class="bi bi-hdd-stack"></i></a>{% endif %}
           {% if u.id == user.id or has(user, P.ALLOW_MODIFYING_USERS) %}<button class="btn sm" @click="edit = {{ u.id }}"><i class="bi bi-pencil"></i></button>{% endif %}
-          {% if u.totp_secret and u.id != user.id and has(user, P.FULL_ACCESS) %}<button class="btn sm" title="{{ t('account.reset_2fa') }}" hx-post="/settings/users/{{ u.id }}/2fa/reset" hx-swap="none" hx-confirm="{{ t('account.reset_2fa_confirm', email=u.email) }}" data-danger><i class="bi bi-shield-x"></i></button>{% endif %}
+          {% if u.activation and has(user, P.ALLOW_MODIFYING_USERS) %}<button class="btn sm" title="{{ t('mail.resend') }}" aria-label="{{ t('mail.resend') }}" hx-post="/settings/users/{{ u.id }}/activation/resend" hx-swap="none"><span class="spin"></span><i class="bi bi-send"></i></button>
+          <button class="btn sm" title="{{ t('mail.skip') }}" aria-label="{{ t('mail.skip') }}" hx-post="/settings/users/{{ u.id }}/activation/skip" hx-swap="none" hx-confirm="{{ t('mail.skip_confirm', email=u.email) }}"><i class="bi bi-person-check"></i></button>{% endif %}
+          {% if (u.totp_secret or u.email_2fa) and u.id != user.id and has(user, P.FULL_ACCESS) %}<button class="btn sm" title="{{ t('account.reset_2fa') }}" hx-post="/settings/users/{{ u.id }}/2fa/reset" hx-swap="none" hx-confirm="{{ t('account.reset_2fa_confirm', email=u.email) }}" data-danger><i class="bi bi-shield-x"></i></button>{% endif %}
           {% if has(user, P.ALLOW_DELETING_USERS) and not u.undeletable and u.id != user.id %}<button class="btn sm danger" hx-post="/settings/users/{{ u.id }}/delete" hx-swap="none" hx-confirm="{{ t('users.delete_confirm', email=u.email) }}" data-danger data-math><i class="bi bi-trash"></i></button>{% endif %}
         </div>
       </div>
@@ -50,6 +52,7 @@
             {% if not own %}<button type="button" class="btn sm ghost" title="{{ t('access.generate') }}" aria-label="{{ t('access.generate') }}" @click="made = pw = randomPassword(); change = true"><i class="bi bi-magic"></i> {{ t("users.random") }}</button>
             <button type="button" class="btn sm ghost" title="{{ t('common.copy') }}" aria-label="{{ t('common.copy') }}" x-show="made && pw === made" x-cloak :data-copy="made"><i class="bi bi-clipboard"></i></button>{% endif %}
           </div>
+          {% if not u.id and invites %}<div class="hint">{{ t("mail.password_optional") }}</div>{% endif %}
           {% if not own %}<div class="hint" x-show="made && pw === made" x-cloak>{{ t("users.copy_password") }}</div>
           <label class="check small" style="margin-top: 8px"><input type="checkbox" name="must_change_password" value="1" x-model="change"><span class="sw"></span><span>{{ t("users.must_change_next") if u.id else t("users.must_change") }}</span></label>{% endif %}</div>
         {% if own %}<div class="field"><label>{{ t("users.current_password") }}</label><input class="input" name="current_password" type="password" autocomplete="current-password"></div>{% endif %}

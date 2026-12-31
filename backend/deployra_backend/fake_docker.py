@@ -8,9 +8,12 @@ Nie wykonuje niczego naprawdę — pozwala obejrzeć panel bez Dockera (np. na W
 from __future__ import annotations
 
 import hashlib
+import io
 import itertools
+import json
 import os
 import random
+import tarfile
 import threading
 import time
 from typing import Any
@@ -65,8 +68,10 @@ class _LogStream:
 
 def _fake_tar(container: dict) -> None:
     """`tar czf /out/x.tar.gz …` w kontenerze pomocniczym → mały, poprawny plik w katalogu hosta zamontowanym jako /out."""
-    command = container.get("command") or []
-    if len(command) < 3 or command[0] != "tar" or "c" not in command[1]:
+    import re
+
+    command = re.search(r"tar czf (/\S+)", " ".join(container.get("command") or []))
+    if not command:
         return
     import io
     import tarfile
@@ -74,8 +79,8 @@ def _fake_tar(container: dict) -> None:
 
     for source, bind in (container["host_config"].get("binds") or {}).items():
         prefix = bind["bind"].rstrip("/") + "/"
-        if command[2].startswith(prefix):
-            with tarfile.open(Path(source) / command[2][len(prefix) :], "w:gz") as tar:
+        if command[1].startswith(prefix):
+            with tarfile.open(Path(source) / command[1][len(prefix) :], "w:gz") as tar:
                 data = f"atrapa wolumenu {list(container['host_config']['binds'])[0]}\n".encode()
                 info = tarfile.TarInfo("README.txt")
                 info.size = len(data)
@@ -356,7 +361,7 @@ class FakeAPI:
     def exec_resize(self, exec_id: str, height: int = 24, width: int = 80) -> None:
         self._exec_tty.setdefault(exec_id, {})["size"] = (width, height)
 
-    def exec_start(self, exec_id: str, socket: bool = False, **_: Any) -> Any:
+    def exec_start(self, exec_id: str, socket: bool = False, stream: bool = False, demux: bool = False, **_: Any) -> Any:
         if socket and exec_id in self._exec_tty:  # terminal-atrapa: echo wejścia, „exit” kończy sesję
             import socket as socketlib
 
@@ -376,7 +381,9 @@ class FakeAPI:
 
             threading.Thread(target=shell, daemon=True).start()
             return ours
-        return self._exec_start_plain(exec_id)
+        output = self._exec_start_plain(exec_id)
+        output = (output, None) if demux else output
+        return iter([output]) if stream else output
 
     def _exec_start_plain(self, exec_id: str) -> bytes:
         cmd = self._exec_commands.get(exec_id, [])
@@ -472,6 +479,25 @@ class FakeAPI:
     def tag(self, image: str, repository: str, tag: str | None = None, force: bool = False) -> bool:
         self.tagged.append((image, f"{repository}:{tag or 'latest'}"))
         return True
+
+    def get_image(self, image: str, chunk_size: int = 0):
+        """Jak `docker save`: archiwum z manifestem, w kawałkach."""
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as tar:
+            body = json.dumps([{"RepoTags": [image]}]).encode()
+            info = tarfile.TarInfo("manifest.json")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+        data = buffer.getvalue()
+        return (data[i:i + 4096] for i in range(0, len(data), 4096))
+
+    def load_image(self, data: Any, quiet: Any = None):
+        """Jak `docker load`: przyjmuje też archiwum spakowane gzipem."""
+        with tarfile.open(fileobj=data, mode="r:*") as tar:
+            tags = [tag for entry in json.loads(tar.extractfile("manifest.json").read()) for tag in entry["RepoTags"]]
+        for tag in tags:
+            self.images_.insert(0, {"Id": f"sha256:{hashlib.sha256(tag.encode()).hexdigest()}", "RepoTags": [tag], "Created": int(time.time()), "Size": 50_000_000})
+            yield {"stream": f"Loaded image: {tag}\n"}
 
     def remove_image(self, image: str, force: bool = False) -> None:
         self.images_ = [i for i in self.images_ if i["Id"] != image]

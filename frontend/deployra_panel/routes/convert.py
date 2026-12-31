@@ -16,7 +16,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, node_or_404, require
 from ..i18n import t
 from ..permissions import Permission
-from ..services import deploy
+from ..services import deploy, stack_git, stack_rows
 from ..web import host_access_denied, redirect, render, toast
 from .apps import _errors, _lines, host_problems, slugify
 from .docker import _kv_lines, _p, ep_param
@@ -124,6 +124,8 @@ def _same_name(panel: Panel, name: str) -> bool:
 async def _stack_plan(panel: Panel, node: dict, name: str, ep: str, in_place: bool) -> dict[str, Any]:
     if not _STACK.match(name):
         raise HTTPException(404, t("convert.no_stack"))
+    if stack_git.has_repo(stack_rows.find(panel, node["id"], ep, name)):
+        raise ValueError(t("stackgit.no_convert"))
     client = panel.node_client(node)
     if deploy.node_since(node, deploy.CONVERT_SINCE):
         return await client.get(_p(f"/api/stacks/{quote(name, safe='')}/plan?fresh={'false' if in_place else 'true'}", ep))

@@ -199,7 +199,8 @@
       "listen_none": "⚠ Po starcie aplikacja nie słucha jeszcze na porcie {port} — jeśli strona nie odpowiada, sprawdź port w kontenerze i logi.",
       "listen_moved": "⚠ Port w kontenerze {port} jest zły — aplikacja słucha na: {ports}. Przepinam na {real} i zapisuję w ustawieniach.",
       "image_kept": "Zostaje obraz, na którym kontener już działał: {image}",
-      "copy_ready": "✔ Kopia gotowa (zatrzymana)"
+      "copy_ready": "✔ Kopia gotowa (zatrzymana)",
+      "build_reused": "Obraz {image} jest jeszcze na serwerze, więc nie trzeba go budować"
     },
     "bad_code": "zły kod parowania",
     "bad_key": "zły klucz",
@@ -244,7 +245,8 @@
       "no_folder": "w repozytorium nie ma katalogu {folder}",
       "empty_repo": "repozytorium jest puste",
       "timeout": "serwer Gita nie odpowiedział na czas",
-      "unreachable": "Nie udało się odczytać repozytorium ({error}). Sprawdź adres, a przy prywatnym także token albo klucz."
+      "unreachable": "Nie udało się odczytać repozytorium ({error}). Sprawdź adres, a przy prywatnym także token albo klucz.",
+      "commit_gone": "Nie ma już commita {commit} w repozytorium. Mógł zniknąć po wymuszonym wypchnięciu gałęzi"
     },
     "job": {
       "adopt": "Przejęcie kontenera jako {name}",
@@ -261,7 +263,9 @@
       "handover_abort": "Wycofanie wdrożenia {name}",
       "inplace": "Aktualizacja {name} w miejscu",
       "hostnet": "Bramka na sieci hosta",
-      "reattach": "Podłączenie {name} do sieci"
+      "reattach": "Podłączenie {name} do sieci",
+      "verify": "Próba odtworzenia kopii",
+      "image": "Budowanie obrazu {name}"
     },
     "join_rejected": "bramka odrzuciła dołączenie ({code}): {error}",
     "log": {
@@ -349,7 +353,8 @@
       "wrong_app": "Paczka należy do innej aplikacji ({slug})",
       "unlisted": "Wolumen {name} nie jest zapisany w ustawieniach aplikacji, więc kopia go nie dostanie. Żeby go kopiować, dopisz go w edycji aplikacji i wdróż ją ponownie",
       "volume_left": "Pomijam wolumen {name}: nie jest opisany w pliku compose",
-      "volume_taken": "Wolumen {name} już istnieje. Wybierz inną nazwę dla kopii"
+      "volume_taken": "Wolumen {name} już istnieje. Wybierz inną nazwę dla kopii",
+      "damaged": "Kopii nie da się odtworzyć, jest uszkodzona: {error}"
     },
     "unknown_action": "nieznana akcja: {action}",
     "unpack_failed": "nie udało się rozpakować archiwum: {error}",
@@ -521,6 +526,20 @@
       "missing": "Tego pliku nie ma już na węźle",
       "no_space": "Za mało miejsca na dysku węzła: do wzięcia {free}, plik ma {need}",
       "too_big": "Plik jest za duży, ten węzeł przyjmuje najwyżej {limit}"
+    },
+    "stackgit": {
+      "submodule": "  ⚠ {name} to podmoduł Gita, jego pliki nie są pobierane",
+      "bad_link": "  ⚠ pomijam dowiązanie {name}: prowadzi poza repozytorium",
+      "files": "Pliki z repozytorium: {count}, zmienione: {changed}",
+      "no_file": "W tym commicie nie ma pliku {path}. Wybierz inny plik compose w ustawieniach stacka",
+      "too_big": "Plik {path} jest za duży jak na plik compose",
+      "exists": "Stack {name} już tu jest i nie pochodzi z Gita. Wybierz inną nazwę albo najpierw usuń tamten",
+      "host_access": "Ten commit chce dostępu do serwera, a stack ma go zabroniony: {problems}"
+    },
+    "image": {
+      "packed": "Obraz gotowy do wysłania ({size})",
+      "loaded": "Obraz {image} wczytany",
+      "not_loaded": "Paczka nie zawierała obrazu {image}"
     }
   },
   "srv": {

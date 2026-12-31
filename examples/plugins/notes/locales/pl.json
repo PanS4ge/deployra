@@ -1,0 +1,25 @@
+{
+  "plugin": {
+    "notes": {
+      "title": "Notatki",
+      "new": "Nowa notatka",
+      "text": "Treść notatki",
+      "app": "Aplikacja",
+      "no_app_option": "bez aplikacji",
+      "due": "Termin (przypomnienie)",
+      "add": "Dodaj",
+      "added": "Dodano notatkę",
+      "deleted": "Usunięto notatkę",
+      "delete_confirm": "Usunąć tę notatkę?",
+      "empty": "Nie ma jeszcze notatek",
+      "coming": "Zbliżające się terminy",
+      "late": "po terminie",
+      "reminder": "Przypomnienie na {due}: {text}",
+      "hook": "Dodawanie notatek",
+      "bad_text": "Wpisz treść, najwyżej {max} znaków",
+      "bad_date": "Termin musi mieć postać RRRR-MM-DD",
+      "no_app": "Nie ma takiej aplikacji",
+      "full": "Notatek może być najwyżej {max}"
+    }
+  }
+}

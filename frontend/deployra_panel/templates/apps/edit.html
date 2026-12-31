@@ -27,6 +27,7 @@
     <div class="card-body form-grid">
       <div class="field"><label>{{ t("common.name") }}</label><input class="input" name="name" value="{{ app.name }}" maxlength="60"></div>
       <div class="field"><label>{{ t("apps.slug_short") }}</label><input class="input mono" value="{{ app.slug }}" disabled></div>
+      {% include "projects/_select.html" %}
     </div>
   </div>
   <div class="card">

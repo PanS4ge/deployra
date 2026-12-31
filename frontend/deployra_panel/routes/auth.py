@@ -9,7 +9,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from loguru import logger
@@ -23,7 +23,7 @@ from ..deps import current_user
 from ..i18n import LANG_COOKIE, catalog, lang, t
 from ..permissions import Permission
 from ..security import SESSION_COOKIE, client_ip
-from ..services import account_security, audit, forward_auth, suffixes
+from ..services import account_mail, account_security, audit, forward_auth, mailer, passkeys, sso, suffixes
 from ..web import redirect, render, safe_next, toast
 
 router = APIRouter()
@@ -56,7 +56,8 @@ def login_page(request: Request, next: str = "/", panel: Panel = Depends(get_pan
     next = safe_next(next)
     if request.state.user:
         return redirect(request, next if next.startswith(forward_auth.START_PATH) else "/")
-    return render(request, "auth/login.html", title=t("auth.title_login"), next=next)
+    return render(request, "auth/login.html", title=t("auth.title_login"), next=next, providers=sso.providers(panel, only_panel=True),
+                  passkey=passkeys.any_for(panel, request.headers.get("host")), forgot=mailer.reset_on(panel))  # fmt: skip
 
 
 @router.post("/login")
@@ -90,15 +91,39 @@ async def login(
         await run_in_threadpool(panel.limiter.success, ticket, account)
     if needs_rehash(user["password_hash"]):  # starszy, słabszy hash — przeliczamy przy okazji
         panel.db.update("users", user["id"], password_hash=await run_in_threadpool(hash_password, password))
-    if account_security.has_2fa(user):  # drugi krok: kod z aplikacji — sesja powstaje dopiero po nim
-        response = redirect(request, "/login/2fa?" + urlencode({"next": safe_next(next)}))
-        pending = forward_auth._pack(panel, "login-2fa", {"u": user["id"], "e": time.time() + PENDING_TTL})
-        response.set_cookie(PENDING_COOKIE, pending, max_age=PENDING_TTL, httponly=True, samesite="strict",
-                            secure=panel.config.secure_cookies or request.url.scheme == "https", path="/login")  # fmt: skip
-        return response
+    if user.get("activation"):
+        return await _not_active(panel, user)
+    if account_security.has_2fa(user):
+        return await second_step(request, panel, user, next)
     response = redirect(request, _after_login(user, next), _who(user))
     start_session(request, response, panel, user["id"])
     await _logged_in(panel, user, ip, request)
+    return response
+
+
+async def _not_active(panel: Panel, user: dict) -> Response:
+    """Dobre hasło, ale konto czeka na kliknięcie linku z maila. Link mógł wygasnąć albo zginąć, więc wysyłamy nowy."""
+    try:
+        if not account_mail.too_soon(panel, user["id"], "activate", account_mail.LINK_GAP):
+            await account_mail.send_activation(panel, user)
+    except mailer.MailError as exc:
+        return toast(t("mail.not_active_failed", error=exc), "err", status=403)
+    return toast(t("mail.not_active"), "warn", status=403)
+
+
+async def second_step(request: Request, panel: Panel, user: dict, next: str, samesite: str = "strict") -> Response:
+    """Drugi krok: kod z aplikacji albo z e-maila. Sesja powstaje dopiero po nim. Po powrocie od zewnętrznego dostawcy
+    ciasteczko musi być Lax, bo Strict przeglądarka pominęłaby po przejściu z innej strony."""
+    problem = None
+    if account_security.by_email(user):
+        try:
+            await account_mail.send_code(panel, user)
+        except mailer.MailError as exc:  # zostaje kod zapasowy
+            problem = t("mail.code_failed", error=exc)
+    response = redirect(request, "/login/2fa?" + urlencode({"next": safe_next(next)}), problem, "err")
+    pending = forward_auth._pack(panel, "login-2fa", {"u": user["id"], "e": time.time() + PENDING_TTL})
+    response.set_cookie(PENDING_COOKIE, pending, max_age=PENDING_TTL, httponly=True, samesite=samesite,
+                        secure=panel.config.secure_cookies or request.url.scheme == "https", path="/login")  # fmt: skip
     return response
 
 
@@ -134,6 +159,7 @@ async def _logged_in(panel: Panel, user: dict, ip: str, request: Request) -> Non
         return new_ip
 
     if await run_in_threadpool(note):
+        account_mail.notice(panel, user, "new_ip", ip=ip, agent=agent or "?")
         from ..services import alerts
         from ..services.notify import Message
 
@@ -164,7 +190,7 @@ def session_token(request: Request):
                         headers={"Cache-Control": "no-store"})
 
 
-PENDING_COOKIE, PENDING_TTL = "dpl_login2fa", 300
+PENDING_COOKIE, PENDING_TTL = "dpl_login2fa", 600
 
 
 def _pending_user(request: Request, panel: Panel) -> dict | None:
@@ -174,9 +200,28 @@ def _pending_user(request: Request, panel: Panel) -> dict | None:
 
 @router.get("/login/2fa")
 def login_2fa_page(request: Request, next: str = "/", panel: Panel = Depends(get_panel)):
-    if not _pending_user(request, panel):
+    user = _pending_user(request, panel)
+    if not user:
         return redirect(request, "/login")
-    return render(request, "auth/login_2fa.html", title=t("auth.title_login"), next=safe_next(next))
+    sent_to = account_mail.masked(user["email"]) if account_security.by_email(user) else None
+    return render(request, "auth/login_2fa.html", title=t("auth.title_login"), next=safe_next(next), sent_to=sent_to)
+
+
+@router.post("/login/2fa/resend")
+async def resend_code(request: Request, panel: Panel = Depends(get_panel)):
+    user = _pending_user(request, panel)
+    if not user or not account_security.by_email(user):
+        return toast(t("account.2fa_expired"), "err", status=401)
+    return await send_code_toast(panel, user)
+
+
+async def send_code_toast(panel: Panel, user: dict) -> Response:
+    try:
+        sent = await account_mail.send_code(panel, user)
+    except mailer.MailError as exc:
+        return toast(t("mail.code_failed", error=exc), "err", status=502)
+    return toast(t("mail.code_sent", email=account_mail.masked(user["email"])) if sent else t("mail.code_wait", seconds=account_mail.CODE_GAP),
+                 "ok" if sent else "warn")  # fmt: skip
 
 
 @router.post("/login/2fa")
@@ -274,6 +319,32 @@ def setup_page(request: Request, panel: Panel = Depends(get_panel)):
     return render(request, "auth/setup.html", title=t("auth.title_setup"), host=host, base=base, db=panel.db.dialect)
 
 
+async def _setup_refused(request: Request, panel: Panel, code: str) -> Response | None:
+    import hmac
+
+    ticket = await run_in_threadpool(panel.limiter.attempt, _client_ip(request))
+    if ticket is None:
+        return toast(t("msg.too_many_attempts"), "err", status=429)
+    if not hmac.compare_digest(code.strip().upper().encode(), (panel.setup_code() or "").encode()):
+        return toast(t("setup.bad_code"), "err", status=403)
+    await run_in_threadpool(panel.limiter.release, ticket)
+    return None
+
+
+@router.post("/setup/restore")
+async def setup_restore(request: Request, file: UploadFile, password: str = Form(""), setup_code: str = Form(""), panel: Panel = Depends(get_panel)):
+    """Nowy serwer: zamiast zakładać konto, panel wstaje z pełnej kopii."""
+    from ..services import panel_backup
+
+    if panel.has_users():
+        return redirect(request, "/")
+    if refused := await _setup_refused(request, panel, setup_code):
+        return refused
+    done = await run_in_threadpool(panel_backup.restore, panel, await file.read(), password)
+    await panel_backup.after(panel, request.app)
+    return redirect(request, "/login", t("fullbackup.restored", count=done["rows"]))
+
+
 @router.post("/setup")
 async def setup(
     request: Request,
@@ -291,15 +362,8 @@ async def setup(
 ):
     if panel.has_users():
         return redirect(request, "/")
-    import hmac
-
-    expected = panel.setup_code() or ""
-    ticket = await run_in_threadpool(panel.limiter.attempt, _client_ip(request))
-    if ticket is None:
-        return toast(t("msg.too_many_attempts"), "err", status=429)
-    if not hmac.compare_digest(setup_code.strip().upper().encode(), expected.encode()):
-        return toast(t("setup.bad_code"), "err", status=403)
-    await run_in_threadpool(panel.limiter.release, ticket)
+    if refused := await _setup_refused(request, panel, setup_code):
+        return refused
     email = email.strip().lower()
     if not EMAIL.match(email):
         return toast(t("msg.bad_email"), "err", status=400)

@@ -24,7 +24,7 @@ from ..context import Panel, get_panel
 from ..deps import current_user, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import app_updates, app_vpn, charts, deploy, docker_run, env_groups, git_deploy, migrate, power, quick_db, ram_balance, relay, resources, scheduled_tasks, selfhst, sftp_access, stack_files, standby
+from ..services import app_updates, app_versions, app_vpn, charts, deploy, docker_run, env_groups, git_deploy, hours, migrate, power, projects, quick_db, ram_balance, relay, remote_build, resources, scheduled_tasks, selfhst, sftp_access, stack_files, standby, volume_backups
 from ..web import host_access_denied, redirect, render, templates, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -173,6 +173,8 @@ def spec_from_form(form: Any, slug: str, existing: AppSpec | None = None) -> tup
         keep = existing.source if existing else None
         source["git_token"] = token or (keep.git_token if keep else None)
         source["git_ssh_key"] = key or (keep.git_ssh_key if keep else None)
+        if keep and (keep.git_url, keep.git_branch) == (source["git_url"], source["git_branch"]):  # przypięta wersja (`app_versions`)
+            source["git_commit"] = keep.git_commit
     if kind == "runtime":
         source.update(runtime=get("runtime"), start_command=get("start_command") or None, install_command=get("install_command") or None,
                       entry=get("entry") or None)
@@ -254,20 +256,24 @@ def _errors(exc: Exception) -> str:
 def apps(request: Request, panel: Panel = Depends(get_panel)):
     from ..services import app_icons, uptime
 
+    groups, belongs = {p["id"]: p for p in projects.names(panel)}, projects.of_kind(panel, projects.APP)
     rows = panel.db.fetchall("SELECT a.*, n.name AS node_name, u.email AS owner FROM apps a LEFT JOIN nodes n ON n.id = a.node_id "
                              "LEFT JOIN users u ON u.id = a.owner_id ORDER BY a.name")
     stats = uptime.stats_for(panel, [("app", a["id"]) for a in rows])
     items = []
     for a in rows:
-        a["usage"] = resources.app_usage(a)
+        a["usage"], a["project"] = resources.app_usage(a), groups.get(belongs.get(a["id"], 0))
+        a["hours"] = hours.describe(a)
         s = stats.get(("app", a["id"]))
         items.append({
             "id": a["id"], "name": a["name"].lower(), "node": (a["node_name"] or "").lower(), "status": a["status"],
             "cpu": (a["usage"] or {}).get("cpu", -1), "mem": (a["usage"] or {}).get("mem", -1),
             "uptime": s["uptime_24h"] if s and s.get("uptime_24h") is not None else -1,
-            "text": " ".join([a["name"], a["slug"], a["node_name"] or "", a["owner"] or "", *(a.get("domains") or []), app_icons.app_image(panel, a) or ""]).lower(),
+            "project": belongs.get(a["id"], 0),
+            "text": " ".join([a["name"], a["slug"], a["node_name"] or "", a["owner"] or "", (a["project"] or {}).get("name", ""), *(a.get("domains") or []), app_icons.app_image(panel, a) or ""]).lower(),
         })  # fmt: skip
-    return render(request, "apps/list.html", title=t("nav.apps"), apps=rows, stats=stats, items=items)
+    return render(request, "apps/list.html", title=t("nav.apps"), apps=rows, stats=stats, items=items,
+                  projects=[p for p in groups.values() if p["id"] in belongs.values()])  # fmt: skip
 
 
 COMMON_PORTS = docker_run.COMMON_PORTS
@@ -362,7 +368,8 @@ def _wizard(request: Request, panel: Panel, prefill: dict | None, template: str 
         request, "apps/new.html", title=t("apps.new"), nodes=nodes, picks=picks, base_domain=settings.get("base_domain", ""),
         has_cf=bool(settings.get("cloudflare_token")), has_gateway=bool(panel.gateway()), prefill=prefill,
         app_templates=panel.plugins.app_templates(), template=template, node_id=node_id, kind=kind if kind in ("compose", "git", "static") else "image",
-        enved=editor_state("env", env, scopes), groups=group_picker(panel, []), attached=[],
+        enved=editor_state("env", env, scopes), groups=group_picker(panel, []), attached=[], projects=projects.names(panel), builders=remote_build.choices(panel),
+        current=int(p) if (p := request.query_params.get("project", "")).isdigit() else None,
     )  # fmt: skip
 
 
@@ -409,6 +416,7 @@ async def create_app(request: Request, panel: Panel = Depends(get_panel), user: 
         return toast(t("msg.pick_paired_node"), "err", status=400)
     try:
         spec, options = spec_from_form(form, slug)
+        build_on = remote_build.clean(panel, form.get("build_on"), node) if remote_build.applies(spec) else None
         if denied := host_access_denied(user, host_problems(spec)):
             return denied
         if panel.db.get("apps", spec.slug, key="slug"):
@@ -423,6 +431,9 @@ async def create_app(request: Request, panel: Panel = Depends(get_panel), user: 
             await stack_files.send(panel, node, spec.slug, stack_files.chosen(form), spec.source.compose or "", spec.endpoint)
         app_id = deploy.create_app_row(panel, name or slug, node["id"], spec, options)
         env_groups.set_attached(panel, app_id, group_ids)
+        projects.from_form(panel, app_id, form)
+        if build_on:
+            panel.db.update("apps", app_id, build_on=build_on)
         quick_db.remember(panel, app_id, node["id"], spec, name=name or slug)
         if git_deploy.has_repo(spec):
             from .git import account_from
@@ -494,11 +505,12 @@ def app_page(request: Request, job: str = "", app: dict = Depends(_app), panel: 
         request, "apps/detail.html", title=app["name"], app=app, spec=spec, options=options, node=node, site=site, cert=cert,
         job=live_job,
         monitor=monitor, monitor_stats=uptime.stats_for(panel, [("app", app["id"])]).get(("app", app["id"])),
-        settings=panel.db.settings(), other_nodes=others, auto_capable=migrate.auto_capable(spec),
+        settings=panel.db.settings(), other_nodes=others, project=projects.of(panel, projects.APP, app["id"]), auto_capable=migrate.auto_capable(spec),
         acls=panel.db.fetchall("SELECT id, name FROM access_lists ORDER BY name"),
         owner=panel.db.get("users", app["owner_id"]) if app.get("owner_id") else None, app_profile=app_profile, mc_server=panel.db.fetchone("SELECT id FROM minecraft_servers WHERE app_id = ?", [app["id"]]),
         app_vulns=vulns.listing(panel, "open", app["id"]),
         vuln_fixable=any(vulns.verdict(r, app) == "fix" for r in vulns.listing(panel, "open", app["id"])), app_update=_update_info(panel, app),
+        pin=app_versions.pinned(spec, options), has_versions=deploy.node_since(node or {}, app_versions.SINCE),
     )  # fmt: skip
 
 
@@ -643,54 +655,37 @@ async def app_visual_editor(
 async def volume_backups_card(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
                               user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
     """Karta kopii wolumenów (ładowana osobno — lista kopii czyta magazyn, który bywa wolny)."""
-    from ..services import volume_backups
-
-    sched = volume_backups.schedule_for(panel, app["id"])
-    items, error = [], None
-    if sched:
-        try:
-            items = await run_in_threadpool(volume_backups.stored, panel, sched)
-        except Exception as exc:  # noqa: BLE001 — magazyn nieosiągalny: formularz zostaje
-            error = str(exc) or type(exc).__name__
-    return render(request, "apps/_volume_backups.html", app=app, sched=sched, items=items, error=error)
+    return render(request, "partials/volume_backups.html", base=f"/apps/{app['id']}/volume-backups", epq="", owner=app["name"], data=None,
+                  **await volume_backups.card(panel, app["id"]))  # fmt: skip
 
 
 @router.post("/apps/{app_id}/volume-backups")
 async def save_volume_backups(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
                               user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
-    from ..services import volume_backups
-
-    form = await request.form()
-    try:
-        volume_backups.save(panel, app["id"], str(form.get("cron") or "0 3 * * *"), form.get("retention"), bool(form.get("stop_app")),
-                            bool(form.get("enabled")))  # fmt: skip
-    except ValueError as exc:
-        return toast(str(exc), "err", status=400)
+    volume_backups.save_form(panel, app["id"], await request.form())
     return redirect(request, f"/apps/{app['id']}#volume-backups", t("vbackup.saved"))
 
 
 @router.post("/apps/{app_id}/volume-backups/run")
-def run_volume_backup(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
-                      user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
-    from ..services import volume_backups
-
+async def run_volume_backup(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                            user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
     sched = volume_backups.schedule_for(panel, app["id"])
     if not sched:
         return toast(t("vbackup.no_schedule"), "warn", status=400)
-    job = volume_backups.start(panel, sched["id"])
-    return redirect(request, f"/jobs/{job.id}")
+    return redirect(request, f"/jobs/{volume_backups.start(panel, sched['id']).id}")
 
 
 @router.post("/apps/{app_id}/volume-backups/restore")
 async def restore_volume_backup(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
                                 user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
-    from ..services import volume_backups
+    job = volume_backups.restore_job(panel, volume_backups.schedule_for(panel, app["id"]), str((await request.form()).get("name") or ""))
+    return redirect(request, f"/jobs/{job.id}")
 
-    sched = volume_backups.schedule_for(panel, app["id"])
-    name = str((await request.form()).get("name") or "")
-    if not sched or not volume_backups.NAME.match(name):
-        return toast(t("vbackup.no_backup"), "err", status=400)
-    job = panel.jobs.start("volume_restore", t("vbackup.restore_job", name=app["name"]), lambda job: volume_backups.restore(panel, job, sched["id"], name))
+
+@router.post("/apps/{app_id}/volume-backups/test")
+async def test_volume_backup(request: Request, app: dict = Depends(_app), panel: Panel = Depends(get_panel),
+                             user: dict = Depends(require(Permission.ALLOW_DEPLOYMENT_MODIFICATIONS))):  # fmt: skip
+    job = volume_backups.test_job(panel, volume_backups.schedule_for(panel, app["id"]), str((await request.form()).get("name") or ""))
     return redirect(request, f"/jobs/{job.id}")
 
 
@@ -988,7 +983,8 @@ def edit_page(request: Request, app: dict = Depends(_app), panel: Panel = Depend
     return render(request, "apps/edit.html", title=t("msg.title_app_settings", name=app["name"]), app=app, spec=spec, options=options,
                   node=panel.node(app["node_id"]), has_cf=bool(settings.get("cloudflare_token")),
                   enved=editor_state("env", spec.env, spec.env_scopes), groups=group_picker(panel, attached), attached=attached,
-                  update_mode=app_updates.settings(panel)["mode"])  # fmt: skip
+                  update_mode=app_updates.settings(panel)["mode"], projects=projects.names(panel), builders=remote_build.choices(panel, app["node_id"]),
+                  current=projects.of_kind(panel, projects.APP).get(app["id"]))  # fmt: skip
 
 
 @router.post("/apps/{app_id}/edit")
@@ -1001,6 +997,8 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
         options["auto_move"] = bool(old_options.get("auto_move")) and migrate.auto_capable(spec)
         if "clone_of" in old_options:  # klon bez domeny: gdy ją dostanie, przejmie zabezpieczenia strony oryginału
             options["clone_of"] = old_options["clone_of"]
+        if app_versions.pinned(spec, old_options):
+            options["pinned"] = old_options["pinned"]
         if "vpn" in old_options:  # osobny przełącznik na stronie aplikacji
             options["vpn"] = old_options["vpn"]
             if app_vpn.enabled(options) and not app_vpn.supported(spec):
@@ -1010,6 +1008,9 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
         if spec.endpoint != old_spec.endpoint:
             raise ValueError(t("msg.endpoint_change"))
         group_ids = env_groups.resolve_ids(panel, _group_ids(form, user, env_groups.attached_ids(panel, app["id"])))
+        build_on = app.get("build_on")
+        if "build_on" in form and remote_build.applies(spec):
+            build_on = remote_build.clean(panel, form.get("build_on"), panel.node(app["node_id"]))
     except (ValidationError, ValueError) as exc:
         return toast(_errors(exc), "err", status=400)
     if host_problems(spec) != host_problems(old_spec):  # nowy dostęp do hosta (stary, przejęty, zostaje bez pytania)
@@ -1023,7 +1024,7 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
         response.headers.update({"HX-Retarget": "#edit-confirm", "HX-Reswap": "innerHTML"})
         return response
     panel.db.update("apps", app["id"], name=str(form.get("name") or app["name"])[:60], spec=deploy.store(panel, spec, options), kind=spec.source.kind,
-                    domains=spec.domains, **deploy.strategy_columns(spec))  # fmt: skip
+                    domains=spec.domains, build_on=build_on, **deploy.strategy_columns(spec))  # fmt: skip
     if git_deploy.has_repo(spec):
         from .git import account_from
 
@@ -1035,6 +1036,7 @@ async def edit(request: Request, app: dict = Depends(_app), panel: Panel = Depen
             await git_deploy.connect(panel, app["id"])
     if app.get("own_domain") and not app.get("play_address") and app["own_domain"] not in spec.domains:
         panel.db.update("apps", app["id"], own_domain=None, dns_check=None)  # administrator zmienił domenę — nie ma czego śledzić
+    projects.from_form(panel, app["id"], form)
     env_groups.set_attached(panel, app["id"], group_ids)  # zestawy wchodzą przy następnym wdrożeniu, bez automatycznego
     if changes:
         if decision == "deploy":

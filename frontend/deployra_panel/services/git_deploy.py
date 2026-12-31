@@ -23,7 +23,7 @@ from deployra_common.jobs import Job, JobFailed
 from deployra_common.schemas import AppSpec, check_domain
 
 from ..i18n import t
-from . import deploy, env_groups, git_accounts, suffixes
+from . import app_versions, deploy, env_groups, git_accounts, hours, projects, suffixes
 
 SINCE = (5, 2, 0)  # węzeł: Git bez Dockerfile, rozpoznawanie repozytorium, sprawdzanie commitów
 POLL = 300  # s między sprawdzeniami, gdy nie ma działającego webhooka
@@ -138,6 +138,7 @@ def redeploy(panel: Any, app: dict, sha: str | None) -> Any:
         update(panel, app["id"], pending=sha or True)
         return None
     update(panel, app["id"], pending=None, sha=sha or settings(app).get("sha"))
+    hours.recheck(panel, app["id"])
     job = panel.jobs.start("deploy", f"Deploy {app['slug']}", lambda job: deploy.run(panel, job, app["id"]))
     panel.db.update("apps", app["id"], last_job=job.id)
     return job
@@ -145,7 +146,7 @@ def redeploy(panel: Any, app: dict, sha: str | None) -> Any:
 
 async def check(panel: Any, app: dict, force: bool = False) -> Any:
     """Czy na gałęzi jest nowy commit. Pierwszy odczyt tylko zapamiętuje, na czym aplikacja stoi."""
-    spec, _ = deploy.load(panel, app)
+    spec, options = deploy.load(panel, app)
     conf = settings(app)
     try:
         sha = await latest(panel, app, spec)
@@ -158,6 +159,10 @@ async def check(panel: Any, app: dict, force: bool = False) -> Any:
     update(panel, app["id"], checked_at=time.time(), poll_error=None, sha=known or sha)
     if not sha or not known or sha == known:
         return None
+    if app_versions.pinned(spec, options):  # ktoś świadomie wrócił do wcześniejszego commita
+        if force:
+            raise ValueError(t("versions.auto_waits"))
+        return None
     panel.notify(t("git.new_commit", commit=sha[:12], name=app["name"]))
     return redeploy(panel, panel.db.get("apps", app["id"]), sha) if conf["auto"] or force else None
 
@@ -168,6 +173,9 @@ async def tick(panel: Any) -> None:
     for app in panel.db.fetchall("SELECT * FROM apps WHERE git IS NOT NULL"):
         conf = settings(app)
         if conf.get("pending") and not _busy(panel, app):
+            if app_versions.is_pinned(panel, app):
+                update(panel, app["id"], pending=None)
+                continue
             redeploy(panel, app, conf["pending"] if isinstance(conf["pending"], str) else None)
             continue
         if app.get("preview_of") or not (conf["auto"] or conf["previews"]) or app["status"] == "deploying":
@@ -296,8 +304,9 @@ def _create_preview(panel: Any, app: dict, pull: dict[str, Any]) -> None:
         logger.warning(f"podgląd {app['slug']} #{pull['number']}: {exc}")
         return
     panel.db.update("apps", app_id, preview_of=app["id"], preview=_facts(pull), git={"account": settings(app)["account"], "auto": False},
-                    sleep={"mode": "on", "minutes": PREVIEW_SLEEP})  # fmt: skip
+                    sleep={"mode": "on", "minutes": PREVIEW_SLEEP}, build_on=app.get("build_on"))  # fmt: skip
     env_groups.set_attached(panel, app_id, env_groups.attached_ids(panel, app["id"]))
+    projects.follow(panel, app["id"], app_id)
     redeploy(panel, panel.db.get("apps", app_id), pull["sha"])
     panel.notify(t("git.preview_created", number=pull["number"], name=app["name"], domain=spec.domains[0]))
 

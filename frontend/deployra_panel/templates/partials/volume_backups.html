@@ -1,0 +1,53 @@
+{# Karta kopii danych aplikacji albo stacka. Wymaga: base (adres tras), epq, owner (nazwa), sched, items, error, a przy stacku `data` {volumes, folders}. #}
+<div class="card-head"><h3><i class="bi bi-hdd-stack"></i> {{ t("vbackup.title_stack") if data else t("vbackup.title") }}</h3><span class="spacer"></span>
+  {% if sched %}
+    {% if sched.last_status == "ok" %}<span class="badge ok">{{ sched.last_run_at | ago }}</span>
+    {% elif sched.last_status == "error" %}<span class="badge err" title="{{ sched.last_error }}">{{ t("vbackup.failed") }}</span>{% endif %}
+    <button class="btn sm ghost" hx-post="{{ base }}/run{{ epq }}" hx-swap="none"><span class="spin"></span><i class="bi bi-play"></i> {{ t("vbackup.run") }}</button>
+  {% endif %}
+</div>
+{% if sched and sched.last_status == "error" and sched.last_error %}<div class="card-body"><div class="callout err small"><i class="bi bi-x-octagon"></i><div style="overflow-wrap: anywhere">{{ sched.last_error }}</div></div></div>{% endif %}
+<form class="card-body form-grid" hx-post="{{ base }}{{ epq }}" hx-swap="none">
+  {% if data %}
+  <div class="field full small muted">{{ t("vbackup.stack_what") }} {% if data.volumes %}{{ t("vbackup.stack_volumes") }} {% for v in data.volumes %}<span class="badge mono">{{ v }}</span> {% endfor %}{% endif %}</div>
+  {% set chosen = (sched.folders if sched else none) or [] %}
+  {% set listed = (data.folders + chosen) | unique | list %}
+  {% if listed %}
+  <div class="field full"><label>{{ t("vbackup.stack_folders") }}</label>
+    {% for f in listed %}<label class="check"><input type="checkbox" name="folders" value="{{ f }}" {{ "checked" if f in chosen }} {{ "disabled" if not has(user, P.ALLOW_DOCKER_HOST) }}><span class="sw"></span><span class="mono small" style="overflow-wrap: anywhere">{{ f }}</span></label>{% endfor %}
+    <div class="hint">{{ t("vbackup.stack_folders_hint") if has(user, P.ALLOW_DOCKER_HOST) else t("vbackup.stack_folders_admin") }}</div></div>
+  {% endif %}
+  {% endif %}
+  <div class="field"><label>{{ t("vbackup.cron") }}</label><input class="input mono" name="cron" value="{{ sched.cron if sched else '0 3 * * *' }}" required><div class="hint">{{ t("time.cron_clock", now=server_now()) }}</div></div>
+  <div class="field"><label>{{ t("vbackup.retention") }}</label><input class="input" name="retention" type="number" min="1" max="365" value="{{ sched.retention if sched else 7 }}"></div>
+  <label class="check"><input type="checkbox" name="stop_app" value="1" {{ "checked" if sched and sched.stop_app }}><span class="sw"></span><span>{{ t("vbackup.stop_stack") if data else t("vbackup.stop_app") }}</span></label>
+  <label class="check"><input type="checkbox" name="verify" value="1" {{ "checked" if not sched or sched.verify }}><span class="sw"></span><span>{{ t("vbackup.verify") }}</span></label>
+  <label class="check"><input type="checkbox" name="enabled" value="1" {{ "checked" if not sched or sched.enabled }}><span class="sw"></span><span>{{ t("vbackup.enabled") }}</span></label>
+  <div class="field full row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>
+</form>
+{% if sched and sched.test_status %}
+<div class="card-body small row" style="gap: 8px">
+  {% if sched.test_status == "ok" %}<span class="badge ok"><i class="bi bi-check-circle"></i> {{ t("backup.db_test_ok") }}</span>
+  {% elif sched.test_status == "skipped" %}<span class="badge warn">{{ t("backup.db_test_skipped") }}</span>
+  {% else %}<span class="badge err"><i class="bi bi-x-octagon"></i> {{ t("backup.db_test_bad") }}</span>{% endif %}
+  <span class="muted" style="overflow-wrap: anywhere">{{ sched.test_at | ago }}{% if sched.test_message %} · {{ sched.test_message }}{% endif %}</span>
+</div>
+{% endif %}
+{% if error %}<div class="card-body"><div class="callout err small"><i class="bi bi-cloud-slash"></i><div>{{ error }}</div></div></div>{% endif %}
+{% if items %}
+<div class="table-wrap">
+  <table class="table">
+    <tbody>
+    {% for b in items %}
+      <tr>
+        <td class="mono small">{{ b.stamp[:4] }}-{{ b.stamp[4:6] }}-{{ b.stamp[6:8] }} {{ b.stamp[9:11] }}:{{ b.stamp[11:13] }}</td>
+        <td class="small muted">{{ b.size | bytes }}</td>
+        <td class="actions"><button class="btn sm ghost" hx-post="{{ base }}/test{{ epq }}" hx-vals='{"name": "{{ b.name }}"}' hx-swap="none" title="{{ t('vbackup.test_hint') }}"><span class="spin"></span><i class="bi bi-clipboard-check"></i> {{ t("backup.db_test") }}</button>
+          <button class="btn sm ghost" hx-post="{{ base }}/restore{{ epq }}" hx-vals='{"name": "{{ b.name }}"}' hx-swap="none"
+              hx-confirm="{{ t('vbackup.restore_stack_confirm', name=owner) if data else t('vbackup.restore_confirm', name=owner) }}" data-danger><i class="bi bi-arrow-counterclockwise"></i> {{ t("vbackup.restore") }}</button></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif sched %}<div class="card-body small muted">{{ t("vbackup.none_yet") }}</div>{% endif %}

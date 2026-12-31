@@ -181,7 +181,7 @@ def passphrase_ok(acl: dict, value: str) -> bool:
 
 def revoke_shared(panel: Any, acl_id: int) -> None:
     """Zmiana albo usunięcie wspólnego hasła kończy sesje, które na nie weszły."""
-    panel.db.execute("DELETE FROM forward_sessions WHERE acl_id = ? AND account_id IS NULL AND user_id IS NULL", [acl_id])
+    panel.db.execute("DELETE FROM forward_sessions WHERE acl_id = ? AND account_id IS NULL AND user_id IS NULL AND sso_email IS NULL", [acl_id])
 
 
 def logged_in(panel: Any, account_id: int, ip: str) -> None:
@@ -196,13 +196,15 @@ def _hash(raw: str) -> str:
 
 
 def create_session(panel: Any, acl: dict, host: str, ip: str, user_agent: str | None, account_id: int | None = None,
-                   user_id: int | None = None) -> str:  # fmt: skip
+                   user_id: int | None = None, sso: tuple[int, str] | None = None) -> str:  # fmt: skip
+    """`sso`: (dostawca, potwierdzony e-mail) osoby bez konta."""
     raw = secrets.token_urlsafe(32)
     hours = int(acl.get("session_hours") or DEFAULT_SESSION_HOURS)
     stamp = time.time()
     panel.db.insert(
         "forward_sessions", id=_hash(raw), acl_id=acl["id"], account_id=account_id, user_id=user_id, host=host, created_at=stamp,
         expires_at=stamp + hours * 3600, last_seen=stamp, ip=ip[:64], user_agent=(user_agent or "")[:300],
+        sso_provider=sso[0] if sso else None, sso_email=sso[1][:190] if sso else None,
     )  # fmt: skip
     if secrets.randbelow(50) == 0:
         cleanup(panel)
@@ -225,6 +227,12 @@ def session(panel: Any, raw: str | None, host: str) -> dict | None:
         if not account or not account["enabled"] or account["acl_id"] != acl["id"]:
             return None
         who = account["username"]
+    elif row.get("sso_email"):  # dostawca wyłączony albo adres zdjęty z listy = koniec dostępu
+        from . import sso
+
+        if not sso.still_allowed(panel, acl, row["sso_provider"], row["sso_email"]):
+            return None
+        who = row["sso_email"]
     elif not row.get("user_id"):
         if not acl.get("passphrase"):
             return None

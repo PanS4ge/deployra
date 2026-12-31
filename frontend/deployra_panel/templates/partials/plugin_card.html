@@ -1,0 +1,4 @@
+<div class="card-head compact"><h3><i class="bi bi-{{ icon }}"></i> {{ heading }}</h3></div>
+{% if error %}<div class="card-body small" style="color: var(--err-t)">{{ error }}</div>
+{% elif body.__html__ is defined %}{{ body }}
+{% else %}<div class="card-body">{{ body }}</div>{% endif %}

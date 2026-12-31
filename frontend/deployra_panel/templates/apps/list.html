@@ -16,6 +16,11 @@
       <option value="{{ value }}">{{ t("apps.sort") }}: {{ label }}</option>
       {% endfor %}
     </select>
+    {% if projects %}<select class="select sm" x-model="project" aria-label="{{ t('projects.one') }}">
+      <option value="">{{ t("projects.one") }}: {{ t("common.all") }}</option>
+      {% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+      <option value="0">{{ t("projects.no_project") }}</option>
+    </select>{% endif %}
     <button type="button" class="btn sm" :class="others && 'primary'" @click="toggleOthers()" title="{{ t('apps.other_containers') }}"><i class="bi bi-box"></i> {{ t("apps.other_containers_toggle") }}</button>
   </div>
   <div class="grid grid-auto">
@@ -28,9 +33,10 @@
       </div>
       <div class="card-body stack" style="gap: 8px">
         <div class="small dim row between">
-          <span class="row" style="gap: 6px"><i class="bi bi-hdd-network"></i> {{ a.node_name or "—" }} <span class="muted">· {{ a.kind }}</span>{% if a.owner %}<span class="badge info" title="{{ t('apps.owner') }}"><i class="bi bi-person"></i> {{ a.owner }}</span>{% endif %}</span>
+          <span class="row" style="gap: 6px"><i class="bi bi-hdd-network"></i> {{ a.node_name or "—" }} <span class="muted">· {{ a.kind }}</span>{% if a.owner %}<span class="badge info" title="{{ t('apps.owner') }}"><i class="bi bi-person"></i> {{ a.owner }}</span>{% endif %}{% if a.project %}<a class="project-tag above" href="/projects/{{ a.project.id }}" style="--project: {{ a.project.hex }}"><span class="project-dot"></span>{{ a.project.name }}</a>{% endif %}</span>
           {% if a.usage %}<span class="usage mono" title="{{ t('apps.usage_hint') }}"><i class="bi bi-cpu"></i> {{ "%.0f" | format(a.usage.cpu or 0) }}% <i class="bi bi-memory"></i> {{ a.usage.mem | bytes }}</span>{% endif %}
         </div>
+        {% if a.hours %}<div class="small muted"><i class="bi bi-clock"></i> {{ a.hours }}</div>{% endif %}
         {% for d in (a.domains or [])[:2] %}<a class="small mono trunc above" href="https://{{ d }}" target="_blank" rel="noopener">{{ d }} <i class="bi bi-box-arrow-up-right"></i></a>{% endfor %}
         {% if s %}<div class="row between">{{ heartbeat(s.beats[-20:]) }}{{ uptime_badge(s.uptime_24h) }}</div>{% endif %}
         {% if a.last_error and a.status == "error" %}<div class="small" style="color: var(--err-t)">{{ a.last_error[:140] }}</div>{% endif %}

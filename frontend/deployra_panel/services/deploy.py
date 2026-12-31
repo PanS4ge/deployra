@@ -141,7 +141,10 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
     from . import git_deploy
 
     spec = git_deploy.with_token(panel, app, spec)
-    first = app["status"] == "new"
+    from . import app_versions
+
+    app_versions.check_node(node, spec, options)
+    first, sealed = app["status"] == "new", app["spec"]
     panel.db.update("apps", app_id, status="deploying", last_job=job.id, last_error=None)
     inplace = None
     try:
@@ -158,7 +161,8 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
                 job.log(t("deploy.taking_over", name=name, backup=f"{name}-pre-deployra"))
                 base, _ = load(panel, app)
                 merged = await from_container(client, base, cid, name)
-                panel.db.update("apps", app_id, spec=store(panel, merged, options), host_port=merged.host_port)
+                sealed = store(panel, merged, options)
+                panel.db.update("apps", app_id, spec=sealed, host_port=merged.host_port)
                 spec = env_groups.effective(panel, app_id, merged)
                 # stary kontener znika dopiero, gdy nowy działa (i odpowiada, jeśli aplikacja ma domenę)
                 spec = spec.model_copy(update={"refresh_image": refresh, "verify": bool(merged.domains), "cleanup": True})
@@ -189,6 +193,9 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
             body = {"stack": adopt_stack, "spec": spec.model_dump(mode="json")}
             remote = await relay.start_and_follow(client, f"/api/apps/{spec.slug}/adopt-stack", body, job, "  ")
         else:
+            from . import remote_build
+
+            spec = await remote_build.prepare(panel, job, app, spec, node)
             remote = await relay.start_and_follow(client, "/api/apps/deploy", spec.model_dump(mode="json"), job, "  ")
         result = remote.get("result") or {}
         real = result.get("container_port")
@@ -214,6 +221,8 @@ async def run(panel: Any, job: Job, app_id: int, adopt_container: str | None = N
         app_updates.after_deploy(panel, app, refresh)
         standby.after_deploy(panel, app_id)
         git_deploy.after_deploy(panel, app_id, result.get("sha"))
+        if not app.get("preview_of"):
+            app_versions.record(panel, app_id, sealed, result, job.id)
         job.log(t("deploy.done"))
         panel.plugins.emit("app.deployed", app=panel.db.get("apps", app_id), job=job.id)
         return {"host_port": host_port}
@@ -499,9 +508,11 @@ async def remove(panel: Any, job: Job, app_id: int, delete_data: bool) -> None:
     app = panel.db.get("apps", app_id)
     if not app:
         raise JobFailed(t("msg.no_app"))
-    from . import git_deploy, standby
+    from . import git_deploy, remote_build, standby
 
     await git_deploy.forget(panel, job, app)
+    if app.get("built_on"):
+        await remote_build.forget(panel, app)
     await standby.forget(panel, job, app)
     node = panel.node(app["node_id"])
     if node and node["status"] == "paired":
@@ -519,10 +530,13 @@ async def remove(panel: Any, job: Job, app_id: int, delete_data: bool) -> None:
     await app_vpn.forget_app(panel, load(panel, app)[1])
     panel.db.delete("apps", app_id)
     panel.db.execute("DELETE FROM app_config_files WHERE app_id = ?", [app_id])
-    from . import access, databases
+    panel.db.execute("DELETE FROM volume_backups WHERE app_id = ?", [app_id])  # sam harmonogram; pliki kopii zostają w magazynie
+    from . import access, app_versions, databases, projects
 
     access.forget_app(panel, app_id)
+    projects.forget(panel, projects.APP, app_id)
     env_groups.forget_app(panel, app_id)
+    app_versions.forget(panel, app_id)
     databases.forget_app(panel, app_id, app["slug"], delete_data)
     job.log(t("deploy.removed", slug=app["slug"]))
     panel.plugins.emit("app.removed", app=app)

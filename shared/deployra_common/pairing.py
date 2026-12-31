@@ -16,10 +16,6 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-
 from .i18n import tr
 
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # bez 0/O, 1/I/L, U
@@ -27,6 +23,8 @@ _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # bez 0/O, 1/I/L, U
 
 def new_keypair() -> tuple[str, str]:
     """Para X25519 (prywatny, publiczny) w base64."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey  # węzeł paruje się raz, więc nie trzyma tego w pamięci
+
     key = X25519PrivateKey.generate()
     return (
         base64.b64encode(key.private_bytes_raw()).decode(),
@@ -43,6 +41,10 @@ def _decode_key(value: str) -> bytes:
 
 def derive_secret(my_private_b64: str, peer_public_b64: str, psk: str, context: str) -> bytes:
     """Wspólny 32-bajtowy sekret API: HKDF(X25519(my, peer), salt=sha256(psk))."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
     private = X25519PrivateKey.from_private_bytes(_decode_key(my_private_b64))
     shared = private.exchange(X25519PublicKey.from_public_bytes(_decode_key(peer_public_b64)))
     return HKDF(

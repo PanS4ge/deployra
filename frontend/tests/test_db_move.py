@@ -11,7 +11,7 @@ from deployra_panel.config import Config
 from deployra_panel.context import Panel
 from deployra_panel.db import Database, mysql_args
 from deployra_panel.migrations import MIGRATIONS
-from deployra_panel.services import db_move
+from deployra_panel.services import db_move, panel_backup, sso
 
 MYSQL = os.environ.get("DEPLOYRA_TEST_MYSQL", "")  # np. mysql://root:root@127.0.0.1:3306
 # słowa zastrzeżone w MySQL 8 i MariaDB, które wyglądają jak zwykłe nazwy kolumn (bez apostrofów wywracają CREATE TABLE)
@@ -159,6 +159,29 @@ def test_failed_copy_leaves_mysql_clean(config, mysql_url, monkeypatch):
     db = Database(mysql_url)
     assert not db_move._names(db)
     db.close()
+
+
+def test_full_backup_and_outside_accounts_on_mysql(config, mysql_url):
+    """Pełna kopia wraca na MySQL, a konta zewnętrzne różniące się tylko wielkością liter to dalej dwie osoby."""
+    panel = Panel(config)
+    _fill(panel)
+    db_move.to_mysql(panel, Log(), mysql_url)
+    panel.db.set_setting("cloudflare_token", panel.sealer.seal("cf-token"))
+    provider = panel.db.insert("sso_providers", kind="oidc", name="SSO", client_id="a", client_secret="b", created_at="x")
+    row = {"id": provider, "name": "SSO", "allow_panel": 1, "match_email": 0}
+    bob = panel.db.insert("users", email="bob@example.com", password_hash="x")
+    sso.link(panel, row, sso.Identity("Ab1"), 1)
+    sso.link(panel, row, sso.Identity("aB1"), bob)
+    panel.db.insert("stacks", node_id=1, ep="local", name="sklep", git={"url": "https://example.com/r.git", "path": "a/compose.yml"}, created_at="x")
+    raw = panel_backup.create(panel, "haslo-do-kopii")
+    for table in ("users", "sites", "stacks", "sso_identities"):
+        panel.db.execute(f"DELETE FROM {table}")
+    panel_backup.restore(panel, raw, "haslo-do-kopii")
+    assert panel.db.get("sites", 1)["domains"] == ["a.example.com", "b.example.com"]
+    assert sso.user_for(panel, row, sso.Identity("Ab1"))["id"] == 1 and sso.user_for(panel, row, sso.Identity("aB1"))["id"] == bob
+    assert panel.db.fetchone("SELECT * FROM stacks")["git"]["path"] == "a/compose.yml"
+    assert panel.sealer.unseal(panel.db.setting("cloudflare_token")) == "cf-token"
+    panel.db.close()
 
 
 def test_panel_works_on_mysql(mysql_url, monkeypatch, tmp_path):

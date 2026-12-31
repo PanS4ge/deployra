@@ -31,8 +31,8 @@ class Cli:
         args = cmd[cmd.index("compose") + 1 :]
         name = args[args.index("-p") + 1]
         shown, skip = [], False
-        for a, after in zip(args, [*args[1:], ""]):  # bez `-p nazwa`, `-f plik` i `--env-file plik`
-            if skip or a == "-p" or (a in ("-f", "--env-file") and after.startswith(str(cwd))):
+        for a, after in zip(args, [*args[1:], ""]):  # bez `-p nazwa` i ścieżek (`-f`, `--env-file`, `--project-directory`)
+            if skip or a == "-p" or (a in ("-f", "--env-file", "--project-directory") and after.startswith(str(cwd))):
                 skip = not skip
                 continue
             shown.append(a)
@@ -155,6 +155,8 @@ def test_history_keeps_versions_without_leaking_values(ctx, cli, monkeypatch):
     listed = stacks.versions(root, "sklep")
     assert len(listed) == 3 and "1.30" in stacks.version(root, "sklep", listed[0]["id"])["compose"]
     assert not list((root / "sklep").glob("**/*.json"))  # nie w katalogu, który bywa kontekstem budowania
+    (root / ".bak-sklep-1798677726").mkdir()  # poprzedni folder odłożony przy przywracaniu kopii to nie stack
+    (root / ".bak-sklep-1798677726" / "compose.yml").write_text(FILE, encoding="utf-8")
     assert [s["name"] for s in compose.list_stacks(ctx.docker, root) if s["managed"]] == ["sklep"]
     for bad in ("../sklep", "1", "0" * 13):
         with pytest.raises(FileNotFoundError):

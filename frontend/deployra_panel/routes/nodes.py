@@ -16,7 +16,7 @@ from ..context import LOCAL_UPSTREAM, Panel, get_panel
 from ..deps import current_user, node_or_404, require
 from ..i18n import t
 from ..permissions import Permission, has
-from ..services import charts, disk_care, node_join, node_limits, ram_balance, resources, sync, wireguard
+from ..services import charts, disk_care, node_join, node_limits, ram_balance, remote_build, resources, sync, wireguard
 from ..web import human_bytes, redirect, render, toast
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -359,6 +359,17 @@ def limits(request: Request, ram_limit_mb: str = Form(""), disk_limit_gb: str = 
     if latest:  # ostatni odczyt od razu z nowymi limitami (zużycie kontenerów już w nim jest)
         latest["host"] = resources.apply_limits({**node, "ram_limit_mb": ram, "disk_limit_gb": disk}, latest.get("host"), latest.get("containers") or [])
     return redirect(request, f"/nodes/{node['id']}/settings", t("nodes.limits_saved"))
+
+
+@router.post("/nodes/{node_id}/builder")
+def save_builder(request: Request, builder: str = Form(""), node: dict = Depends(node_or_404), panel: Panel = Depends(get_panel),
+                 user: dict = Depends(require(Permission.ALLOW_MODIFY_DOCKERS))):  # fmt: skip
+    try:
+        chosen = remote_build.clean(panel, builder, node)
+    except ValueError as exc:
+        return toast(str(exc), "err", status=400)
+    panel.db.update("nodes", node["id"], build_node_id=int(chosen) if chosen and chosen.isdigit() else None)
+    return redirect(request, f"/nodes/{node['id']}/settings", t("build.saved"))
 
 
 @router.post("/nodes/{node_id}/cleanup")

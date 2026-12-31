@@ -1,7 +1,7 @@
 """Przykładowy plugin Deployry: dziennik zdarzeń i webhook.
 
-Pokazuje całe PluginAPI: stronę z pozycją w menu, zdarzenia, ustawienia i własne tłumaczenia
-(`locales/` → klucze `plugin.events-log.*`, w kodzie `api.t("title")`).
+Najprostszy przykład: strona z pozycją w menu, zdarzenia, jedno ustawienie i własne tłumaczenia
+(`locales/` → klucze `plugin.events-log.*`, w kodzie `api.t("title")`). Pozostałe możliwości pokazuje `notes`.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections import deque
 from typing import Any
 
 import httpx
-from fastapi import Form, Request
+from fastapi import Request
 
 from deployra_panel.web import toast
 
@@ -31,7 +31,7 @@ def summary(data: dict[str, Any]) -> dict[str, Any]:
 
 def setup(api) -> None:
     events: deque[dict[str, Any]] = deque(maxlen=LIMIT)
-    router = api.router()  # /plugins/events-log/…
+    router = api.router(permission="ALLOW_SETTINGS")  # /plugins/events-log/…
 
     async def on_event(event: str, data: dict[str, Any]) -> None:
         payload = {"event": event, **summary(data)}
@@ -42,19 +42,11 @@ def setup(api) -> None:
                 await client.post(url, json=payload)
 
     api.on("*", on_event)
-    api.add_nav("title", "/plugins/events-log", "journal-text")
+    api.add_nav("title", "/plugins/events-log", "journal-text", permission="ALLOW_SETTINGS")
 
     @router.get("")
     def page(request: Request):
-        return api.render(request, "index.html", title=api.t("title"), events=list(events), webhook=api.setting("webhook", ""))
-
-    @router.post("/webhook")
-    def save_webhook(url: str = Form("")):
-        url = url.strip()
-        if url and not url.startswith(("http://", "https://")):
-            return toast(api.t("bad_url"), "err", status=400)
-        api.set_setting("webhook", url)
-        return toast(api.t("saved"))
+        return api.render(request, "index.html", title=api.t("title"), events=list(events))
 
     @router.post("/test")
     def test_event():

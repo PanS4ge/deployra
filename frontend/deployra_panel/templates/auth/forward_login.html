@@ -32,6 +32,9 @@
   .alt { display: block; text-align: center; margin-top: 16px; color: #a5b4fc; font-size: .86rem; text-decoration: none; }
   .main { display: block; margin-top: 16px; padding: 12px; border-radius: 11px; text-align: center; font-weight: 700; color: #fff; text-decoration: none;
           background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+  .side { display: block; margin-top: 12px; padding: 12px; border-radius: 11px; text-align: center; font-weight: 650; color: #e6e8ff; text-decoration: none;
+          background: rgba(148,163,184,.12); border: 1px solid rgba(148,163,184,.28); }
+  .side:hover { background: rgba(148,163,184,.2); }
   .alt:hover { text-decoration: underline; }
   .or { margin: 24px 0 4px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.08); text-align: center; color: #94a3b8; font-size: .84rem; }
   .foot { margin-top: 22px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.06); text-align: center; color: #64748b; font-size: .76rem; }
@@ -66,9 +69,9 @@
     <input id="passphrase" name="passphrase" type="password" autocomplete="off" required {{ "" if username else "autofocus" }}>
     <button type="submit">{{ t("fwd.enter") }}</button>
   </form>
-  {% if has_accounts or panel_login %}<div class="or">{{ t("fwd.or_account") }}</div>{% endif %}
+  {% if has_accounts or panel_login or outside %}<div class="or">{{ t("fwd.or_account") }}</div>{% endif %}
   {% endif %}
-  {% if has_accounts or not (shared or panel_login) %}
+  {% if has_accounts or not (shared or panel_login or outside) %}
   <form method="post" action="/__deployra_auth/login">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="rd" value="{{ rd }}">
@@ -79,7 +82,8 @@
     <button type="submit">{{ t("fwd.sign_in") }}</button>
   </form>
   {% endif %}
-  {% if panel_login %}<a class="{{ 'alt' if has_accounts else 'main' }}" href="{{ panel_login }}">{{ t("fwd.panel_account") }}</a>{% endif %}
+  {% for p in outside %}<a class="side" href="{{ p.url }}">{{ t("sso.login_with", name=p.name) }}</a>{% endfor %}
+  {% if panel_login %}<a class="{{ 'alt' if has_accounts or outside else 'main' }}" href="{{ panel_login }}">{{ t("fwd.panel_account") }}</a>{% endif %}
   {% endif %}
   <div class="foot">Deployra</div>
 </main>

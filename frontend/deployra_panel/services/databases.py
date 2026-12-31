@@ -273,6 +273,7 @@ def delete(panel: Any, conn_id: int) -> None:
     get(panel, conn_id)
     panel.db.execute("DELETE FROM db_connection_apps WHERE connection_id = ?", [conn_id])
     panel.db.execute("DELETE FROM db_connections WHERE id = ?", [conn_id])
+    panel.db.execute("DELETE FROM project_items WHERE kind = 'db' AND item_id = ?", [conn_id])
 
 
 def forget_app(panel: Any, app_id: int, slug: str = "", with_data: bool = False) -> None:

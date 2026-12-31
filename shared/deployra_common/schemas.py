@@ -22,6 +22,7 @@ _HOSTNAME = re.compile(r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]
 _UPSTREAM_HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$")
 _URL_PATH = re.compile(r"^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
 _NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
+COMMIT = r"^[0-9a-f]{40}([0-9a-f]{24})?$"  # SHA-1 albo SHA-256
 _SLUG = re.compile(r"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$")
 _IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{0,254}$")
 _USERNAME = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
@@ -199,6 +200,30 @@ class StackSpec(BaseModel):
     rollback: bool = False  # gdy nowa wersja nie wstanie, wróć do poprzedniej (tylko jeśli stack działał)
 
 
+class StackGitSpec(BaseModel):
+    """Stack z repozytorium: węzeł pobiera pliki i bierze z nich wskazany plik compose."""
+
+    git_url: str = Field(max_length=500, pattern=r"^(https://|git@|ssh://)[^\s]+$")
+    git_branch: str = Field(default="main", pattern=r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$")
+    git_token: str | None = None
+    git_ssh_key: str | None = None
+    git_commit: str | None = Field(default=None, pattern=COMMIT)
+    path: str = Field(default="compose.yml", max_length=300)  # plik compose, ścieżka od katalogu głównego repozytorium
+    env: dict[str, str] | None = None  # None = zostają zmienne, które stack już ma
+    note: str = Field(default="", max_length=200)
+    rollback: bool = True
+    pull: bool = False
+    strict: bool = False  # bez dostępu do hosta: węzeł sprawdza treść, którą naprawdę wdraża
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, v: str) -> str:
+        v = v.strip().removeprefix("./")
+        if not v or v.startswith("/") or "\\" in v or {"", ".", ".."} & set(v.split("/")) or not v.lower().endswith((".yml", ".yaml")):
+            raise ValueError(tr("srv.schema.relative_paths"))
+        return v
+
+
 # --- Aplikacje --------------------------------------------------------------
 
 
@@ -211,6 +236,7 @@ class AppSource(BaseModel):
     git_branch: str = "main"
     git_token: str | None = None
     git_ssh_key: str | None = None
+    git_commit: str | None = Field(default=None, pattern=COMMIT)  # powrót do wcześniejszej wersji: ten commit zamiast końca gałęzi
     dockerfile: str = "Dockerfile"
     build_context: str = "."
     git_static_dir: str | None = None  # Git bez Dockerfile: katalog z plikami strony
@@ -294,6 +320,16 @@ class AppVpn(BaseModel):
 VPN_KINDS = ("image", "git", "runtime")  # aplikacje z jednym własnym kontenerem
 
 
+class Prebuilt(BaseModel):
+    """Obraz zbudowany na innym węźle: czeka w paczce `transfer` i trzeba go tylko wczytać."""
+
+    transfer: str = Field(pattern=r"^[0-9a-f]{16}$")
+    image: str = Field(pattern=r"^deployra/[a-z0-9][a-z0-9-]{0,62}:[0-9a-f]{12}$")
+    sha: str = Field(pattern=r"^[0-9a-f]{40,64}$")
+    subject: str = Field(default="", max_length=500)
+    size: int = Field(default=0, ge=0)  # ile zajmie po wczytaniu
+
+
 class AppSpec(BaseModel):
     slug: str
     source: AppSource
@@ -316,6 +352,7 @@ class AppSpec(BaseModel):
     background: bool = False  # bot, proces w tle: Deployra nie wystawia portu ani domeny (obraz i compose; środowisko poznaje się po braku portu)
     cold: bool = False  # jednorazowo: kopia na zapasowym węźle — kontener ma być gotowy, ale zatrzymany
     takeover: bool = False  # jednorazowo: zamiana działającego stacka lub kontenera na aplikację, bez pobierania nowszych obrazów
+    prebuilt: Prebuilt | None = None  # jednorazowo: obraz z Gita zbudował inny węzeł
     cleanup: bool = False  # jednorazowo: po udanym wdrożeniu usuń stary obraz (gdy nieużywany) i kopię przejętego kontenera
 
     @field_validator("slug")

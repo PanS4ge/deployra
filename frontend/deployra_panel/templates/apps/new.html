@@ -92,6 +92,7 @@
             <input class="input mono" name="slug" x-model="slug" @input="slugEdited = true; sync()" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" maxlength="40" required>
             <div class="hint small muted">{{ t("ui.slug_hint_before") }} (<code>app-<span x-text="slug || {{ t('ui.slug_name') | jsonattr }}"></span></code>) {{ t("ui.slug_hint_after") }}</div>
           </div>
+          {% include "projects/_select.html" %}
         </div>
       </div>
 

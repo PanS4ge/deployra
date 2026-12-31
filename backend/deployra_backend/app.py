@@ -14,7 +14,7 @@ from deployra_common.i18n import tr
 from deployra_common.server import BufferBody
 
 from .context import Context
-from .routes import apps_routes, db_routes, docker_routes, pve_routes, share_routes, system
+from .routes import apps_routes, db_routes, docker_routes, pve_routes, share_routes, stack_routes, system
 
 
 def _docker_errors() -> tuple[type, type]:
@@ -59,7 +59,6 @@ def create_app(ctx: Context, *, start_services: bool = True, bind_host: str = ""
         ctx.bind_host = bind_host
         keeper = None
         if start_services:
-            ctx.vitals.start()
             from .services import self_update, transfer
 
             self_update.mark_booted(ctx.config)  # po samodzielnej aktualizacji: znak dla pomocnika, że nowa wersja wstała
@@ -70,7 +69,6 @@ def create_app(ctx: Context, *, start_services: bool = True, bind_host: str = ""
         yield
         if keeper:
             keeper.cancel()
-        ctx.vitals.stop()
         await asyncio.to_thread(ctx.pve.close)
         if ctx.sftp:
             await ctx.sftp.stop()
@@ -111,6 +109,7 @@ def create_app(ctx: Context, *, start_services: bool = True, bind_host: str = ""
     app.include_router(docker_routes.router)
     app.include_router(docker_routes.upload_router)
     app.include_router(docker_routes.ws_router)
+    app.include_router(stack_routes.router)  # przed `apps_routes`, które bierze każde `/stacks/{nazwa}/{akcja}`
     app.include_router(apps_routes.router)
     app.include_router(apps_routes.upload_router)
     app.include_router(db_routes.router)

@@ -1,0 +1,32 @@
+{# Karta godzin pracy. `windows`: przedziały do edycji, `active`: czy plan działa. #}
+<div class="card-head compact"><h3><i class="bi bi-clock"></i> {{ t("hours.title") }}</h3><span class="spacer"></span>
+  {% if active %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("hours.state_on") }}</span>{% else %}<span class="badge">{{ t("hours.state_off") }}</span>{% endif %}
+</div>
+<form class="card-body stack" hx-post="/apps/{{ app.id }}/hours" hx-swap="none" x-data="{ on: {{ active | tojson }}, windows: {{ windows | jsonattr }} }">
+  <div class="small muted">{{ t("hours.intro") }}</div>
+  {% if summary %}<div class="small"><i class="bi bi-arrow-right-circle"></i> {{ summary }}</div>{% endif %}
+  <label class="check"><input type="checkbox" name="on" value="1" x-model="on"><span class="sw"></span><span>{{ t("hours.enable") }}</span></label>
+  <input type="hidden" name="windows" :value="JSON.stringify(windows)">
+  <div class="stack" x-show="on" x-cloak>
+    <template x-for="(w, i) in windows" :key="i">
+      <div class="hours-row">
+        <div class="hours-days">
+          {% for d in range(7) %}
+          <label class="chip" :class="w.days.includes({{ d }}) && 'active'"><input type="checkbox" class="visually-hidden" :checked="w.days.includes({{ d }})"
+            @change="w.days = $event.target.checked ? [...w.days, {{ d }}].sort() : w.days.filter(x => x !== {{ d }})" aria-label="{{ t('hours.day.' ~ d) }}">{{ t("hours.short." ~ d) }}</label>
+          {% endfor %}
+        </div>
+        <div class="row" style="gap: 8px; flex-wrap: nowrap">
+          <input class="input mono" type="time" x-model="w.from" required aria-label="{{ t('hours.from') }}"><span class="muted">–</span>
+          <input class="input mono" type="time" x-model="w.to" required aria-label="{{ t('hours.to') }}">
+          <button type="button" class="btn sm ghost icon" x-show="windows.length > 1" @click="windows.splice(i, 1)" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="small muted" x-show="w.to < w.from">{{ t("hours.next_day") }}</div>
+        <div class="small muted" x-show="w.to && w.to === w.from">{{ t("hours.whole_day") }}</div>
+      </div>
+    </template>
+    <div><button type="button" class="btn sm ghost" x-show="windows.length < 14" @click="windows.push({ days: [5, 6], from: '10:00', to: '23:00' })"><i class="bi bi-plus-lg"></i> {{ t("hours.add") }}</button></div>
+    <div class="hint small muted">{{ t("hours.zone", zone=zone) if zone else t("hours.server_zone", now=server) }} {{ t("hours.by_hand") }}</div>
+  </div>
+  <div class="row" style="justify-content: flex-end"><button class="btn">{{ t("common.save") }}</button></div>
+</form>

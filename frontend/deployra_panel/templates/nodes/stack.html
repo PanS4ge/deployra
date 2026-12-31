@@ -16,8 +16,8 @@
 {% block content %}
 <div class="stack" style="gap: 16px" x-data="stackPage">
   <nav class="tabs">
-    {% for key, icon, label in [("services", "boxes", t("stacks.services")), ("file", "filetype-yml", t("stacks.tab_file")), ("logs", "journal-text", t("common.logs")), ("history", "clock-history", t("stacks.tab_history")), ("more", "three-dots", t("stacks.tab_more"))] %}
-    {% if (key != "logs" or has(user, P.ALLOW_SEEKING_CONTAINER)) and (key not in ("file", "more") or may) %}
+    {% for key, icon, label in [("services", "boxes", t("stacks.services")), ("git", "git", "Git"), ("file", "filetype-yml", t("stacks.tab_file")), ("logs", "journal-text", t("common.logs")), ("backups", "hdd-stack", t("stacks.tab_backups")), ("history", "clock-history", t("stacks.tab_history")), ("more", "three-dots", t("stacks.tab_more"))] %}
+    {% if (key != "logs" or has(user, P.ALLOW_SEEKING_CONTAINER)) and (key not in ("git", "file", "backups", "more") or may) and (key != "git" or git) and (key != "backups" or backups) %}
     <a href="#{{ key }}" :class="tab === '{{ key }}' && 'active'" @click.prevent="go('{{ key }}')"><i class="bi bi-{{ icon }}"></i> {{ label }}</a>
     {% endif %}
     {% endfor %}
@@ -25,9 +25,26 @@
 
   {% if not ready %}<div class="callout warn"><i class="bi bi-arrow-up-circle"></i><div class="small">{{ t("stacks.old_node", node=node.name, version=since) }}</div></div>{% endif %}
 
+  {% if news %}
+  <div class="callout" x-show="tab === 'services'"><i class="bi bi-arrow-up-circle"></i>
+    <div class="row between" style="flex: 1; gap: 10px; min-width: 0">
+      <div class="small" style="min-width: 0; overflow-wrap: anywhere"><b>{{ t("appupd.available") }}</b> {{ news.lines | join("; ") }}{% if news.auto and news.can %} <span class="muted">· {{ t("appupd.will_auto") }}</span>{% elif not news.can %} <span class="muted">· {{ t("appupd.in_repo") }}</span>{% endif %}</div>
+      {% if may %}<div class="row" style="gap: 6px">
+        {% if news.can %}<button class="btn sm primary" hx-post="{{ url }}/images/update{{ epq }}" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-up"></i> {{ t("appupd.update") }}</button>{% endif %}
+        <button class="btn sm ghost" hx-post="{{ url }}/images/ignore{{ epq }}" hx-swap="none" title="{{ t('appupd.ignore_hint') }}"><i class="bi bi-eye-slash"></i></button>
+      </div>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+
   <div class="card" x-show="tab === 'services'" hx-get="{{ url }}/services{{ epq }}" hx-trigger="load, every 8s [!document.hidden]" hx-target="this" hx-swap="innerHTML" hx-disinherit="*">
     <div class="card-body muted small">{{ t("common.loading") }}</div>
   </div>
+
+  {% if git and row.last_error and may %}<div class="callout err" x-show="tab !== 'git'"><i class="bi bi-x-octagon"></i><div class="small" style="white-space: pre-line; overflow-wrap: anywhere">{{ row.last_error }}</div></div>{% endif %}
+  {% if git and may %}
+  <div class="card" x-show="tab === 'git'" x-cloak hx-get="{{ url }}/git{{ epq }}" hx-trigger="stack-git from:body" hx-target="this" hx-swap="innerHTML" hx-disinherit="*"><div class="card-body muted small">{{ t("common.loading") }}</div></div>
+  {% endif %}
 
   {% if may %}<div x-show="tab === 'file'" x-cloak>{% include "nodes/_stack_form.html" %}</div>{% endif %}
 
@@ -54,16 +71,30 @@
     <div class="card-body muted small">{{ t("common.loading") if ready else t("common.no_data") }}</div>
   </div>
 
+  {% if may and backups %}
+  <div class="card" x-show="tab === 'backups'" x-cloak hx-get="{{ url }}/backups" hx-trigger="stack-backups from:body" hx-target="this" hx-swap="innerHTML" hx-disinherit="*"><div class="card-body muted small">{{ t("common.loading") }}</div></div>
+  {% endif %}
+
   {% if may %}
   <div class="stack" x-show="tab === 'more'" x-cloak>
+    {% if ready %}
+    <div class="card"><div class="card-body row between">
+      <div><b>{{ t("appupd.stack_card") }}</b><div class="small muted">{{ t("appupd.stack_card_text") }}</div></div>
+      <select class="select" name="policy" hx-post="{{ url }}/images/policy{{ epq }}" hx-trigger="change" hx-swap="none" style="width: auto" aria-label="{{ t('appupd.stack_card') }}">
+        {% for p in ("", "notify", "auto", "off") %}<option value="{{ p }}" {{ "selected" if policy == p }}>{{ t("appupd.policy_default", mode=t("appupd.mode_" ~ default_mode)) if not p else t("appupd.mode_" ~ p) }}</option>{% endfor %}
+      </select>
+    </div></div>
+    {% endif %}
     <div class="card"><div class="card-body row between">
       <div><b>{{ t("stacks.copy") }}</b><div class="small muted">{{ t("stacks.copy_text") }}</div></div>
       <a class="btn" href="/nodes/{{ node.id }}/stacks/new?copy={{ stack.name }}{{ '&ep=' ~ ep if ep != 'local' }}"><i class="bi bi-copy"></i> {{ t("stacks.copy") }}</a>
     </div></div>
+    {% if not git %}
     <div class="card"><div class="card-body row between">
       <div><b>{{ t("convert.button") }}</b><div class="small muted">{{ t("stacks.convert_text") }}</div></div>
       <a class="btn" href="{{ url }}/convert{{ epq }}"><i class="bi bi-rocket-takeoff"></i> {{ t("convert.button") }}</a>
     </div></div>
+    {% endif %}
     {% if has(user, P.ALLOW_DEPLOYMENT_DELETE) %}
     <div class="card"><div class="card-body row between">
       <div><b>{{ t("stacks.remove") }}</b><div class="small muted">{{ t("stacks.remove_text") }}</div></div>

@@ -114,3 +114,48 @@ def test_flow_for_worker_and_static():
 async def test_search_logs_tool_works(panel: Panel, admin_user):
     out = await call(panel, admin_user, "deployra_search_logs", query="error level:error", hours=1)
     assert out == {"hits": [], "errors": [], "nodes": 0}  # wcześniej: ImportError (moduł logsearch nie istniał w panelu)
+
+
+@pytest.mark.anyio
+async def test_backup_tools_use_the_configured_storage(panel: Panel, admin_user, node_id, monkeypatch, tmp_path):
+    """Lista kopii i zrzut bazy importowały funkcję, której nie ma, więc oba narzędzia zawsze kończyły się błędem."""
+    from pathlib import Path
+
+    class Node:
+        async def download(self, path, file_path, timeout=None):
+            assert path == "/api/containers/baza/action/quick/dump_sql"
+            Path(file_path).write_bytes(b"GZ")
+            return {}
+
+    monkeypatch.setattr(panel, "node_client", lambda node: Node())
+    dump = {"node_id": node_id, "container_id": "baza", "save_to_backup_storage": True}
+    assert "Settings" in (await call(panel, admin_user, "deployra_dump_database", **dump))["error"]
+    panel.db.set_setting("backup_config", {"target": "local", "local_path": str(tmp_path)})
+    saved = await call(panel, admin_user, "deployra_dump_database", **dump)
+    assert saved["size_bytes"] == 2 and (tmp_path / saved["filename"]).read_bytes() == b"GZ"
+    (tmp_path / "deployra-backup-20260101-000000.json").write_text("{}", encoding="utf-8")
+    listed = await call(panel, admin_user, "deployra_list_backups")
+    assert listed["is_configured"] and listed["storage_type"] == "local" and "error" not in listed, listed
+
+
+def test_every_import_inside_a_function_exists():
+    """Import w środku funkcji psuje się dopiero przy jej wywołaniu, więc sprawdzamy wszystkie naraz."""
+    import ast
+    import importlib
+    from pathlib import Path
+
+    import deployra_panel
+
+    root, missing = Path(deployra_panel.__file__).parent, []
+    for file in root.rglob("*.py"):
+        package = ["deployra_panel", *file.relative_to(root).parts[:-1]]
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.ImportFrom) or not (node.level or (node.module or "").startswith("deployra")):
+                continue
+            base = package[: len(package) - node.level + 1] if node.level else []
+            name = ".".join([*base, *([node.module] if node.module else [])])
+            module = importlib.import_module(name)
+            for alias in node.names:
+                if not hasattr(module, alias.name) and importlib.util.find_spec(f"{name}.{alias.name}") is None:
+                    missing.append(f"{file.name}:{node.lineno} {name}.{alias.name}")
+    assert not missing

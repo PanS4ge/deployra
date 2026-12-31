@@ -86,7 +86,7 @@ def test_tampered_or_foreign_cookies_are_rejected(admin, setup_login):
     assert verify(client, cookie="a.b.c").status_code == 401
     bob = forward_auth.make_cookie(panel, setup_login["bob"], APP)
     assert verify(client, cookie=f"{bob.split('.')[0]}.{signature}").status_code == 401  # podpis nie pasuje do treści
-    panel.sealer._key = b"\x01" * 32  # inny sekret panelu → wcześniejsze ciasteczka są nieważne
+    panel.sealer.replace(b"\x01" * 32)  # inny sekret panelu → wcześniejsze ciasteczka są nieważne
     assert verify(client, cookie=good).status_code == 401
 
 
@@ -189,7 +189,7 @@ def test_callback_rejects_expired_forged_and_foreign_tokens(admin, setup_login, 
 def test_token_signed_with_other_secret_is_rejected(admin, setup_login):
     panel = setup_login["panel"]
     token = forward_auth.make_token(panel, setup_login["admin"], APP, "/")
-    panel.sealer._key = b"\x02" * 32
+    panel.sealer.replace(b"\x02" * 32)
     assert forward_auth.consume_token(panel, token, APP) is None
     payload, signature = token.split(".")
     assert forward_auth.consume_token(panel, f"{payload}.{signature[::-1]}", APP) is None

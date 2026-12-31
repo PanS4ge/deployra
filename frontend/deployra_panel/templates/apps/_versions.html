@@ -1,0 +1,27 @@
+{# Karta „Wersje”: co i kiedy poszło na serwer, z powrotem jednym kliknięciem. #}
+<div class="card-head compact"><h3><i class="bi bi-clock-history"></i> {{ t("versions.title") }}</h3><span class="spacer"></span>
+  {% if pin %}<span class="badge warn"><i class="bi bi-pin-angle"></i> {{ t("versions.pinned") }}</span>{% endif %}
+</div>
+{% for v in items %}
+<div class="stack-ver" x-data="{ open: false }">
+  <div class="row between" style="gap: 10px; flex-wrap: wrap">
+    <div style="min-width: 0; flex: 1 1 220px">
+      <b style="overflow-wrap: anywhere">{{ v.title or v.ref }}</b>
+      {% if v.current %}<span class="badge violet">{{ t("stacks.ver_current") }}</span>{% endif %}
+      <div class="small muted">{{ v.at | dt }}{% if v.ref %} · <span class="mono">{{ v.ref }}</span>{% endif %}</div>
+      {% if v.changes %}<div class="small dim">{{ t("versions.changed") }} {{ v.changes | join(", ") }}</div>{% endif %}
+    </div>
+    {% if not v.current %}<button type="button" class="btn sm" @click="open = !open" :aria-expanded="open"><i class="bi bi-arrow-counterclockwise"></i> {{ t("versions.restore") }}</button>{% endif %}
+  </div>
+  {% if not v.current %}
+  <form class="stack" x-show="open" x-cloak style="margin-top: 10px" hx-post="/apps/{{ app.id }}/versions/{{ v.id }}/restore" hx-swap="none">
+    <label class="check small"><input type="checkbox" name="with_settings" value="1"><span class="sw"></span><span>{{ t("versions.with_settings") }}</span></label>
+    {% if not v.exact %}<div class="small muted"><i class="bi bi-info-circle"></i> {{ t("versions.not_exact") }}</div>{% endif %}
+    <div class="row" style="justify-content: flex-end"><button class="btn sm primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("versions.restore_now") }}</button></div>
+  </form>
+  {% endif %}
+</div>
+{% else %}
+<div class="card-body small muted">{{ t("versions.none") }}</div>
+{% endfor %}
+{% if items %}<div class="card-body small muted">{{ t("versions.hint", count=keep) }}</div>{% endif %}

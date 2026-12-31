@@ -7,6 +7,7 @@ Zero bloatu, natywna obsługa JSON-RPC 2.0 bez ciężkich zależności.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import datetime, timezone
@@ -71,6 +72,15 @@ class McpRegistry:
             return fn
 
         return decorator
+
+    def add(self, name: str, description: str, input_schema: dict[str, Any], handler: Any, permission: Permission | None = None) -> None:
+        """Narzędzie pluginu. Nie może zastąpić istniejącego, bo AI wywołałaby coś innego, niż czyta w opisie."""
+        if name in self._tools:
+            raise ValueError(f"narzędzie {name!r} już istnieje")
+        self._tools[name] = ToolDef(name, description, input_schema, handler, permission)
+
+    def drop(self, name: str) -> None:
+        self._tools.pop(name, None)
 
     def list_tools(self, user: dict[str, Any]) -> list[dict[str, Any]]:
         result = []
@@ -602,22 +612,15 @@ async def _dump_database(panel: Panel, user: dict[str, Any], args: dict[str, Any
     save_storage = bool(args.get("save_to_backup_storage"))
 
     if save_storage:
-        from .backup_storage import get_backup_storage
+        from . import backup_storage, db_backups
 
-        storage = get_backup_storage(panel)
-        if not storage.is_configured():
+        conf = panel.db.setting("backup_config")
+        if not conf:
             raise ValueError("No backup storage configured in Settings -> Backup")
 
-        content = await client.get_bytes(f"/api/containers/{cid}/action/quick/dump_sql")
-        filename = f"dump-{cid}-{time.strftime('%Y%m%d-%H%M%S')}.sql.gz"
-        remote_path = storage.upload(filename, content)
-        return {
-            "status": "saved_to_storage",
-            "storage_type": storage.kind,
-            "filename": filename,
-            "remote_path": remote_path,
-            "size_bytes": len(content),
-        }
+        key, size = await db_backups.store_dump(panel, client, f"/api/containers/{cid}/action/quick/dump_sql",
+                                                lambda _: f"dumps/dump-{cid}-{time.strftime('%Y%m%d-%H%M%S')}.sql.gz", backup_storage.get_driver(panel, conf))  # fmt: skip
+        return {"status": "saved_to_storage", "storage_type": conf.get("target") or "local", "filename": key, "size_bytes": size}
     else:
         # Check profile to verify can_dump
         prof = await client.get(f"/api/containers/{cid}/profile")
@@ -736,21 +739,16 @@ async def _sync_proxy_state(panel: Panel, user: dict[str, Any], args: dict[str, 
     permission=Permission.ALLOW_SETTINGS,
 )
 async def _list_backups(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
-    from .backup_storage import get_backup_storage
+    from . import backup_storage
 
-    storage = get_backup_storage(panel)
-    configured = storage.is_configured()
-    backups = []
-    if configured:
-        try:
-            backups = storage.list_backups()
-        except Exception as e:
-            backups = [{"error": str(e)}]
-    return {
-        "storage_type": storage.kind,
-        "is_configured": configured,
-        "backups": backups,
-    }
+    conf = panel.db.setting("backup_config") or {}
+    try:
+        files = await asyncio.to_thread(backup_storage.get_driver(panel, conf).list_files, "")
+        found: dict[str, Any] = {"backups": sorted((f for f in files if backup_storage.is_backup(f["name"])), key=lambda f: f["name"], reverse=True)}
+    except Exception as exc:  # niedostępny magazyn to też odpowiedź
+        found = {"backups": [], "error": str(exc)[:300]}
+    schedules = [{k: row.get(k) for k in ("id", "app_id", "cron", "enabled", "last_status", "last_run_at", "test_status")} for row in panel.db.all("volume_backups")]
+    return {"storage_type": conf.get("target") or "local", "is_configured": bool(conf), **found, "volume_backups": schedules}
 
 
 @registry.register(

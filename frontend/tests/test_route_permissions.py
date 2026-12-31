@@ -10,13 +10,20 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 # bez sesji: logowanie, pierwsza konfiguracja, webhooki (HMAC), MCP (token), plugin Minecrafta (podpis)
 PUBLIC = {
     ("GET", "/favicon.ico"), ("GET", "/sw.js"), ("GET", "/healthz"), ("GET", "/login"), ("POST", "/login"), ("POST", "/logout"), ("POST", "/language"), ("POST", "/theme"),
-    ("GET", "/setup"), ("POST", "/setup"), ("GET", "/login/2fa"), ("POST", "/login/2fa"), ("GET", "/auth/forward"), ("HEAD", "/auth/forward"), ("GET", "/auth/forward/start"), ("GET", "/auth/forward/callback"),
+    ("GET", "/setup"), ("POST", "/setup"), ("POST", "/setup/restore"), ("GET", "/login/2fa"), ("POST", "/login/2fa"), ("GET", "/auth/forward"), ("HEAD", "/auth/forward"), ("GET", "/auth/forward/start"), ("GET", "/auth/forward/callback"),
+    # logowanie bez hasła: podpis klucza dostępu, powrót od dostawcy z podpisanym ciasteczkiem; linki z maili: jednorazowy token (routes/signin.py)
+    ("POST", "/login/2fa/resend"), ("POST", "/login/passkey/options"), ("POST", "/login/passkey"), ("GET", "/login/sso/callback"), ("GET", "/login/sso/{provider_id}"),
+    ("GET", "/login/activate"), ("POST", "/login/activate"), ("GET", "/login/email"), ("POST", "/login/email"),
+    ("GET", "/login/forgot"), ("POST", "/login/forgot"), ("GET", "/login/reset"), ("POST", "/login/reset"),
     # logowanie kontami list dostępu na hostach aplikacji: token bramki (X-Deployra-Gw) + CSRF + limity w trasie
     ("GET", "/auth/forward/login"), ("POST", "/auth/forward/login"), ("POST", "/auth/forward/totp"), ("GET", "/auth/forward/logout"),
-    ("POST", "/hooks/git/{app_id}"), ("GET", "/hooks/wg/{token}"), ("POST", "/mcp"), ("GET", "/mcp/sse"), ("POST", "/mcp/messages"),
+    ("POST", "/hooks/git/{app_id}"), ("POST", "/hooks/stack/{stack_id}"), ("GET", "/hooks/wg/{token}"), ("POST", "/mcp"), ("GET", "/mcp/sse"), ("POST", "/mcp/messages"),
+    ("GET", "/api/v1/openapi.json"),  # sam opis API: bez danych i wersji panelu
+    *((method, "/api/v1/{path:path}") for method in ("GET", "POST", "PUT", "PATCH", "DELETE")),  # nieznany adres API: tylko błąd 404 w JSON-ie
     ("GET", "/status/{token}"),  # publiczna strona statusu: tylko nazwa, stan i historia wybranych monitorów
     ("GET", "/minecraft/download/DeployraBridge.jar"), ("POST", "/minecraft/bridge/pair"), ("POST", "/minecraft/bridge/poll"),
     # pobieranie udostępnionych plików: losowy token w adresie, hasło i limit w trasie
+    ("POST", "/hooks/plugin/{plugin_id}/{name}/{token}"),  # adres pluginu dla innych programów: losowy token w adresie
     ("GET", "/_dl/{token}"), ("POST", "/_dl/{token}"), ("GET", "/_dl/{token}/file"), ("GET", "/_dl/{path:path}"),
 }
 
@@ -36,11 +43,12 @@ VIEW_ANY_ACCOUNT = {
     ("GET", "/nodes/{node_id}/ports"), ("GET", "/nodes/{node_id}/proxmox"), ("GET", "/nodes/{node_id}/containers"),
     ("GET", "/nodes/{node_id}/images"), ("GET", "/nodes/{node_id}/volumes"), ("GET", "/nodes/{node_id}/networks"),
     ("GET", "/nodes/{node_id}/stacks"),
-    ("GET", "/apps"), ("GET", "/apps/marketplace"), ("GET", "/marketplace"), ("GET", "/apps/marketplace/selfhst"), ("GET", "/apps/marketplace/selfhst/{ref}/icon"), ("GET", "/apps/docker-search"), ("GET", "/apps/containers"), ("GET", "/apps/{app_id}"),
+    ("GET", "/apps"), ("GET", "/apps/marketplace"), ("GET", "/marketplace"), ("GET", "/apps/marketplace/selfhst"), ("GET", "/apps/marketplace/selfhst/{ref}/icon"), ("GET", "/apps/docker-search"), ("GET", "/apps/containers"), ("GET", "/apps/{app_id}"), ("GET", "/projects"), ("GET", "/projects/{project_id}"),
     ("GET", "/apps/{app_id}/icon"), ("GET", "/apps/{app_id}/badge"), ("GET", "/apps/{app_id}/resources"), ("GET", "/apps/{app_id}/own-domain"), ("POST", "/apps/env-editor"),
     ("GET", "/proxy"), ("GET", "/proxy/streams"), ("GET", "/proxy/access"), ("GET", "/proxy/health"), ("GET", "/proxy/{kind_slug}"),
     ("GET", "/certs"), ("GET", "/dns"), ("GET", "/dns/records"), ("GET", "/servers"), ("GET", "/map"), ("GET", "/map/data"),
     ("GET", "/plugins/{plugin_id}/static/{path:path}"),
+    ("GET", "/plugins/{plugin_id}/_card/{index}"),  # karta pluginu: jej uprawnienie sprawdza `PluginManager.card`
     # asystent AI: rozmowa dla każdego pełnego konta, a każde narzędzie sprawdza uprawnienia osoby, która pyta
     ("GET", "/ai/messages"), ("POST", "/ai/chat"), ("POST", "/ai/reset"),
     ("GET", "/session/token"),  # własny token CSRF zalogowanej przeglądarki
@@ -53,6 +61,9 @@ VIEW_ANY_ACCOUNT = {
     ("GET", "/account"), ("POST", "/account/password"), ("POST", "/account/2fa/start"), ("POST", "/account/2fa/enable"),
     ("POST", "/account/2fa/backup"), ("POST", "/account/2fa/disable"), ("POST", "/account/sessions/{value}/revoke"),
     ("POST", "/account/sessions/revoke-others"),
+    ("POST", "/account/2fa/email/start"), ("POST", "/account/2fa/email/enable"), ("POST", "/account/2fa/email/send"),
+    ("POST", "/account/passkeys/options"), ("POST", "/account/passkeys"), ("POST", "/account/passkeys/{key_id}/delete"),
+    ("POST", "/account/sso/{provider_id}/link"), ("POST", "/account/sso/{provider_id}/unlink"),
     ("POST", "/account/push/subscribe"), ("POST", "/account/push/off"), ("POST", "/account/push/{sub_id}/test"), ("POST", "/account/push/{sub_id}/delete"),
 }
 

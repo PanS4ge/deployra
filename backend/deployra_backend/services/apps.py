@@ -515,17 +515,48 @@ def _wait_healthy(ctx: Any, job: Job, url: str, check: Any) -> bool:
         time.sleep(ctx.health_interval)
 
 
-def _git_image(ctx: Any, job: Job, spec: AppSpec) -> tuple[str, str]:
+def git_image(ctx: Any, job: Job, spec: AppSpec) -> tuple[str, str]:
     """Klon repozytorium i obraz z Dockerfile; zwraca (tag obrazu, sha commita)."""
+    if spec.prebuilt:  # zbudował go inny węzeł, tu wystarczy wczytać
+        from . import image_transfer
+
+        return image_transfer.load(ctx, job, ctx.docker_for(spec.endpoint), spec.prebuilt)
     cfg = ctx.config
     repo, sha = git_build.checkout(
         job, cfg.builds_dir, cfg.data_dir, spec.slug, spec.source.git_url, spec.source.git_branch,
-        spec.source.git_token, spec.source.git_ssh_key,
+        spec.source.git_token, spec.source.git_ssh_key, spec.source.git_commit,
     )  # fmt: skip
     tag = f"deployra/{spec.slug}:{sha[:12]}"
+    if spec.source.git_commit and not spec.refresh_image and built(ctx.docker_for(spec.endpoint), tag):  # powrót: dokładnie ten sam obraz co wtedy
+        job.log(tr("node.app.build_reused", image=tag))
+        return tag, sha
     git_build.build(job, repo, spec.source.dockerfile, spec.source.build_context, tag, env=ctx.endpoints.docker_host_env(spec.endpoint),
                     build_args=spec.build_env(), pull=spec.refresh_image)  # fmt: skip
     return tag, sha
+
+
+def built(client: Any, tag: str) -> bool:
+    try:
+        return any(tag in (image.get("RepoTags") or []) for image in client.api.images(name=tag.partition(":")[0]))
+    except Exception:  # noqa: BLE001 — bez tej wiedzy po prostu budujemy od nowa
+        return False
+
+
+def _identity(ctx: Any, client: Any, spec: AppSpec) -> dict[str, Any]:
+    """Co dokładnie zostało wdrożone — panel zapisuje to w historii, żeby dało się wrócić do tej samej wersji."""
+    try:
+        if spec.prebuilt:
+            return {"subject": spec.prebuilt.subject}
+        if spec.source.git_url:
+            return {"subject": git_build.subject(ctx.config.builds_dir / spec.slug / "repo")}
+        if spec.source.kind == "image":
+            repo = (spec.source.image or "").partition("@")[0]
+            repo = repo.rpartition(":")[0] if ":" in repo.rpartition("/")[2] else repo
+            digests = client.api.inspect_image(spec.source.image).get("RepoDigests") or []
+            return {"digest": next((d.partition("@")[2] for d in digests if d.partition("@")[0].endswith(repo.rpartition("/")[2])), None), "repo": repo}
+    except Exception as exc:  # noqa: BLE001 — wdrożenie się udało, najwyżej nie będzie do czego wrócić
+        return {"identity_error": str(exc)[:200]}
+    return {}
 
 
 def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: dict) -> dict:
@@ -545,7 +576,7 @@ def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: di
         extra = {"previous_image": previous.get("image")}
         spec = real_port(client, job, spec, previous.get("host_port"))
     else:
-        image, sha = _git_image(ctx, job, spec)
+        image, sha = git_image(ctx, job, spec)
         extra = {"previous_image": previous.get("image"), "sha": sha}
 
     stale = docker_svc.find_container(client, next_name(spec.slug))  # pozostałość po przerwanym wdrożeniu
@@ -580,7 +611,7 @@ def _handover_deploy(ctx: Any, job: Job, spec: AppSpec, base: dict, previous: di
         raise JobFailed(tr("node.app.failed"))
 
     if kind == "git":
-        _prune_builds(client, spec.slug, keep={image, previous.get("image")}, job=job)
+        prune_builds(client, spec.slug, keep={image, previous.get("image")}, job=job)
     record = {**base, **extra, "image": image, "host_port": host_port, "container": cid}
     ctx.state.mutate("apps", lambda apps: {**apps, spec.slug: {**apps.get(spec.slug, {}), "handover": record}})
     job.log(tr("node.app.handover_ready", host_port=host_port))
@@ -656,7 +687,7 @@ def deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         result = _deploy(ctx, job, spec)
         if not result.get("handover"):  # przy przełączaniu ruchu robi to `commit_handover`
             drop_failed(client, spec.slug)
-        return result
+        return {**result, **_identity(ctx, client, spec)}
     finally:
         lock.release()
 
@@ -682,7 +713,7 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         if kind == "git":
             repo, sha = git_build.checkout(
                 job, cfg.builds_dir, cfg.data_dir, spec.slug, spec.source.git_url, spec.source.git_branch,
-                spec.source.git_token, spec.source.git_ssh_key,
+                spec.source.git_token, spec.source.git_ssh_key, spec.source.git_commit,
             )  # fmt: skip
             source = git_build.inside(repo, spec.source.git_static_dir or ".")
             static_sites.publish_dir(cfg.sites_dir, spec.slug, source, strict=bool(spec.network))
@@ -753,9 +784,9 @@ def _deploy(ctx: Any, job: Job, spec: AppSpec) -> dict:
         return _record(ctx, spec.slug, **base, host_port=spec.container_port if host_network else host_port, service=service)
 
     if kind == "git":
-        tag, sha = _git_image(ctx, job, spec)
+        tag, sha = git_image(ctx, job, spec)
         cid = replace_container(ctx, job, spec, tag, host_port, report)
-        _prune_builds(client, spec.slug, keep={tag, previous.get("image")}, job=job)
+        prune_builds(client, spec.slug, keep={tag, previous.get("image")}, job=job)
         return {**_record(
             ctx, spec.slug, **base, host_port=host_port, image=tag, previous_image=previous.get("image"), sha=sha, container=cid
         ), **report}
@@ -799,7 +830,7 @@ def _join_network(client: Any, spec: AppSpec, service: str) -> None:
             client.api.connect_container_to_network(c["Id"], spec.network, aliases=[container_name(spec.slug)])
 
 
-def _prune_builds(client: Any, slug: str, keep: set, job: Job) -> None:
+def prune_builds(client: Any, slug: str, keep: set, job: Job) -> None:
     images = [i for i in client.api.images(name=f"deployra/{slug}") if i.get("RepoTags")]
     images.sort(key=lambda i: i.get("Created", 0), reverse=True)
     for img in images[KEEP_BUILDS:]:

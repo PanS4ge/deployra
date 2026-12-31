@@ -1,0 +1,57 @@
+{% extends "settings/_layout.html" %}
+{% from "_macros.html" import empty, toggle, copy_pill %}
+{% macro provider_fields(p={}, kind="") -%}
+  <div class="field"><label>{{ t("sso.name") }}</label><input class="input" name="name" maxlength="40" value="{{ p.name or '' }}" {% if kind %}placeholder="{{ kinds[kind].name }}"{% else %}:placeholder="names[kind]"{% endif %}></div>
+  <div class="field"><label>{{ t("sso.client_id") }}</label><input class="input mono" name="client_id" value="{{ p.client_id or '' }}" autocomplete="off" required></div>
+  <div class="field"><label>{{ t("sso.client_secret") }}</label><input class="input mono" name="client_secret" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" {% if p.id %}placeholder="{{ t('apps.set_leave_empty') }}"{% else %}required{% endif %}></div>
+  {% if not kind or kind == "oidc" %}
+  <div class="field" {% if not kind %}x-show="kind === 'oidc'" x-cloak{% endif %}><label>{{ t("sso.issuer") }}</label><input class="input mono" name="issuer" value="{{ p.issuer or '' }}" placeholder="https://auth.example.com"><div class="hint">{{ t("sso.issuer_hint") }}</div></div>
+  {% endif %}
+  <div class="field full stack" style="gap: 8px">
+    {{ toggle("allow_panel", t("sso.allow_panel"), p.get("allow_panel", 1)) }}
+    {{ toggle("match_email", t("sso.match_email"), p.get("match_email"), t("sso.match_email_hint")) }}
+    {% if not kind or kind == "oidc" %}<div {% if not kind %}x-show="kind === 'oidc'" x-cloak{% endif %}>{{ toggle("trust_email", t("sso.trust_email"), p.get("trust_email"), t("sso.trust_email_hint")) }}</div>{% endif %}
+    {% if p.id %}{{ toggle("enabled", t("sso.enabled"), p.enabled) }}{% endif %}
+  </div>
+{%- endmacro %}
+{% block settings %}
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-person-badge"></i> {{ t("sso.title") }}</h3></div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("sso.intro") }}</div>
+    {% if not has_domain %}<div class="callout warn"><i class="bi bi-exclamation-triangle"></i><div>{{ t("sso.no_domain") }}</div></div>{% endif %}
+    <div class="field"><label>{{ t("sso.callback") }}</label><div>{{ copy_pill(callback) }}</div></div>
+  </div>
+  {% for p in providers %}
+  <div class="card-body" style="border-top: 1px solid var(--border)" x-data="{ open: false }">
+    <div class="row" style="gap: 12px; flex-wrap: wrap">
+      <div class="row" style="gap: 12px; flex: 1 1 200px; min-width: 0; flex-wrap: nowrap"><i class="bi bi-{{ p.icon }}" style="font-size: 1.3rem"></i>
+        <div style="min-width: 0"><div class="name trunc">{{ p.name }}{% if not p.enabled %} <span class="badge">{{ t("proxy.disabled") }}</span>{% endif %}</div>
+          <div class="small muted trunc">{{ p.issuer if p.kind == "oidc" else kinds[p.kind].name }} · {{ t("sso.linked_count", count=counts.get(p.id, 0)) }}</div></div></div>
+      <button type="button" class="btn sm" @click="open = !open" :aria-expanded="open"><i class="bi bi-pencil"></i> {{ t("common.edit") }}</button>
+      <button type="button" class="btn icon sm ghost" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}: {{ p.name }}" hx-post="/settings/signin/{{ p.id }}/delete" hx-swap="none" hx-confirm="{{ t('sso.delete_confirm', name=p.name) }}" data-danger><i class="bi bi-trash"></i></button>
+    </div>
+    <form class="form-grid" style="margin-top: 14px" x-show="open" x-cloak hx-post="/settings/signin/save" hx-swap="none">
+      <input type="hidden" name="id" value="{{ p.id }}">
+      {{ provider_fields(p, p.kind) }}
+      <div class="field full row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("common.save") }}</button></div>
+    </form>
+  </div>
+  {% else %}{{ empty("person-badge", t("sso.none"), t("sso.none_hint")) }}{% endfor %}
+</div>
+
+<form class="card" hx-post="/settings/signin/save" hx-swap="none" x-data="{ kind: 'google', names: {{ names | jsonattr }} }">
+  <div class="card-head"><h3><i class="bi bi-plus-lg"></i> {{ t("sso.add") }}</h3></div>
+  <div class="card-body stack">
+    <input type="hidden" name="kind" :value="kind">
+    <div class="rt-grid">
+      {% for key, k in kinds.items() %}
+      <div class="choice sm" role="button" tabindex="0" :class="kind === '{{ key }}' && 'on'" @click="kind = '{{ key }}'" @keydown.enter.prevent="kind = '{{ key }}'"><i class="bi bi-{{ k.icon }}"></i><div><b>{{ k.name }}</b></div></div>
+      {% endfor %}
+    </div>
+    {% for key, k in kinds.items() if k.docs %}<div class="small" x-show="kind === '{{ key }}'" {% if not loop.first %}x-cloak{% endif %}>{{ t("sso.where") }} <a href="{{ k.docs }}" target="_blank" rel="noopener">{{ k.docs | replace("https://", "") }}</a></div>{% endfor %}
+    <div class="form-grid">{{ provider_fields() }}</div>
+    <div class="row" style="justify-content: flex-end"><button class="btn primary"><span class="spin"></span><i class="bi bi-plus-lg"></i> {{ t("sso.add") }}</button></div>
+  </div>
+</form>
+{% endblock %}

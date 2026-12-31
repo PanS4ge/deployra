@@ -1,0 +1,6 @@
+{# Skąd ma być plik nowego stacka: wklejony albo z repozytorium. #}
+{% set base = "/nodes/" ~ node.id ~ "/stacks/new" %}
+<nav class="tabs">
+  <a href="{{ base }}{{ epq }}" class="{{ 'active' if like is not defined }}"><i class="bi bi-filetype-yml"></i> {{ t("stackgit.from_file") }}</a>
+  <a href="{{ base }}?source=git{{ '&ep=' ~ ep if ep != 'local' }}" class="{{ 'active' if like is defined }}"><i class="bi bi-git"></i> {{ t("stackgit.from_git") }}</a>
+</nav>

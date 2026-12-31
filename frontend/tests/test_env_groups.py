@@ -118,14 +118,14 @@ def test_settings_group_form_creates_updates_and_deletes(admin):
     assert admin.post("/settings/env-groups", data={"name": "SMTP", "env_mode": "form"}).status_code == 400  # nazwa zajęta
 
     updated = admin.post(f"/settings/env-groups/{group_id}", data={
-        "name": "Poczta", "env_mode": "form", "env_key": ["HOST", "PORT"], "env_value": ["x", "587"], "env_scope": ["runtime", "build"],
+        "name": "Skrzynka firmowa", "env_mode": "form", "env_key": ["HOST", "PORT"], "env_value": ["x", "587"], "env_scope": ["runtime", "build"],
     })  # fmt: skip
     assert updated.status_code == 204
     group = env_groups.get(panel, group_id)
-    assert group["name"] == "Poczta" and group["env"] == {"HOST": "x", "PORT": "587"} and group["scopes"] == {"PORT": "build"}
+    assert group["name"] == "Skrzynka firmowa" and group["env"] == {"HOST": "x", "PORT": "587"} and group["scopes"] == {"PORT": "build"}
 
     assert admin.post(f"/settings/env-groups/{group_id}/delete").status_code == 204
     assert env_groups.get(panel, group_id) is None
 
     page = admin.get("/settings/env-groups", headers={"HX-Request": ""})
-    assert page.status_code == 200 and "Poczta" not in page.text
+    assert page.status_code == 200 and "Skrzynka firmowa" not in page.text

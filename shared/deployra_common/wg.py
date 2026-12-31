@@ -20,13 +20,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-
 from .i18n import tr
 
 
 def genkey() -> tuple[str, str]:
     """(prywatny, publiczny) w formacie `wg genkey` / `wg pubkey`."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey  # tylko tu, żeby nie zajmował RAM-u węzła
+
     key = X25519PrivateKey.generate()
     return (
         base64.b64encode(key.private_bytes_raw()).decode(),
@@ -35,6 +35,8 @@ def genkey() -> tuple[str, str]:
 
 
 def pubkey(private_b64: str) -> str:
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
     key = X25519PrivateKey.from_private_bytes(base64.b64decode(private_b64, validate=True))
     return base64.b64encode(key.public_key().public_bytes_raw()).decode()
 

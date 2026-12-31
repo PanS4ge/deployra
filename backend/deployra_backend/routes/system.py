@@ -12,7 +12,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-import httpx
 import psutil
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.sse import EventSourceResponse
@@ -78,6 +77,8 @@ def detect_host_ip() -> str | None:
     now = time.monotonic()
     if now - _CACHED_IP[0] < 300.0 and _CACHED_IP[1]:
         return _CACHED_IP[1]
+    import httpx  # wczytuje się dopiero tutaj: węzeł nie potrzebuje go do niczego innego
+
     ip = None
     for url in ("https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"):
         try:

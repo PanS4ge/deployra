@@ -1,0 +1,37 @@
+{# Zakładka „Git” na stronie stacka: co działa, automatyczne wdrażanie, webhook. #}
+{% from "_macros.html" import copy_pill with context %}
+{% set url = "/nodes/" ~ node.id ~ "/stacks/" ~ row.name ~ "/git" %}
+<div class="card-head"><h3><i class="bi bi-git"></i> Git</h3><span class="spacer"></span>
+  {% if conf.commit %}<span class="badge warn"><i class="bi bi-pin-angle"></i> {{ t("versions.pinned") }}</span>
+  {% elif conf.auto %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("git.auto_on") }}</span>{% else %}<span class="badge">{{ t("git.auto_off") }}</span>{% endif %}</div>
+<div class="card-body stack">
+  <div class="small stack" style="gap: 6px">
+    <div><span class="mono" style="overflow-wrap: anywhere">{{ conf.url }}</span> <span class="badge"><i class="bi bi-signpost-split"></i> {{ conf.branch }}</span></div>
+    <div><i class="bi bi-filetype-yml"></i> <span class="mono" style="overflow-wrap: anywhere">{{ conf.path }}</span></div>
+    {% if conf.sha %}<div><i class="bi bi-record-circle"></i> <span class="mono" title="{{ conf.sha }}">{{ conf.sha[:8] }}</span> {{ conf.subject or "" }}{% if conf.deployed_at %} <span class="muted">· {{ conf.deployed_at | ago }}</span>{% endif %}</div>{% endif %}
+    {% if account %}<div class="muted">{{ t("git.account") }}: {{ account.name }}</div>{% endif %}
+  </div>
+  {% if row.last_error %}<div class="callout err"><i class="bi bi-x-octagon"></i><div class="small" style="white-space: pre-line; overflow-wrap: anywhere">{{ row.last_error }}</div></div>{% endif %}
+  {% if conf.commit %}<div class="callout warn"><i class="bi bi-pin-angle"></i><div class="small">{{ t("stackgit.pinned") }}</div></div>{% endif %}
+  {% if conf.poll_error %}<div class="callout warn small"><i class="bi bi-exclamation-triangle"></i><div>{{ t("git.last_check_failed") }} {{ conf.poll_error }}</div></div>{% endif %}
+  <label class="check"><input type="checkbox" name="auto" value="1" {{ "checked" if conf.auto }} hx-post="{{ url }}/auto{{ epq }}" hx-swap="none"><span class="sw"></span><span>{{ t("git.auto") }}</span></label>
+  {% if conf.auto and not conf.commit %}
+  <div class="small muted">{% if conf.hook_ok_at %}<i class="bi bi-lightning-charge"></i> {{ t("git.hook_works") }} {{ conf.hook_ok_at | ago }}
+    {% elif conf.hook %}<i class="bi bi-hourglass-split"></i> {{ t("git.hook_waiting", minutes=minutes) }}
+    {% else %}<i class="bi bi-clock-history"></i> {{ t("git.polling", minutes=minutes) }}{% if conf.checked_at %} {{ t("git.checked") }} {{ conf.checked_at | ago }}.{% endif %}{% if conf.error %} {{ conf.error }}{% endif %}{% endif %}</div>
+  {% endif %}
+  <div class="row" style="gap: 8px">
+    <button class="btn primary" hx-post="{{ url }}/deploy{{ epq }}" hx-swap="none"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("versions.back_to_latest") if conf.commit else t("stackgit.deploy") }}</button>
+    {% if not conf.commit %}<button class="btn ghost" hx-post="{{ url }}/check{{ epq }}" hx-swap="none"><span class="spin"></span><i class="bi bi-arrow-repeat"></i> {{ t("git.check_now") }}</button>{% endif %}
+    <a class="btn ghost" href="/nodes/{{ node.id }}/stacks/new?edit={{ row.name }}{{ '&ep=' ~ ep if ep != 'local' }}"><i class="bi bi-pencil"></i> {{ t("stackgit.change") }}</a>
+  </div>
+  <details>
+    <summary class="small muted" style="cursor: pointer"><i class="bi bi-link-45deg"></i> {{ t("git.manual_hook") }}</summary>
+    <div class="stack small" style="margin-top: 10px">
+      <div class="field"><label>Payload URL</label>{{ copy_pill(hook_url) }}</div>
+      <div class="field"><label>Secret</label>{{ copy_pill(hook_secret) }}</div>
+      <div class="dim">{{ t("apps.webhook_hint", branch=conf.branch) }}</div>
+      <div><button class="btn sm ghost" hx-post="{{ url }}/rotate{{ epq }}" hx-swap="none" hx-confirm="{{ t('apps.rotate_confirm') }}"><i class="bi bi-arrow-repeat"></i> {{ t("apps.rotate") }}</button></div>
+    </div>
+  </details>
+</div>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ ENV_FILE = ".env"
 FITTED_FILE = ".deployra.compose.yml"  # kopia bez limitów, których serwer nie obsługuje; oryginał zostaje nietknięty
 CHANGED_FILE = ".deployra-files"  # znacznik: od ostatniego startu doszły pliki użytkownika
 OFF_FILE = ".deployra-profiles-off"  # profile wyłączone od ostatniego startu: ich kontenery trzeba jeszcze usunąć
+GIT_FILE = ".deployra-git.json"  # stack z repozytorium: skąd są pliki i od którego katalogu liczyć ścieżki (`stack_git`)
+SOURCE_DIR = "src"  # pliki repozytorium
 PROFILES_VAR = "COMPOSE_PROFILES"  # włączone profile siedzą w .env, tak jak czyta je samo compose
 
 
@@ -64,7 +67,7 @@ def split_profiles(value: str | None) -> list[str]:
 
 
 def active_profiles(stack_dir: Path) -> list[str]:
-    return split_profiles(_read_env(stack_dir / ENV_FILE).get(PROFILES_VAR))
+    return split_profiles(read_env(stack_dir / ENV_FILE).get(PROFILES_VAR))
 
 
 def every_profile(stack_dir: Path) -> list[str]:
@@ -128,11 +131,41 @@ def expose_override(service: str, host_port: int | None, container_port: int, sl
     return {"services": {service: extra}}
 
 
+def project_dir(stack_dir: Path) -> Path:
+    """Katalog, od którego compose liczy ścieżki względne: folder stacka albo, przy stacku z Gita, miejsce pliku w repozytorium."""
+    try:
+        relative = str(json.loads((stack_dir / GIT_FILE).read_text(encoding="utf-8")).get("dir") or "")
+    except (OSError, ValueError, AttributeError):
+        return stack_dir
+    source = stack_dir / SOURCE_DIR
+    folder = source / relative
+    return folder if ".." not in relative.split("/") and folder.is_dir() and folder.resolve().is_relative_to(source.resolve()) else stack_dir
+
+
+def _share_env(stack_dir: Path, text: str) -> None:
+    """`env_file: .env` szuka pliku obok compose w repozytorium, a zwykle go tam nie ma (jest w .gitignore), więc dajemy mu nasz."""
+    project = project_dir(stack_dir)
+    if project == stack_dir or "env_file" not in text:
+        return
+    info = json.loads((stack_dir / GIT_FILE).read_text(encoding="utf-8"))
+    if "/".join(p for p in (info.get("dir"), ENV_FILE) if p) in (info.get("files") or []):
+        return
+    target, own = project / ENV_FILE, stack_dir / ENV_FILE
+    target.unlink(missing_ok=True)
+    with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+        fh.write(own.read_text(encoding="utf-8") if own.exists() else "")
+
+
 def compose_cmd(stack_dir: Path, name: str, *args: str, file: str = COMPOSE_FILE, profiles: list[str] | None = None) -> list[str]:
     """`profiles` = None: te, które użytkownik włączył."""
     cmd = ["docker", "compose", "-p", name, "-f", str(stack_dir / file)]
     if (stack_dir / OVERRIDE_FILE).exists():
         cmd += ["-f", str(stack_dir / OVERRIDE_FILE)]
+    project = project_dir(stack_dir)
+    if project != stack_dir:
+        cmd += ["--project-directory", str(project)]
+        if (project / ENV_FILE).is_file() and not (project / ENV_FILE).is_symlink():  # .env z repozytorium: to, co wpisano w panelu, ma pierwszeństwo
+            cmd += ["--env-file", str(project / ENV_FILE)]
     if (stack_dir / ENV_FILE).exists():
         cmd += ["--env-file", str(stack_dir / ENV_FILE)]
     for profile in active_profiles(stack_dir) if profiles is None else profiles:
@@ -186,6 +219,7 @@ def up(job: Job, stacks_dir: Path, name: str, pull: bool = False, env: dict[str,
     services = parse_compose(text)["services"]
     builds = any(isinstance(s, dict) and s.get("build") for key, s in services.items() if not only or key in only)
     changed = stack_dir / CHANGED_FILE
+    _share_env(stack_dir, text)
     extra = [] if only else ["--remove-orphans"]
     if builds:
         extra.append("--build")
@@ -275,7 +309,7 @@ def remove_volumes(client: Any, job: Job, name: str) -> None:
             job.log(tr("node.compose.volume_kept", name=volume["Name"], error=exc))
 
 
-def _read_env(env_path: Path) -> dict[str, str]:
+def read_env(env_path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     if not env_path.exists():
         return env
@@ -290,17 +324,27 @@ def _read_env(env_path: Path) -> dict[str, str]:
     return env
 
 
+def _git_info(stack_dir: Path) -> dict[str, Any] | None:
+    try:
+        found = json.loads((stack_dir / GIT_FILE).read_text(encoding="utf-8"))
+        return {k: found.get(k) for k in ("path", "sha")}
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def read_stack(stacks_dir: Path, name: str) -> dict[str, Any]:
     stack_dir = stacks_dir / check_name(name)
     compose_path = stack_dir / COMPOSE_FILE
     if not compose_path.exists():
         raise FileNotFoundError(name)
-    return {"name": name, "compose": compose_path.read_text(encoding="utf-8"), "env": _read_env(stack_dir / ENV_FILE)}
+    return {"name": name, "compose": compose_path.read_text(encoding="utf-8"), "env": read_env(stack_dir / ENV_FILE), "git": _git_info(stack_dir)}
 
 
 def list_stacks(client: Any, stacks_dir: Path) -> list[dict]:
     stacks: dict[str, dict] = {}
     for path in sorted(stacks_dir.glob(f"*/{COMPOSE_FILE}")):
+        if path.parent.name.startswith("."):  # `.bak-…`: poprzedni folder odłożony przy przywracaniu kopii, nie stack
+            continue
         listed = service_profiles(path.read_text(encoding="utf-8", errors="replace"))
         stacks[path.parent.name] = {"name": path.parent.name, "managed": True, "containers": [], "running": 0,
                                     "profiles": sorted({p for names in listed.values() for p in names}),

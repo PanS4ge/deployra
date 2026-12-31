@@ -1,0 +1,33 @@
+{# Repozytorium Git w formularzu: konto i lista, adres, gałąź, token albo klucz. Wymaga: `accounts`, `src` (co jest już zapisane), w Alpine `gitRepo` i `kind`.
+   `read_label` — podpis przycisku, gdy czyta coś innego niż sposób uruchomienia. #}
+{% if accounts and has(user, P.ALLOW_SETTINGS) %}
+<div class="form-grid">
+  <div class="field"><label for="git-account">{{ t("git.account") }}</label>
+    <select class="select" id="git-account" name="git_account" x-model="account" @change="loadRepos('')" :disabled="kind !== 'git'">
+      <option value="">{{ t("git.no_account_option") }}</option>
+      {% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}
+    </select></div>
+  <div class="field" x-show="account" x-cloak style="position: relative" @click.outside="open = false"><label for="git-search">{{ t("git.pick_repo") }}</label>
+    <input class="input" id="git-search" type="search" autocomplete="off" x-model="q" @focus="open = true; if (!repos.length) loadRepos(q)" @input.debounce.300ms="open = true; loadRepos(q)" placeholder="{{ t('git.search_repo') }}">
+    <div class="pick-menu" x-show="open" x-cloak>
+      <div class="small muted" style="padding: 8px 10px" x-show="loading">{{ t("common.loading") }}</div>
+      <div class="small muted" style="padding: 8px 10px" x-show="!loading && !repos.length">{{ t("git.no_repos") }}</div>
+      <template x-for="r in repos" :key="r.name"><button type="button" class="pick-opt" @click="choose(r)"><i class="bi" :class="r.private ? 'bi-lock' : 'bi-git'"></i><span x-text="r.name"></span></button></template>
+    </div></div>
+</div>
+{% elif not guest_wizard and has(user, P.ALLOW_SETTINGS) %}
+<div class="small muted"><i class="bi bi-lightbulb"></i> {{ t("git.connect_hint") }} <a href="/settings/git">{{ t("git.connect") }}</a></div>
+{% endif %}
+<div class="form-grid">
+  <div class="field full"><label for="git-url">{{ t("apps.repository") }}</label>
+    <div class="row" style="gap: 8px"><input class="input mono" id="git-url" name="git_url" x-model="url" placeholder="https://github.com/user/repo.git" :required="kind === 'git'" style="flex: 1; min-width: 0">
+      {% if not guest_wizard %}<button type="button" class="btn" @click="inspect()" :disabled="!url || busy"><i class="bi" :class="busy ? 'bi-arrow-repeat spinning' : '{{ "bi-list-ul" if read_label else "bi-magic" }}'"></i> {{ read_label or t("git.inspect") }}</button>{% endif %}</div>
+    <div class="hint" x-show="note" x-cloak x-text="note" :style="bad && 'color: var(--err)'"></div></div>
+  <div class="field"><label for="git-branch">{{ t("apps.branch") }}</label><input class="input mono" id="git-branch" name="git_branch" x-model="branch" list="git-branches">
+    <datalist id="git-branches"><template x-for="b in branches" :key="b"><option :value="b"></option></template></datalist></div>
+  <div class="field" x-show="!account"><label for="git-token">{{ t("apps.git_token") }}</label><input class="input" id="git-token" name="git_token" type="password" autocomplete="off" placeholder="{{ t('apps.set_leave_empty') if src and src.git_token else t('apps.optional') }}"></div>
+</div>
+<details x-show="!account" {{ "open" if src and src.git_ssh_key }}>
+  <summary class="small muted" style="cursor: pointer"><i class="bi bi-key"></i> {{ t("apps.ssh_key") }}</summary>
+  <textarea class="textarea" name="git_ssh_key" style="min-height: 60px; margin-top: 8px" placeholder="{{ t('apps.set_leave_empty') if src and src.git_ssh_key else '-----BEGIN OPENSSH PRIVATE KEY-----' }}"></textarea>
+</details>

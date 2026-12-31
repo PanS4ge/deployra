@@ -11,7 +11,7 @@ from . import resources
 
 # (klucz nazwy, adres, ikona, wymagane uprawnienie)
 PAGES: list[tuple[str, str, str, Permission | None]] = [
-    ("nav.dashboard", "/", "grid-1x2", None), ("nav.apps", "/apps", "rocket-takeoff", None), ("nav.marketplace", "/apps/marketplace", "shop", None),
+    ("nav.dashboard", "/", "grid-1x2", None), ("nav.apps", "/apps", "rocket-takeoff", None), ("projects.title", "/projects", "folder2", None), ("nav.marketplace", "/apps/marketplace", "shop", None),
     ("nav.nodes", "/nodes", "hdd-network", None), ("nav.map", "/map", "bounding-box-circles", None), ("nav.uptime", "/uptime", "heart-pulse", None),
     ("nav.traffic_page", "/traffic", "shield-shaded", None), ("nav.security", "/security", "bug", None), ("checkup.title", "/security/checkup", "shield-check", Permission.ALLOW_SETTINGS), ("nav.proxy", "/proxy", "signpost-split", None),
     ("nav.dns", "/dns", "globe2", None), ("nav.certs", "/certs", "shield-lock", None), ("nav.tunnel", "/tunnel", "diagram-3", None),
@@ -26,9 +26,9 @@ PAGES: list[tuple[str, str, str, Permission | None]] = [
     ("settings.tab_security", "/settings/security", "bug", Permission.ALLOW_SETTINGS), ("audit.title", "/settings/audit", "journal-text", Permission.ALLOW_RISKY_SETTINGS),
     ("settings.tab_updates", "/settings/updates", "cloud-arrow-down", Permission.ALLOW_SETTINGS), ("settings.tab_backup", "/settings/backup", "archive", Permission.ALLOW_SETTINGS),
     ("settings.tab_plugins", "/settings/plugins", "puzzle", Permission.ALLOW_SETTINGS), ("settings.tab_mcp", "/settings/mcp", "robot", Permission.ALLOW_SETTINGS),
-    ("ai.title", "/settings/ai", "stars", Permission.ALLOW_SETTINGS),
+    ("ai.title", "/settings/ai", "stars", Permission.ALLOW_SETTINGS), ("api.title", "/settings/api", "braces", Permission.ALLOW_SETTINGS),
 ]  # fmt: skip
-LIMITS = {"apps": 7, "domains": 6, "nodes": 5, "containers": 6, "pages": 6}
+LIMITS = {"apps": 7, "projects": 4, "domains": 6, "nodes": 5, "containers": 6, "pages": 6}
 
 
 def fold(text: Any) -> str:
@@ -63,6 +63,7 @@ def find(panel: Any, user: dict, query: str) -> list[dict[str, Any]]:
         "pages": [(t(key), href, {"title": t(key), "hint": "", "href": href, "icon": icon}) for key, href, icon, perm in PAGES if perm is None or has(user, perm)],
     }  # fmt: skip
     if words:
+        groups["projects"] = [(p["name"], p.get("note") or "", {"title": p["name"], "hint": "", "href": f"/projects/{p['id']}", "icon": "folder2"}) for p in panel.db.fetchall("SELECT id, name, note FROM projects")]
         groups["nodes"] = [(n["name"], f"{n.get('tunnel_ip') or ''} {n.get('api_url') or ''}", {"title": n["name"], "hint": n.get("tunnel_ip") or "", "href": f"/nodes/{n['id']}", "icon": "hdd-network"})
                            for n in nodes.values()]  # fmt: skip
         groups["domains"] = [(domain, " ".join(s["domains"]), {"title": domain, "hint": t(f"search.site_{s['kind']}") if s["kind"] in ("proxy", "redirect", "dead") else "", "icon": "globe2",
@@ -72,6 +73,6 @@ def find(panel: Any, user: dict, query: str) -> list[dict[str, Any]]:
             groups["containers"] = [(c["name"], label(node_id), {"title": c["name"], "hint": label(node_id), "href": f"/nodes/{node_id}/containers/{c['name']}", "icon": "box"})
                                     for node_id, latest in list(resources.LATEST.items()) if node_id in nodes
                                     for c in latest.get("containers") or [] if c.get("name") and not c.get("app")]  # fmt: skip
-    order = ("apps", "domains", "nodes", "containers", "pages")
+    order = ("apps", "projects", "domains", "nodes", "containers", "pages")
     ranked = [{"key": key, "items": _rank(groups[key], words, LIMITS[key])} for key in order if key in groups]
     return [g for g in ranked if g["items"]]

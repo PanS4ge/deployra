@@ -19,8 +19,9 @@ def test_exec_command_wraps_with_timeout_binary(ctx, monkeypatch):
     fake, cid = _running(ctx, "job-wrap")
     seen = []
 
-    def fake_exec(client, container, cmd):
+    def fake_exec(client, container, cmd, keep):
         seen.append(cmd)
+        assert keep >= docker_svc.EXEC_OUTPUT_LIMIT  # węzeł trzyma w pamięci tylko ogon, ale nie krótszy niż wynik
         return 0, "x" * (docker_svc.EXEC_OUTPUT_LIMIT + 10)
 
     monkeypatch.setattr(docker_svc, "_exec", fake_exec)
@@ -31,7 +32,7 @@ def test_exec_command_wraps_with_timeout_binary(ctx, monkeypatch):
 
 def test_exec_command_marks_killed_after_limit(ctx, monkeypatch):
     fake, cid = _running(ctx, "job-kill")
-    monkeypatch.setattr(docker_svc, "_exec", lambda client, container, cmd: (137, "killed"))
+    monkeypatch.setattr(docker_svc, "_exec", lambda client, container, cmd, keep: (137, "killed"))
     assert docker_svc.exec_command(fake, cid, ["sh", "-c", "x"], 1)["timed_out"] is True
     assert docker_svc.exec_command(fake, cid, ["sh", "-c", "x"], 300)["timed_out"] is False  # zabity przez OOM, nie limit
 

@@ -26,7 +26,7 @@ from deployra_common.schemas import AppSpec
 
 from ..db import now
 from ..i18n import t
-from . import alerts, deploy, env_groups, migrate, node_ingress, proxy_state, relay, resources
+from . import alerts, deploy, env_groups, migrate, node_ingress, proxy_state, relay, remote_build, resources
 from .notify import Message
 
 SINCE = (5, 1, 0)  # węzeł umie trzymać zatrzymaną kopię (zaktualizować przy wydaniu)
@@ -228,7 +228,9 @@ async def _sync_failed(panel: Any, app_id: int, reason: str) -> None:
 
 def _copy_spec(panel: Any, app: dict, spec: AppSpec, cold: bool) -> AppSpec:
     """Ta sama aplikacja, ale port wybiera zapasowy węzeł: na nim ten sam może być zajęty (bez domeny musi się zgadzać)."""
-    spec = env_groups.effective(panel, app["id"], spec)
+    from . import git_deploy
+
+    spec = git_deploy.with_token(panel, app, env_groups.effective(panel, app["id"], spec))  # prywatne repozytorium też musi się pobrać
     return spec.model_copy(update={"cold": cold, "zero_downtime": False, "host_port": None if spec.domains else spec.host_port})
 
 
@@ -256,7 +258,8 @@ async def _sync(panel: Any, job: Job, app_id: int) -> None:
         exported = await relay.start_and_follow(src, f"/api/apps/{slug}/export", body, job, "  ")
         remote_id = await migrate._carry(src, dst, exported["result"]["transfer"], panel.config.data_dir / "uploads", job)
         await relay.start_and_follow(dst, f"/api/apps/{slug}/import", {"transfer": remote_id, "replace": not returned}, job, "  ")
-    remote = await relay.start_and_follow(dst, "/api/apps/deploy", _copy_spec(panel, app, spec, cold=True).model_dump(mode="json"), job, "  ")
+    copy = await remote_build.prepare(panel, job, app, _copy_spec(panel, app, spec, cold=True), target, copy=True)
+    remote = await relay.start_and_follow(dst, "/api/apps/deploy", copy.model_dump(mode="json"), job, "  ")
     latest = panel.db.get("apps", app_id)
     if not latest or not row_for(panel, app_id):
         return
@@ -294,7 +297,7 @@ async def switch(panel: Any, job: Job, app_id: int, reason: str = "manual") -> d
             await sync(panel, job, app_id, report=False)
             row = row_for(panel, app_id) or row
         job.log(t("standby.switching", app=app["name"], source=old["name"] if old else "?", target=new["name"]))
-        port = await asyncio.wait_for(_wake(panel, job, dst, app, spec, row["port"]), 1200)
+        port = await asyncio.wait_for(_wake(panel, job, new, app, spec, row["port"]), 1200)
         if planned:
             await _ready(panel, new, spec, port)
         await _swap(panel, job, app, row, new, port, options)
@@ -335,11 +338,11 @@ async def _switch_failed(panel: Any, app: dict, row: dict, node: dict, reason: s
                                                           t("standby.event_switch_failed", app=app["name"], node=node["name"], error=reason), "err"))  # fmt: skip
 
 
-async def _wake(panel: Any, job: Job, dst: Any, app: dict, spec: AppSpec, port: int | None) -> int | None:
+async def _wake(panel: Any, job: Job, node: dict, app: dict, spec: AppSpec, port: int | None) -> int | None:
     """Uruchamia kopię. Gdy ktoś usunął jej kontener, stawia ją od nowa z tego, co leży na węźle. Zwraca port."""
     if spec.source.kind == "static" or spec.source.git_static_dir:  # pliki cały czas podaje serwer stron węzła
         return port
-    name = f"app-{spec.slug}"
+    name, dst = f"app-{spec.slug}", panel.node_client(node)
     try:
         await relay.start_and_follow(dst, f"/api/apps/{spec.slug}/power", {"kind": spec.source.kind, "running": True}, job, "  ")
         await asyncio.sleep(2)
@@ -349,7 +352,8 @@ async def _wake(panel: Any, job: Job, dst: Any, app: dict, spec: AppSpec, port: 
     except (JobFailed, RemoteError) as exc:
         job.log("  " + _reason(exc))
     job.log(t("standby.rebuilding"))
-    remote = await relay.start_and_follow(dst, "/api/apps/deploy", _copy_spec(panel, app, spec, cold=False).model_dump(mode="json"), job, "  ")
+    copy = await remote_build.prepare(panel, job, app, _copy_spec(panel, app, spec, cold=False), node, copy=True, fallback=True)
+    remote = await relay.start_and_follow(dst, "/api/apps/deploy", copy.model_dump(mode="json"), job, "  ")
     return (remote.get("result") or {}).get("host_port") or port
 
 

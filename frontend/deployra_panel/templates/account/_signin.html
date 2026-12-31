@@ -1,0 +1,37 @@
+{# Moje konto: klucze dostępu i połączone konta zewnętrzne #}
+<div class="grid grid-2" style="margin-top: 16px">
+  <div class="card" id="passkeys" x-data="passkeyCard()">
+    <div class="card-head"><h3><i class="bi bi-fingerprint"></i> {{ t("passkey.title") }}</h3></div>
+    <div class="card-body stack">
+      <div class="small muted">{{ t("passkey.hint", host=key_host) }}</div>
+      {% for k in passkeys %}
+      <div class="row" style="gap: 10px; flex-wrap: nowrap">
+        <i class="bi bi-key"></i>
+        <div style="flex: 1; min-width: 0"><div class="name trunc">{{ k.name }}</div>
+          <div class="small muted">{{ t("passkey.last_used", when=k.last_used_at | ago) if k.last_used_at else t("passkey.never_used") }}{% if k.rp_id != key_host %} · {{ t("passkey.other_host", host=k.rp_id) }}{% endif %}</div></div>
+        <button class="btn icon sm ghost" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}: {{ k.name }}" hx-post="/account/passkeys/{{ k.id }}/delete" hx-swap="none" hx-confirm="{{ t('passkey.delete_confirm', name=k.name) }}" data-danger><i class="bi bi-trash"></i></button>
+      </div>
+      {% else %}<div class="small muted">{{ t("passkey.none") }}</div>{% endfor %}
+      <form class="row" style="gap: 8px; flex-wrap: wrap" @submit.prevent="add($el)">
+        <input class="input" name="name" maxlength="60" style="flex: 1 1 100%" placeholder="{{ t('passkey.name') }}" aria-label="{{ t('passkey.name') }}">
+        {% include "account/_confirm.html" %}
+        <button class="btn primary" :disabled="busy"><i class="bi bi-plus-lg"></i> {{ t("passkey.add") }}</button>
+      </form>
+    </div>
+  </div>
+  {% if providers %}
+  <div class="card" id="sso">
+    <div class="card-head"><h3><i class="bi bi-person-badge"></i> {{ t("sso.accounts") }}</h3></div>
+    <div class="card-body stack">
+      <div class="small muted">{{ t("sso.accounts_hint") }}</div>
+      {% for p in providers %}{% set mine = linked.get(p.id) %}
+      <form class="row" style="gap: 8px; flex-wrap: wrap" hx-post="/account/sso/{{ p.id }}/{{ 'unlink' if mine else 'link' }}" hx-swap="none">
+        <div class="row" style="gap: 10px; flex: 1 1 160px; min-width: 0; flex-wrap: nowrap"><i class="bi bi-{{ p.icon }}"></i><div style="min-width: 0"><div class="name trunc">{{ p.name }}</div>{% if mine %}<div class="small muted trunc">{{ mine.label }}</div>{% endif %}</div></div>
+        {% if mine %}<button class="btn sm ghost"><i class="bi bi-x-lg"></i> {{ t("sso.unlink") }}</button>
+        {% else %}{% include "account/_confirm.html" %}<button class="btn sm primary"><i class="bi bi-link-45deg"></i> {{ t("sso.link") }}</button>{% endif %}
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>

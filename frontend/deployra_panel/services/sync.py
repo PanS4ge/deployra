@@ -15,7 +15,7 @@ from deployra_common import pairing, wg
 from deployra_common.client import RemoteError
 
 from ..db import now
-from . import node_costs, wg_peer
+from . import node_costs, remote_build, stack_rows, wg_peer
 from ..i18n import lang as i18n_lang
 from ..i18n import t
 
@@ -466,6 +466,8 @@ async def remove_node(panel: Any, node: dict) -> None:
             panel.db.update("sites", site["id"], enabled=0)
     panel.db.delete("nodes", node["id"])
     node_costs.forget(panel, node["id"])
+    stack_rows.forget_node(panel, node["id"])
+    remote_build.forget_node(panel, node["id"])
     panel._clients.pop(f"node-{node['id']}", None)
 
 

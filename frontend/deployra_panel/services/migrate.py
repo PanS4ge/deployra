@@ -13,6 +13,7 @@ i tylko te, którym włączono to w ustawieniach — przerzucanie baz danych w c
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import time
 from typing import Any
@@ -29,6 +30,8 @@ from .notify import Message
 
 COOLDOWN = 3600  # automatycznie najwyżej jedna aplikacja na godzinę z jednego węzła
 _last_auto: dict[int, float] = {}
+
+PANEL_ROOM = 256 * 1024**2  # tyle miejsca na dysku panelu ma zostać podczas przesyłania paczki
 
 
 def auto_capable(spec: AppSpec) -> bool:
@@ -53,6 +56,9 @@ async def _carry(source: Any, target: Any, transfer_id: str, folder: Any, job: J
         size = 0
         with os.fdopen(fd, "wb") as out:
             async with source.stream("GET", f"/api/transfers/{transfer_id}", timeout=httpx.Timeout(30.0, read=600.0)) as response:
+                need, free = int(response.headers.get("content-length") or 0) + PANEL_ROOM, shutil.disk_usage(folder).free
+                if free < need:  # pełny dysk zatrzymałby też bazę panelu
+                    raise JobFailed(t("move.panel_disk", free=_human(free), need=_human(need)))
                 async for chunk in response.aiter_bytes(1 << 20):
                     out.write(chunk)
                     size += len(chunk)

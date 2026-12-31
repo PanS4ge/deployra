@@ -49,11 +49,16 @@ RULES: dict[str, Rule] = {
     "app_moved": Rule("event", level="info"),
     "app_wake_failed": Rule("event", level="err"),  # uśpiona aplikacja nie wstała (services/sleep.py)
     "app_failover": Rule("event", level="err"),  # przełączenie na zapasowy węzeł i kłopoty z kopią (services/standby.py)
+    "app_hours": Rule("event", level="err"),  # aplikacja nie włączyła albo nie wyłączyła się o swojej porze (services/hours.py)
     "update_available": Rule("event", level="info"),
     "vulnerability": Rule("event", level="err"),  # próg wagi — w ustawieniach skanowania podatności
     "app_update": Rule("event", level="info"),
     "access_account_locked": Rule("event", level="warn"),  # konto listy dostępu zablokowane po serii złych haseł
     "login_new_ip": Rule("event", level="warn"),  # logowanie do panelu z adresu, z którego konto jeszcze się nie logowało
+    "account_email_changed": Rule("event", level="warn"),  # nowy adres e-mail konta panelu (services/account_mail.py)
+    "account_2fa_off": Rule("event", level="warn"),
+    "mail_down": Rule("event", level="err"),  # skrzynka panelu nie działa: SMTP albo IMAP (services/mailer.py)
+    "mail_bounced": Rule("event", level="warn"),  # wiadomość wróciła
     "login_failed_spike": Rule("event", level="err"),  # seria nieudanych logowań do panelu
     "cert_expiring": Rule("event", 14, unit=" dni", level="warn"),  # próg = dni do wygaśnięcia (services/watch.py)
     "cert_renew_failed": Rule("event", level="err"),
@@ -149,6 +154,7 @@ async def event(panel: Any, rule_id: str, message: Message) -> bool:
     if not config or not config["enabled"]:
         return False
     message.event = rule_id
+    panel.plugins.emit("alert", rule=rule_id, title=message.title, text=message.text, level=message.level)
     await dispatch(panel, config["channels"], message)
     return True
 

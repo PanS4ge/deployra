@@ -34,6 +34,7 @@
     <div class="label"><i class="bi bi-hdd-network"></i> {{ t("apps.node") }}</div>
     <a href="/nodes/{{ node.id }}">{{ node.name }}</a>
     <div class="small muted">{{ RUNTIME_META()[spec.source.runtime].name if spec.source.kind == "runtime" else spec.source.kind }}{% if spec.endpoint != "local" %} · {{ spec.endpoint }}{% endif %} · port {{ app.host_port or "—" }}</div>
+    {% if project %}<a class="project-tag" href="/projects/{{ project.id }}" style="--project: {{ project.hex }}"><span class="project-dot"></span>{{ project.name }}</a>{% endif %}
     {% if owner %}<a class="small" href="/settings/users/{{ owner.id }}/servers"><i class="bi bi-person"></i> {{ t("apps.owner") }}: {{ owner.email }}</a>{% endif %}
   </div>
   <div class="card stat">
@@ -77,6 +78,16 @@
 {% if app.domains %}
 <div class="card" hx-get="/analytics/chart?domains={{ app.domains | join(',') }}" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">
   <div class="card-body muted small">{{ t("dashboard.loading_visits") }}</div>
+</div>
+{% endif %}
+
+{% if pin %}
+<div class="callout warn">
+  <i class="bi bi-pin-angle"></i>
+  <div class="row between" style="flex: 1; gap: 10px; flex-wrap: wrap">
+    <div><b>{{ t("versions.pinned_title") }}</b> {{ t("versions.pinned_text") }}{% if pin.label %} <span class="small muted" style="overflow-wrap: anywhere">{{ pin.label }}</span>{% endif %}</div>
+    {% if has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}<button class="btn sm primary" hx-post="/apps/{{ app.id }}/versions/latest" hx-swap="none"><span class="spin"></span><i class="bi bi-fast-forward"></i> {{ t("versions.back_to_latest") }}</button>{% endif %}
+  </div>
 </div>
 {% endif %}
 
@@ -180,6 +191,13 @@
   <div class="card" id="app-git" hx-get="/apps/{{ app.id }}/git" hx-trigger="load, git-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
   {% endif %}
 
+  {% if (spec.source.kind in ("image", "compose") or spec.source.git_url) and not app.preview_of and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+  <div class="card" id="app-versions" hx-get="/apps/{{ app.id }}/versions" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">
+    <div class="card-head compact"><h3><i class="bi bi-clock-history"></i> {{ t("versions.title") }}</h3></div>
+    <div class="card-body small muted">…</div>
+  </div>
+  {% endif %}
+
   <div class="card">
     <div class="card-head"><h3><i class="bi bi-info-circle"></i> {{ t("apps.configuration") }}</h3></div>
     <div class="card-body">
@@ -252,7 +270,7 @@
       </div>
       <div id="quick-output"></div>
       {% endif %}
-      {% if spec.source.kind in ("image", "git") and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+      {% if spec.source.kind in ("image", "git") and not has_versions and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
       <div class="row between"><span class="small dim">{{ t("apps.rollback_hint") }}</span>
         <button class="btn sm" hx-post="/apps/{{ app.id }}/rollback" hx-swap="none" hx-confirm="{{ t('apps.rollback_confirm') }}"><i class="bi bi-skip-backward"></i> Rollback</button></div>
       {% endif %}
@@ -271,6 +289,9 @@
 
   {% if app.domains and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
   <div class="card" id="app-sleep" hx-get="/apps/{{ app.id }}/sleep" hx-trigger="load, sleep-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
+  {% endif %}
+  {% if spec.source.kind != "static" and not spec.source.git_static_dir and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+  <div class="card" id="app-hours" hx-get="/apps/{{ app.id }}/hours" hx-trigger="load, hours-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
   {% endif %}
   {% if spec.endpoint == "local" and has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
   <div class="card" id="app-standby" hx-get="/apps/{{ app.id }}/standby" hx-trigger="load, standby-changed from:body" hx-swap="innerHTML" hx-disinherit="*"></div>
@@ -315,6 +336,8 @@
   </div>
   {% endif %}
 </div>
+
+{% with place = "app" %}{% include "partials/plugin_cards.html" %}{% endwith %}
 
 {% if spec.source.kind in ("image", "git", "runtime", "compose") and has(user, P.ALLOW_DEPLOYMENT) %}
 <div class="card" hx-get="/apps/{{ app.id }}/tasks" hx-trigger="load" hx-swap="innerHTML" hx-disinherit="*">

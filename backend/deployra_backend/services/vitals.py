@@ -1,4 +1,6 @@
-"""Próbkowanie zasobów hosta w tle (bez blokującego `cpu_percent(interval=1)`)."""
+"""Zasoby hosta, mierzone dopiero na pytanie panelu (pyta co minutę, a przy otwartej stronie węzła częściej).
+
+Procent CPU to średnia od poprzedniego pytania, więc nie trzeba ani czekać na drugą próbkę, ani mierzyć w tle."""
 
 from __future__ import annotations
 
@@ -131,8 +133,12 @@ class HostMemory:
         return self._ask("total", self.docker_total, 300)
 
     def _containers(self) -> int | None:
-        """Suma pamięci kontenerów (jak `docker stats`) — co minutę, bo pytanie Dockera kosztuje."""
-        return self._ask("used", self.containers_used, 60)
+        """Suma pamięci kontenerów (jak `docker stats`). Zwykle zna ją już odczyt zużycia (`note_used`), bo pytanie Dockera kosztuje."""
+        return self._ask("used", self.containers_used, 90)
+
+    def note_used(self, used: int) -> None:
+        with self._lock:
+            self._answers["used"], self._asked["used"] = used, time.time()
 
     def _from_docker(self, total: int) -> dict[str, Any]:
         used = self._containers()
@@ -209,39 +215,16 @@ def format_bytes(size: float) -> str:
 
 
 class VitalsSampler:
-    def __init__(self, interval: float = 4.0, disk_path: str = "/", lite_mode: bool = False, memory: HostMemory | None = None) -> None:
-        self.interval = interval
+    def __init__(self, disk_path: str = "/", lite_mode: bool = False, memory: HostMemory | None = None) -> None:
         self.memory = memory or HostMemory(meminfo_paths=())
         self.disk_path = disk_path
         self.lite_mode = lite_mode
         self._latest: dict[str, Any] = {}
         self._lock = threading.Lock()
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._last_requested: float = time.time()
         self._last_sample_time: float = 0.0
+        psutil.cpu_percent(None)
         if not lite_mode:
-            psutil.cpu_percent(None)
             psutil.cpu_percent(None, percpu=True)
-
-    def start(self) -> None:
-        if self.lite_mode:
-            return  # W trybie Lite brak pętli w tle — oszczędność pamięci i CPU
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, name="vitals", daemon=True)
-            self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-
-    def _loop(self) -> None:
-        while not self._stop.is_set():
-            self.sample()
-            # Tryb oszczędzania energii dla małych urządzeń (np. Raspberry Pi Zero, VPS 512MB):
-            # gdy nikt nie odpytuje o metryki przez >60s, zmniejszamy częstotliwość próbkowania
-            idle = (time.time() - self._last_requested) > 60.0
-            delay = (self.interval * 2.5) if idle else self.interval
-            self._stop.wait(delay)
 
     def sample(self) -> dict[str, Any]:
         mem = self.memory.read()
@@ -255,13 +238,12 @@ class VitalsSampler:
         except (AttributeError, OSError):
             load = None
         try:
-            net = psutil.net_io_counters()
-            net_rx, net_tx = net.bytes_recv, net.bytes_sent
-        except Exception:
-            net_rx, net_tx = 0, 0
-        try:
-            wan = wan_traffic(psutil.net_io_counters(pernic=True) or {})
+            cards = psutil.net_io_counters(pernic=True) or {}
         except Exception:  # noqa: BLE001 — bez tego panel po prostu nie liczy transferu
+            cards = {}
+        try:
+            wan = wan_traffic(cards)
+        except Exception:  # noqa: BLE001
             wan = {}
         data = {
             "cpu": psutil.cpu_percent(None),
@@ -273,8 +255,8 @@ class VitalsSampler:
             "swap": mem.get("swap"),
             "load": load,
             "uptime": int(time.time() - psutil.boot_time()),
-            "net_rx": net_rx,
-            "net_tx": net_tx,
+            "net_rx": sum(card.bytes_recv for card in cards.values()),
+            "net_tx": sum(card.bytes_sent for card in cards.values()),
             "ts": time.time(),
             **wan,
             **disk_info,
@@ -285,7 +267,6 @@ class VitalsSampler:
         return data
 
     def latest(self) -> dict[str, Any]:
-        self._last_requested = time.time()
         now = time.time()
         with self._lock:
             if self._latest and (now - self._last_sample_time < 3.0):

@@ -1,4 +1,4 @@
-"""Moje konto: zmiana hasła, 2FA (TOTP + kody zapasowe), aktywne sesje. Także dla kont „tylko przypisane serwery”."""
+"""Moje konto: zmiana hasła, 2FA (aplikacja albo e-mail, kody zapasowe), klucze dostępu, połączone konta, aktywne sesje. Także dla kont „tylko przypisane serwery”."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from deployra_common.passwords import hash_password, verify_password
 from ..context import Panel, get_panel
 from ..deps import current_user
 from ..i18n import t
-from ..services import access, account_security, notify, webpush, wireguard
+from ..services import access, account_mail, account_security, forward_auth, mailer, notify, passkeys, sso, webpush, wireguard
 from ..web import redirect, render, toast
 
 router = APIRouter()
@@ -31,7 +31,10 @@ def _ip(request: Request) -> str:
 def account_page(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
     return render(request, "account.html", title=t("account.title"), sessions=panel.sessions.of_user(user["id"]),
                   current=account_security_handle(user), has_2fa=account_security.has_2fa(user),
-                  backup_left=sum(1 for c in user.get("backup_codes") or [] if c), push=_push(panel, user), forced=bool(panel.db.setting("require_2fa")))  # fmt: skip
+                  backup_left=sum(1 for c in user.get("backup_codes") or [] if c), push=_push(panel, user), forced=bool(panel.db.setting("require_2fa")),
+                  by_email=account_security.by_email(user), mail_ready=mailer.configured(panel), fresh=panel.sessions.reauth_fresh(user, 600),
+                  passkeys=passkeys.of_user(panel, user["id"]), key_host=forward_auth.hostname(request.headers.get("host")),
+                  providers=sso.providers(panel, only_panel=True), linked=sso.linked(panel, user["id"]))  # fmt: skip
 
 
 def _push(panel: Panel, user: dict) -> dict | None:
@@ -102,12 +105,13 @@ async def change_password(request: Request, current: str = Form(""), password: s
         return toast(t("msg.passwords_differ"), "err", status=400)
     panel.db.update("users", user["id"], password_hash=await run_in_threadpool(hash_password, password))
     panel.sessions.destroy_others(user["id"], user.get("sid"))
+    account_mail.notice(panel, user, "password")
     return redirect(request, "/account", t("account.password_changed"))
 
 
 @router.post("/account/2fa/start")
 def start_2fa(request: Request, user: dict = Depends(current_user)):
-    if account_security.has_2fa(user):
+    if user.get("totp_secret"):  # przejście z kodów na e-mail na aplikację jest dozwolone
         return toast(t("account.2fa_already"), "warn", status=409)
     secret = totp.new_secret()
     _PENDING[user["sid"]] = (secret, time.time() + 600)
@@ -126,13 +130,55 @@ def enable_2fa(request: Request, code: str = Form(""), panel: Panel = Depends(ge
     if step is None:
         return toast(t("account.bad_code"), "err", status=400)
     _PENDING.pop(user["sid"], None)
-    panel.db.update("users", user["id"], totp_secret=panel.sealer.seal(pending[0]), totp_step=step)
+    panel.db.update("users", user["id"], totp_secret=panel.sealer.seal(pending[0]), totp_step=step, email_2fa=0)
     codes = account_security.new_backup_codes(panel, user["id"])
     panel.sessions.destroy_others(user["id"], user.get("sid"))
     panel.sessions.mark_reauth(user["sid"])
     response = render(request, "account/_backup_codes.html", codes=codes, fresh=True)
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@router.post("/account/2fa/email/start")
+async def start_email_2fa(request: Request, panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    """Kod próbny: dopiero wpisany włącza 2FA, więc nikt nie zamknie sobie konta skrzynką, do której mail nie dochodzi."""
+    if account_security.has_2fa(user):
+        return toast(t("account.2fa_already"), "warn", status=409)
+    if not mailer.configured(panel):
+        return toast(t("mail.not_configured"), "err", status=400)
+    try:
+        await account_mail.send_code(panel, user)
+    except mailer.MailError as exc:
+        return toast(t("mail.code_failed", error=exc), "err", status=502)
+    return render(request, "account/_2fa_email.html", email=user["email"])
+
+
+@router.post("/account/2fa/email/enable")
+async def enable_email_2fa(request: Request, code: str = Form(""), panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    if account_security.has_2fa(user):
+        return toast(t("account.2fa_already"), "warn", status=409)
+    ticket = await run_in_threadpool(panel.limiter.attempt, _ip(request), user["email"])
+    if ticket is None:
+        return toast(t("msg.too_many_attempts"), "err", status=429)
+    if not await run_in_threadpool(account_mail.check_code, panel, user, code):
+        return toast(t("account.bad_code"), "err", status=400)
+    await run_in_threadpool(panel.limiter.release, ticket)
+    panel.db.update("users", user["id"], email_2fa=1)
+    codes = await run_in_threadpool(account_security.new_backup_codes, panel, user["id"])
+    panel.sessions.destroy_others(user["id"], user.get("sid"))
+    response = render(request, "account/_backup_codes.html", codes=codes, fresh=True)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/account/2fa/email/send")
+async def send_email_code(panel: Panel = Depends(get_panel), user: dict = Depends(current_user)):
+    """Kod do potwierdzenia tożsamości w już otwartym panelu (wyłączenie 2FA, nowe kody zapasowe, WebSSH)."""
+    from .auth import send_code_toast
+
+    if not account_security.by_email(user):
+        return toast(t("msg.forbidden"), "err", status=403)
+    return await send_code_toast(panel, user)
 
 
 @router.post("/account/2fa/backup")
@@ -160,8 +206,15 @@ async def disable_2fa(request: Request, password: str = Form(""), code: str = Fo
         return toast(t("msg.too_many_attempts"), "err", status=429)
     if not ok:
         return toast(t("account.bad_password_or_code"), "err", status=403)
-    panel.db.update("users", user["id"], totp_secret=None, totp_step=None, backup_codes=None)
+    panel.db.update("users", user["id"], totp_secret=None, totp_step=None, backup_codes=None, email_2fa=0)
+    await twofa_off(panel, user)
     return redirect(request, "/account", t("account.2fa_disabled"))
+
+
+async def twofa_off(panel: Panel, user: dict, by: str = "") -> None:
+    account_mail.notice(panel, user, "twofa_off")
+    text = t("alerts.text.account_2fa_off", by=by or user["email"])
+    account_mail.run(panel, account_mail.account_alert(panel, "account_2fa_off", user, text))
 
 
 @router.post("/account/sessions/{value}/revoke")

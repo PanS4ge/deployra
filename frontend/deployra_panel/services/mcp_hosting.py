@@ -245,6 +245,13 @@ async def _plan_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) ->
     permission=Permission.ALLOW_DEPLOYMENT,
 )
 async def _create_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    out = create_app(panel, user, args)
+    panel.notify(f"MCP ({user.get('email')}): created app {out['slug']} on {(panel.node(int(args['node_id'])) or {}).get('name')}")
+    return out
+
+
+def create_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """Wspólne dla MCP i `/api/v1`. Wołać z pętli zdarzeń, bo od razu startuje wdrożenie."""
     from ..routes.apps import host_problems, start_deploy
     from . import deploy
 
@@ -260,7 +267,6 @@ async def _create_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) 
     if args.get("deploy", True):
         job = start_deploy(panel, panel.db.get("apps", app_id))
         out.update(job_id=job.id, next="deployra_wait_job(job_id) → deployra_diagnose_app(app_id)")
-    panel.notify(f"MCP ({user.get('email')}): created app {spec.slug} on {node['name']}")
     return out
 
 
@@ -268,6 +274,7 @@ UPDATE_PROPS: dict[str, Any] = {
     "app_id": {"type": "integer"}, "slug": {"type": "string"},
     "name": {"type": "string"}, "image": {"type": "string"}, "command": {"type": "string"},
     "start_command": {"type": "string"}, "install_command": {"type": "string"},
+    "compose": {"type": "string", "description": "kind=compose: the whole new docker-compose.yml"}, "git_branch": {"type": "string"},
     "container_port": {"type": "integer", "description": "Port inside the container (0 = background process without a port)"},
     "host_port": {"type": "integer", "description": "Public port on the node; 0 = back to automatic"},
     "domains": {"type": "array", "items": {"type": "string"}},
@@ -288,6 +295,11 @@ UPDATE_PROPS: dict[str, Any] = {
     permission=Permission.ALLOW_DEPLOYMENT_MODIFICATIONS,
 )
 async def _update_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    return update_app(panel, user, args)
+
+
+def update_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """Wspólne dla MCP i `/api/v1`. Wołać z pętli zdarzeń."""
     from ..routes.apps import host_problems, start_deploy
     from ..permissions import has
     from . import deploy
@@ -297,7 +309,7 @@ async def _update_app(panel: Panel, user: dict[str, Any], args: dict[str, Any]) 
     data = spec.model_dump(mode="json")
     src = dict(data["source"])
     changed: list[str] = []
-    for key in ("image", "start_command", "install_command"):
+    for key in ("image", "start_command", "install_command", "compose", "git_branch"):
         if args.get(key) is not None:
             src[key] = args[key] or None
             changed.append(key)

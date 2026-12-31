@@ -15,10 +15,11 @@
   <textarea name="saved_env" hidden>{% for k, v in saved.env.items() %}{{ k }}={{ v }}
 {% endfor %}</textarea>
   {% endif %}
+  {% if git %}<div class="callout"><i class="bi bi-git"></i><div class="small">{{ t("stackgit.file_note", path=git.path) }}</div></div>{% endif %}
   <div class="grid stack-editor">
     <div class="card">
       <div class="card-head"><h3><i class="bi bi-filetype-yml"></i> docker-compose.yml</h3></div>
-      <div class="card-body"><textarea class="textarea tall" id="stack-compose" name="compose" spellcheck="false" required>{{ stack.compose }}</textarea></div>
+      <div class="card-body"><textarea class="textarea tall" id="stack-compose" name="compose" spellcheck="false" {{ "readonly" if git else "required" }}>{{ stack.compose }}</textarea></div>
     </div>
     <div class="stack">
       <div class="card">
@@ -37,6 +38,7 @@
       </div>
     </div>
   </div>
+  {% if not git %}
   <div class="card">
     <div class="card-head"><h3><i class="bi bi-folder2-open"></i> {{ t("stacks.files_title") }}</h3></div>
     <div class="card-body stack">
@@ -44,6 +46,7 @@
       {% else %}{% include "partials/stack_files.html" %}{% endif %}
     </div>
   </div>
+  {% endif %}
   <div class="card">
     <div class="card-body stack">
       {% if not new and ready %}
@@ -54,9 +57,9 @@
       {% endif %}
       <div class="row" style="gap: 12px 22px">
         <label class="check"><input type="checkbox" name="pull" value="1"><span class="sw"></span><span>{{ t("stacks.pull_before") }}</span></label>
-        {% if not new and ready %}<label class="check" title="{{ t('stacks.rollback_hint') }}"><input type="checkbox" name="rollback" value="1" checked><span class="sw"></span><span>{{ t("stacks.rollback") }}</span></label>{% endif %}
+        {% if not new and ready and not git %}<label class="check" title="{{ t('stacks.rollback_hint') }}"><input type="checkbox" name="rollback" value="1" checked><span class="sw"></span><span>{{ t("stacks.rollback") }}</span></label>{% endif %}
       </div>
-      {% if not new and ready %}<div class="hint small muted">{{ t("stacks.rollback_hint") }}</div>{% endif %}
+      {% if not new and ready and not git %}<div class="hint small muted">{{ t("stacks.rollback_hint") }}</div>{% endif %}
       <div class="row" style="justify-content: flex-end">
         <a class="btn ghost" href="/nodes/{{ node.id }}/stacks{{ epq }}">{{ t("common.cancel") }}</a>
         <button class="btn primary"><span class="spin"></span><i class="bi bi-rocket-takeoff"></i> {{ t("stacks.save_deploy") }}</button>

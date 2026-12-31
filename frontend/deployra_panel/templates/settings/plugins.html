@@ -8,43 +8,45 @@
     <button class="btn sm ghost" hx-post="/settings/plugins/rescan" hx-swap="none" title="{{ plugins_dir }}"><i class="bi bi-arrow-clockwise"></i> {{ t("plugins.rescan") }}</button>
   </div>
   {% if plugins %}
-  <div class="table-wrap">
-    <table class="table">
-      <thead><tr><th>{{ t("common.name") }}</th><th>{{ t("plugins.provides") }}</th><th>{{ t("common.state") }}</th><th></th></tr></thead>
-      <tbody>
-      {% for p in plugins %}
-        <tr>
-          <td>
-            <div class="row" style="gap: 8px"><span class="name">{{ p.name }}</span><span class="muted small mono">{{ p.manifest.version if p.manifest else "" }}</span>
-              {% if p.builtin %}<span class="badge">{{ t("plugins.builtin") }}</span>{% endif %}</div>
-            {% if p.description %}<div class="small muted">{{ p.description }}</div>{% endif %}
-            {% if p.manifest and p.manifest.author %}<div class="small muted">{{ p.manifest.author }}</div>{% endif %}
-            {% if p.error %}<div class="small" style="color: var(--err-t)">{{ p.error }}</div>{% endif %}
-          </td>
-          <td class="small">{% for cap in p.capabilities %}<span class="badge {{ 'warn' if cap == 'code' else 'info' }}">{{ t("plugins.cap_" ~ cap) }}</span> {% else %}<span class="muted">—</span>{% endfor %}</td>
-          <td>{% if p.enabled %}<span class="badge ok">{{ t("common.enabled") }}</span>{% else %}<span class="badge">{{ t("proxy.disabled") }}</span>{% endif %}</td>
-          <td class="right nowrap">
-            {% if p.enabled %}
-              <button class="btn sm ghost" hx-post="/settings/plugins/{{ p.id }}/disable" hx-swap="none">{{ t("common.disable") }}</button>
-            {% elif p.manifest %}
-              <button class="btn sm" hx-post="/settings/plugins/{{ p.id }}/enable" hx-swap="none"
-                      {% if 'code' in p.capabilities and not p.builtin %}hx-confirm="{{ t('plugins.enable_code_confirm', name=p.name) }}" data-danger{% endif %}>{{ t("common.enable") }}</button>
-            {% endif %}
-            {% if not p.builtin and has(user, P.ALLOW_RISKY_SETTINGS) %}
-              <button class="btn sm ghost icon" title="{{ t('common.delete') }}" hx-post="/settings/plugins/{{ p.id }}/delete" hx-swap="none" hx-confirm="{{ t('plugins.delete_confirm', name=p.name) }}" data-danger><i class="bi bi-trash"></i></button>
-            {% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+  <div class="card-body list-rows">
+    {% for p in plugins %}
+    <div class="row between" style="gap: 10px 16px; flex-wrap: wrap; padding: 6px 0">
+      <div style="flex: 1 1 260px; min-width: 0">
+        <div class="row" style="gap: 6px 8px; flex-wrap: wrap">
+          {% if p.configurable %}<a class="name" href="/settings/plugins/{{ p.id }}">{{ p.name }}</a>{% else %}<span class="name">{{ p.name }}</span>{% endif %}
+          <span class="muted small mono">{{ p.manifest.version if p.manifest else "" }}</span>
+          {% if p.enabled %}<span class="badge ok">{{ t("common.enabled") }}</span>{% else %}<span class="badge">{{ t("proxy.disabled") }}</span>{% endif %}
+          {% if p.builtin %}<span class="badge">{{ t("plugins.builtin") }}</span>{% endif %}
+        </div>
+        {% if p.description %}<div class="small muted">{{ p.description }}</div>{% endif %}
+        {% if p.error %}<div class="small" style="color: var(--err-t); overflow-wrap: anywhere">{{ p.error }}</div>{% endif %}
+        <div class="small muted">{% if p.manifest and p.manifest.author %}{{ p.manifest.author }}{% if p.capabilities %} · {% endif %}{% endif %}{% for cap in p.capabilities %}{{ t("plugins.cap_" ~ cap) }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
+      </div>
+      <div class="row" style="gap: 6px">
+        {% if p.configurable %}<a class="btn sm ghost icon" href="/settings/plugins/{{ p.id }}" title="{{ t('nav.settings') }}" aria-label="{{ t('nav.settings') }}"><i class="bi bi-sliders"></i></a>{% endif %}
+        {% if p.enabled and not p.builtin and 'code' in p.capabilities and has(user, P.ALLOW_RISKY_SETTINGS) %}
+        <button class="btn sm ghost icon" title="{{ t('plugins.reload') }}" aria-label="{{ t('plugins.reload') }}" hx-post="/settings/plugins/{{ p.id }}/reload" hx-swap="none"><i class="bi bi-arrow-repeat"></i></button>
+        {% endif %}
+        {% if p.enabled %}
+        <button class="btn sm ghost" hx-post="/settings/plugins/{{ p.id }}/disable" hx-swap="none">{{ t("common.disable") }}</button>
+        {% elif p.manifest %}
+        <button class="btn sm" hx-post="/settings/plugins/{{ p.id }}/enable" hx-swap="none"
+                {% if 'code' in p.capabilities and not p.builtin %}hx-confirm="{{ t('plugins.enable_code_confirm', name=p.name) }}" data-danger{% endif %}>{{ t("common.enable") }}</button>
+        {% endif %}
+        {% if not p.builtin and has(user, P.ALLOW_RISKY_SETTINGS) %}
+        <button class="btn sm ghost icon" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}" hx-post="/settings/plugins/{{ p.id }}/delete" hx-swap="none" hx-confirm="{{ t('plugins.delete_confirm', name=p.name) }}" data-danger><i class="bi bi-trash"></i></button>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
   </div>
   {% else %}{{ empty("puzzle", t("plugins.empty_title"), t("plugins.empty_text", path=plugins_dir)) }}{% endif %}
 </div>
 
 {% if has(user, P.ALLOW_RISKY_SETTINGS) %}
 <div class="card">
-  <div class="card-head"><h3><i class="bi bi-upload"></i> {{ t("plugins.upload") }}</h3></div>
+  <div class="card-head"><h3><i class="bi bi-upload"></i> {{ t("plugins.upload") }}</h3><span class="spacer"></span>
+    {% if example %}<a class="btn sm ghost" href="/settings/plugins/example.zip" hx-boost="false" download><i class="bi bi-file-earmark-zip"></i> {{ t("plugins.example") }}</a>{% endif %}</div>
   <form class="card-body stack" hx-post="/settings/plugins/upload" hx-encoding="multipart/form-data" hx-swap="none">
     <div class="callout warn"><i class="bi bi-shield-exclamation"></i><div class="small">{{ t("plugins.upload_warning") }}</div></div>
     <div class="row"><input class="input" type="file" name="file" accept=".zip" required style="flex: 1"><button class="btn"><span class="spin"></span><i class="bi bi-upload"></i> {{ t("plugins.upload_button") }}</button></div>

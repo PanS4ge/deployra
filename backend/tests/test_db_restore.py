@@ -1,7 +1,7 @@
 import gzip
 
 import pytest
-from deployra_backend.services import docker_svc
+from deployra_backend.services import docker_svc, transfer
 
 
 def test_restore_dump_uploads_sql_and_runs_restore_command(ctx):
@@ -47,7 +47,7 @@ def test_restore_dump_refuses_non_database(ctx):
 
 
 def _exec_result(monkeypatch, fake, code, output):
-    monkeypatch.setattr(fake.api, "exec_start", lambda *_, **__: output)
+    monkeypatch.setattr(fake.api, "exec_start", lambda *_, **__: iter([output]))
     monkeypatch.setattr(fake.api, "exec_inspect", lambda *_: {"ExitCode": code})
 
 
@@ -60,7 +60,80 @@ def test_failed_dump_is_an_error_not_a_file(ctx, monkeypatch):
         docker_svc.run_quick_action(fake, cid, "dump_sql")
     _exec_result(monkeypatch, fake, 0, (b"-- dump\n", b"[Warning] Using a password on the command line"))
     code, content, is_dump, _ = docker_svc.run_quick_action(fake, cid, "dump_sql")
-    assert is_dump and code == 0 and gzip.decompress(content) == b"-- dump\n"  # ostrzeżenie nie psuje pliku
+    assert is_dump and code == 0 and gzip.decompress(content.read()) == b"-- dump\n"  # ostrzeżenie nie psuje pliku
+    content.close()
+
+
+def _incompressible(mb):
+    import random
+
+    return [random.Random(n).randbytes(1 << 20) for n in range(mb)]
+
+
+def test_big_dump_goes_through_disk_not_memory(ctx, monkeypatch):
+    """Baza większa niż RAM węzła: w pamięci jest naraz kawałek, a nie cały zrzut."""
+    import tracemalloc
+
+    fake, parts = ctx.docker_for("local"), _incompressible(24)
+    cid = _database(fake)
+    fake.api.start(cid)
+    monkeypatch.setattr(fake.api, "exec_start", lambda *_, **__: ((part, None) for part in parts))
+    tracemalloc.start()
+    try:
+        _, file, _, _ = docker_svc.run_quick_action(fake, cid, "dump_sql", transfer.spool(ctx.config))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    packed = b"".join(docker_svc.pieces(file))
+    assert peak < 4 << 20 and gzip.decompress(packed) == b"".join(parts)
+    assert not list(ctx.config.srv_dir.glob("tmp*"))  # plik tymczasowy zniknął
+
+
+def test_dump_stops_before_the_disk_is_full(ctx, api, monkeypatch):
+    import shutil
+    from types import SimpleNamespace
+
+    fake = ctx.docker_for("local")
+    cid = _database(fake)
+    fake.api.start(cid)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(total=100 << 30, used=100 << 30, free=10 << 20))
+    monkeypatch.setattr(fake.api, "exec_start", lambda *_, **__: iter([(b"x" * 100, None)]))
+    assert api.request("GET", f"/api/containers/{cid}/action/quick/dump_sql").status_code == 507
+    assert _upload(api, f"/api/containers/{cid}/restore", gzip.compress(b"SELECT 1;")).status_code == 507
+
+
+def test_output_of_a_command_keeps_only_its_end(ctx, monkeypatch):
+    fake = ctx.docker_for("local")
+    cid = _database(fake)
+    monkeypatch.setattr(fake.api, "exec_start", lambda *_, **__: (b"%09d\n" % n for n in range(200_000)))
+    result = docker_svc.exec_command(fake, cid, ["true"], 30)
+    assert len(result["output"]) == docker_svc.EXEC_OUTPUT_LIMIT and result["output"].endswith("000199999\n")
+
+
+def _upload(api, path, data):
+    import hashlib
+
+    from deployra_common.hmac_auth import sign
+
+    return api.client.post(path, content=data, headers=sign(api.secret, "POST", path, b"", body_sha256=hashlib.sha256(data).hexdigest()))
+
+
+def test_restore_from_a_file(ctx, api, roomy):
+    """Panel od 6.0.0 wysyła zrzut strumieniem; próba idzie do kontenera obok."""
+    fake = ctx.docker_for("local")
+    cid = _database(fake)
+    dump = gzip.compress(b"CREATE TABLE t();" * 1000)
+    assert _upload(api, "/api/containers/prawdziwa/restore", dump).status_code == 400  # zatrzymana
+    result = _upload(api, "/api/containers/prawdziwa/restore?test=1", dump)
+    assert result.status_code == 200 and result.json()["exit_code"] == 0 and "seconds" in result.json(), result.text
+    fake.api.start(cid)
+    fake.api._files.clear()
+    result = _upload(api, "/api/containers/prawdziwa/restore", dump)
+    assert result.status_code == 200 and result.json()["exit_code"] == 0, result.text
+    assert list(fake.api._files.values()) == [b"CREATE TABLE t();" * 1000]
+    assert _upload(api, "/api/containers/prawdziwa/restore", b"to nie gzip").status_code == 400
+    assert _upload(api, "/api/containers/prawdziwa/restore", dump[:-20]).status_code == 400  # ucięty plik
+    assert not list(ctx.config.srv_dir.glob("tmp*"))
 
 
 @pytest.fixture
@@ -79,7 +152,7 @@ def test_backup_is_restored_next_to_the_real_database(ctx, monkeypatch, roomy):
     cid, boxes = _database(fake), []  # zatrzymana: test jej nie potrzebuje
     real = docker_svc.restore_dump
 
-    def restore(client, box, payload):
+    def restore(client, box, payload, room=None):
         boxes.append(fake.api._find(box))
         return real(client, box, payload)
 
@@ -97,7 +170,7 @@ def test_mongodb_backup_test_counts_collections(ctx, monkeypatch, roomy):
     fake = ctx.docker_for("local")
     cid = fake.api.create_container("mongo:8", command=["mongod", "--replSet", "rs0"], name="mongo", environment={"MONGO_INITDB_ROOT_USERNAME": "u"})["Id"]
     boxes, real = [], docker_svc.restore_dump
-    monkeypatch.setattr(docker_svc, "restore_dump", lambda client, box, payload: (boxes.append(dict(fake.api._find(box))), real(client, box, payload))[1])
+    monkeypatch.setattr(docker_svc, "restore_dump", lambda client, box, payload, room=None: (boxes.append(dict(fake.api._find(box))), real(client, box, payload))[1])
     monkeypatch.setattr(fake.api, "_exec_start_plain", lambda exec_id: b"3\n")
     assert docker_svc.restore_test(fake, cid, gzip.compress(b"archiwum"))["tables"] == 3
     assert boxes[0]["image"] == "mongo:8" and "--replSet" not in str(boxes[0].get("command")), boxes[0]

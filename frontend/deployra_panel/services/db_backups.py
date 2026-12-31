@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import re
+import tempfile
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -42,6 +46,7 @@ DUMP_NAME = re.compile(r"^s(\d+)_(\d{8}-\d{6})\.(sql|archive)\.gz$")
 RUNNING: dict[int, asyncio.Task] = {}  # harmonogram → trwający zrzut (jeden naraz na harmonogram)
 CHECKING: dict[int, asyncio.Task] = {}  # harmonogram → trwający test kopii
 CHECK_SINCE = (5, 2, 0)  # węzeł umie próbnie przywrócić kopię
+FILE_SINCE = (6, 0, 0)  # węzeł przyjmuje zrzut strumieniem na dysk
 CHECK_EVERY, CHECK_AGAIN = 7 * 86400 - 3600, 20 * 3600  # po udanym teście co tydzień, po nieudanym przy następnej kopii
 LAST_FIRED: dict[int, int] = {}  # harmonogram → minuta (epoka // 60), w której już ruszył
 
@@ -259,6 +264,38 @@ async def _profile(client: Any, name: str) -> dict[str, Any]:
     return await client.get(f"/api/containers/{name}/profile")
 
 
+@contextmanager
+def _file(panel: Any) -> Iterator[Path]:
+    """Miejsce na zrzut w drodze między węzłem a magazynem: baza bywa większa niż pamięć panelu."""
+    folder = panel.config.data_dir / "uploads"
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        yield Path(tmp) / "dump.gz"
+
+
+async def store_dump(panel: Any, client: Any, path: str, key: Callable[[Any], str], driver: Any) -> tuple[str, int]:
+    """Zrzut bazy z węzła do magazynu kopii; `key` dostaje nagłówki odpowiedzi. Zwraca (klucz w magazynie, rozmiar)."""
+    with _file(panel) as file:
+        name = key(await client.download(path, str(file), timeout=1800))
+        size = file.stat().st_size
+        await asyncio.to_thread(driver.put, name, file)
+    return name, size
+
+
+async def _send_dump(panel: Any, node: dict, container: str, key: str, test: bool, timeout: int) -> dict[str, Any]:
+    """Zapisana kopia z magazynu na węzeł, który ją wczytuje (`test`: na próbę, do bazy obok)."""
+    from .deploy import node_since
+
+    client, driver = panel.node_client(node), backup_storage.get_driver(panel)
+    with _file(panel) as file:
+        await asyncio.to_thread(driver.fetch, key, file)
+        if node_since(node, FILE_SINCE):
+            return await client.upload_file(f"/api/containers/{container}/restore?ep=local&test={int(test)}", str(file), timeout=timeout) or {}
+        res = await client.request("POST", f"/api/containers/{container}/action/{'restore-test' if test else 'restore'}?ep=local",
+                                   content=await asyncio.to_thread(file.read_bytes), headers={"Content-Type": "application/gzip"}, timeout=timeout)  # fmt: skip
+        return res.json() if res.content else {}
+
+
 async def run(panel: Any, sid: int) -> bool:
     """Wykonuje zrzut harmonogramu i zapisuje wynik; błąd trafia do powiadomień i alertów (nie przerywa harmonogramu)."""
     name = str(sid)
@@ -276,17 +313,15 @@ async def run(panel: Any, sid: int) -> bool:
         if profile.get("category") != "database":
             raise ValueError(t("backup.db_err_not_database"))
         action = "dump_archive" if profile.get("kind") == "mongodb" else "dump_sql"
-        res = await client.request("GET", f"/api/containers/{name}/action/quick/{action}?ep=local", timeout=600)
-        content = res.content
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        file_name = dump_file_name(sid, stamp, action)
+        file_name = dump_file_name(sid, datetime.now().strftime("%Y%m%d-%H%M%S"), action)
         driver = backup_storage.get_driver(panel)
-        await asyncio.to_thread(driver.put, f"{sched['folder']}/{file_name}", content)
+        _, size = await store_dump(panel, client, f"/api/containers/{name}/action/quick/{action}?ep=local", lambda _: f"{sched['folder']}/{file_name}", driver)
         try:  # zapisany zrzut liczy się jako udany, nawet gdy sprzątanie starych się nie powiedzie
             await asyncio.to_thread(apply_retention, driver, sched["folder"], sid, sched["retention"])
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"Kopia bazy {name}: retencja nieudana: {error_text(exc)}")
-        _record(panel, sid, last_run=time.time(), last_status="ok", last_message="", last_filename=file_name, last_size=len(content))
+        _record(panel, sid, last_run=time.time(), last_status="ok", last_message="", last_filename=file_name, last_size=size)
+        panel.plugins.emit("backup.done", kind="database", name=name, file=file_name, size=size)
         if sched.get("verify") and time.time() - (sched.get("test_at") or 0) > (CHECK_EVERY if sched.get("test_status") == "ok" else CHECK_AGAIN):
             start_check(panel, sid)
         return True
@@ -331,16 +366,7 @@ async def restore(panel: Any, sid: int, name: str) -> str:
 
     if (node.get("info") or {}).get("version") and not node_since(node, CHECK_SINCE):  # starszy węzeł odrzuca przywracanie jako nieznaną akcję
         raise ValueError(t("guest.old_node", version=".".join(map(str, CHECK_SINCE))))
-    data = await asyncio.to_thread(backup_storage.get_driver(panel).get, f"{sched['folder']}/{name}")
-    client = panel.node_client(node)
-    res = await client.request(
-        "POST",
-        f"/api/containers/{sched['container']}/action/restore?ep=local",
-        content=data,
-        headers={"Content-Type": "application/gzip"},
-        timeout=900,
-    )
-    body = res.json() if res.content else {}
+    body = await _send_dump(panel, node, sched["container"], f"{sched['folder']}/{name}", test=False, timeout=1800)
     if body.get("exit_code", 0) != 0:
         raise ValueError(t("backup.db_restore_failed", code=body.get("exit_code"), output=(body.get("output") or "")[-300:]))
     return sched["container"]
@@ -369,10 +395,7 @@ async def check(panel: Any, sid: int, name: str | None = None) -> str:
             name = dumps[0]["name"]
         elif not valid_dump_name(sid, name):
             raise ValueError(t("backup.db_err_file"))
-        data = await asyncio.to_thread(driver.get, f"{sched['folder']}/{name}")
-        res = await panel.node_client(node).request("POST", f"/api/containers/{title}/action/restore-test?ep=local", content=data,
-                                                    headers={"Content-Type": "application/gzip"}, timeout=1800)  # fmt: skip
-        body = res.json()
+        body = await _send_dump(panel, node, title, f"{sched['folder']}/{name}", test=True, timeout=1800)
         if body.get("skipped"):
             status, message = "skipped", body.get("output") or ""
         elif body.get("exit_code"):

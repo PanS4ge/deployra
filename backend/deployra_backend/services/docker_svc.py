@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
+import io
+import shutil
+import sys
+import tarfile
+import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
-from typing import Any
+import zlib
+from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
+from typing import Any, BinaryIO
 
 from deployra_common import container_profiles
 from deployra_common.i18n import tr
@@ -19,6 +27,8 @@ from . import limits
 SYSTEM_LABEL = "deployra.system"
 APP_LABEL = "deployra.app"
 PROTECTED_NETWORKS = {"bridge", "host", "none"}
+CHUNK = 256 * 1024  # pliki i zrzuty idą po kawałku: baza bywa większa niż cały RAM węzła
+DUMP_LEVEL = 5  # poziom 9 zajmuje procesor dużo dłużej, a plik jest prawie taki sam
 CONTAINER_ACTIONS = {"start", "stop", "restart", "kill", "pause", "unpause"}
 
 
@@ -231,7 +241,14 @@ def pull_image(client: Any, job: Job, image: str, auth_config: dict | None = Non
 
     repo, tag = parse_repository_tag(image)
     tag = tag or "latest"
-    job.log(tr("node.pulling", image=f"{repo}:{tag}"))
+    full = f"{repo}@{tag}" if tag.startswith("sha256:") else f"{repo}:{tag}"  # powrót do wersji wskazuje obraz po sumie kontrolnej
+    if "@" in full:  # suma kontrolna zawsze wskazuje to samo, więc obrazu, który już tu jest, nie trzeba pobierać
+        try:
+            client.api.inspect_image(full)
+            return full
+        except Exception:  # noqa: BLE001 — nie ma go na serwerze
+            pass
+    job.log(tr("node.pulling", image=full))
     last: dict[str, str] = {}
     try:
         events = client.api.pull(repo, tag=tag, stream=True, decode=True, auth_config=auth_config)
@@ -249,7 +266,7 @@ def pull_image(client: Any, job: Job, image: str, auth_config: dict | None = Non
         elif last.get(layer) != status and status not in ("Downloading", "Extracting", "Waiting"):
             job.log(f"{layer}: {status}")
         last[layer] = status
-    return f"{repo}:{tag}"
+    return full
 
 
 def remove_image(client: Any, image_id: str, force: bool = False) -> None:
@@ -441,10 +458,16 @@ def get_container_profile(client: Any, cid: str) -> dict:
     }
 
 
-def run_quick_action(client: Any, cid: str, action_id: str) -> tuple[int, str | bytes, bool, str]:
-    """Wykonywanie szybkiej akcji w kontenerze. Zwraca (kod_wyjścia, wynik, czy_plik, nazwa_pliku)."""
-    import gzip
+def pieces(file: Any) -> Iterator[bytes]:
+    """Zawartość pliku po kawałku; na końcu (także przerwanym) plik jest zamykany, a tymczasowy znika."""
+    with file:
+        while part := file.read(CHUNK):
+            yield part
 
+
+def run_quick_action(client: Any, cid: str, action_id: str, spool: Callable[[], Any] = tempfile.TemporaryFile) -> tuple[int, str | BinaryIO, bool, str]:
+    """Szybka akcja w kontenerze: (kod wyjścia, wynik, czy to plik, nazwa pliku). Zrzut bazy trafia od razu spakowany
+    do pliku od `spool` i wraca przewinięty na początek."""
     info = client.api.inspect_container(cid)
     cfg = info.get("Config") or {}
     img = cfg.get("Image") or ""
@@ -462,22 +485,28 @@ def run_quick_action(client: Any, cid: str, action_id: str) -> tuple[int, str | 
             pass
     profile = container_profiles.detect_profile(img, env, ports)
     cmd, is_dump, filename = container_profiles.build_action_command(profile, action_id, env)
+    if not is_dump:
+        code, output = _exec(client, cid, cmd, EXEC_OUTPUT_LIMIT * 16)
+        return code, output, False, ""
 
-    exec_res = client.api.exec_create(cid, cmd)
-    exec_id = exec_res["Id"]
-    output = client.api.exec_start(exec_id, demux=True) if is_dump else client.api.exec_start(exec_id)
-    exit_code = (client.api.exec_inspect(exec_id) or {}).get("ExitCode", 0)
-
-    if is_dump:  # ostrzeżenia narzędzia nie mogą trafić do pliku, a komunikat błędu nie może udawać kopii
-        raw_bytes, warnings = output if isinstance(output, tuple) else (output, b"")
-        if exit_code or not raw_bytes:
-            detail = (warnings or raw_bytes or b"").decode("utf-8", errors="replace").strip()[-500:]
-            raise ValueError(tr("node.db.dump_failed", code=exit_code, output=detail or "—"))
-        compressed = gzip.compress(raw_bytes)
-        return exit_code, compressed, True, filename
-
-    out_str = output.decode("utf-8", errors="replace") if isinstance(output, bytes) else str(output)
-    return exit_code, out_str, False, ""
+    exec_id = client.api.exec_create(cid, cmd)["Id"]
+    file, size, warnings, last = spool(), 0, b"", b""
+    try:
+        with gzip.GzipFile(filename="", fileobj=file, mode="wb", compresslevel=DUMP_LEVEL) as packed:
+            for data, warning in client.api.exec_start(exec_id, stream=True, demux=True):
+                if data:
+                    size, last = size + packed.write(data), data
+                if warning:  # ostrzeżenia narzędzia nie mogą trafić do pliku
+                    warnings = (warnings + warning)[-4000:]
+        code = (client.api.exec_inspect(exec_id) or {}).get("ExitCode", 0)
+        if code or not size:  # komunikat błędu nie może udawać kopii
+            detail = (warnings or last).decode("utf-8", errors="replace").strip()[-500:]
+            raise ValueError(tr("node.db.dump_failed", code=code, output=detail or "—"))
+        file.seek(0)
+    except BaseException:
+        file.close()
+        raise
+    return 0, file, True, filename
 
 
 # --- Zadania cykliczne: jednorazowe polecenie w działającym kontenerze -------------------------
@@ -491,7 +520,7 @@ TIMEOUT_CODES = (124, 137, 143)  # kody `timeout` i SIGKILL/SIGTERM po przekrocz
 def exec_command(client: Any, cid: str, cmd: list[str], timeout: int) -> dict:
     """Polecenie bez TTY: kod wyjścia, ogon wyniku (do 64 KB) i czas trwania; `timed_out` gdy minął limit."""
     started = time.monotonic()
-    code, output = _exec(client, cid, ["sh", "-c", EXEC_WITH_TIMEOUT, "--", str(timeout), *cmd])
+    code, output = _exec(client, cid, ["sh", "-c", EXEC_WITH_TIMEOUT, "--", str(timeout), *cmd], EXEC_OUTPUT_LIMIT * 4)
     elapsed = time.monotonic() - started
     return {
         "exit_code": code,
@@ -501,13 +530,40 @@ def exec_command(client: Any, cid: str, cmd: list[str], timeout: int) -> dict:
     }
 
 
-def restore_dump(client: Any, cid: str, payload: bytes) -> dict:
+class _OneFileTar:
+    """Archiwum tar z jednym plikiem, składane w trakcie wysyłania do Dockera, więc nie zajmuje pamięci ani dysku."""
+
+    def __init__(self, info: Any, source: Any) -> None:
+        head = info.tobuf()
+        tail = bytes(-info.size % 512 + 1024)
+        self._parts, self._size = [io.BytesIO(head), source, io.BytesIO(tail)], len(head) + info.size + len(tail)
+
+    def __len__(self) -> int:  # `requests` bierze stąd Content-Length
+        return self._size
+
+    def __iter__(self) -> Iterator[bytes]:
+        return iter(lambda: self.read(CHUNK), b"")
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0:
+            return b"".join(self)
+        while self._parts:
+            if part := self._parts[0].read(size):
+                return part
+            self._parts.pop(0)
+        return b""
+
+
+def _unpacked(payload: bytes | Path) -> gzip.GzipFile:
+    return gzip.open(payload if isinstance(payload, Path) else io.BytesIO(payload), "rb")
+
+
+def restore_dump(client: Any, cid: str, payload: bytes | Path, room: Callable[[int], None] | None = None) -> dict:
     """Przywraca zrzut bazy (gzip, tak jak zwraca `dump_sql` / `dump_archive`) do działającego kontenera.
 
-    Zrzut trafia do /tmp w kontenerze przez put_archive; polecenie z profilu czyta go i usuwa plik.
+    Zrzut trafia do /tmp w kontenerze przez put_archive; polecenie z profilu czyta go i usuwa plik. `room` sprawdza,
+    czy na dysku zmieści się rozpakowany zrzut.
     """
-    import gzip
-
     info = client.api.inspect_container(cid)
     if not (info.get("State") or {}).get("Running"):
         raise ValueError("Przywracanie wymaga działającego kontenera bazy danych")
@@ -520,19 +576,20 @@ def restore_dump(client: Any, cid: str, payload: bytes) -> dict:
         except (ValueError, IndexError):
             pass
     profile = container_profiles.detect_profile(cfg.get("Image") or "", env, ports)
-    try:
-        raw = gzip.decompress(payload)
-    except OSError as exc:
-        raise ValueError(f"Plik kopii nie jest poprawnym archiwum gzip: {exc}") from exc
-
     remote = f"/tmp/deployra-restore-{uuid.uuid4().hex}"
-    write_container_file(client, cid, remote, raw)
+    command = container_profiles.build_restore_command(profile, env, remote)
+    entry = tarfile.TarInfo(remote.rpartition("/")[2])
     try:
-        command = container_profiles.build_restore_command(profile, env, remote)
-    except ValueError:
-        _exec(client, cid, ["rm", "-f", remote])
-        raise
-    code, output = _exec(client, cid, command)
+        with _unpacked(payload) as raw:  # tar musi znać rozmiar z góry; przy okazji wychodzi uszkodzony plik
+            entry.size = sum(map(len, iter(lambda: raw.read(CHUNK), b"")))
+    except (OSError, EOFError, zlib.error) as exc:
+        raise ValueError(f"Plik kopii nie jest poprawnym archiwum gzip: {exc}") from exc
+    if room:
+        room(entry.size)
+    entry.mtime, entry.mode, (entry.uid, entry.gid) = int(time.time()), 0o644, _default_owner(info)
+    with _unpacked(payload) as raw:
+        client.api.put_archive(cid, "/tmp", _OneFileTar(entry, raw))
+    code, output = _exec(client, cid, command, EXEC_OUTPUT_LIMIT)
     return {"exit_code": code, "output": output[-2000:]}
 
 
@@ -556,7 +613,7 @@ def _free_memory(client: Any) -> int:
     return free // 1024**2
 
 
-def restore_test(client: Any, cid: str, payload: bytes) -> dict:
+def restore_test(client: Any, cid: str, payload: bytes | Path, room: Callable[[int], None] | None = None) -> dict:
     """Sprawdza kopię bazy: stawia obok świeży kontener z tego samego obrazu (bez sieci i bez wolumenów), wczytuje do niego
     zrzut i liczy tabele. Prawdziwa baza nie jest ruszana, może być nawet zatrzymana."""
     info = client.api.inspect_container(cid)
@@ -582,7 +639,7 @@ def restore_test(client: Any, cid: str, payload: bytes) -> dict:
                              network="none", restart="no", memory_mb=memory, labels={SYSTEM_LABEL: "dbtest"})  # fmt: skip
         box = run_container(client, spec)
         _wait_ready(client, box, profile.kind)
-        result = restore_dump(client, box, payload)
+        result = restore_dump(client, box, payload, room)
         tables = None
         if not result["exit_code"] and (command := container_profiles.count_command(profile.kind, env)):
             code, output = _exec(client, box, command)
@@ -691,9 +748,18 @@ def _local_dir(mount: dict, path: str, srv_dir: Any) -> Any:
     return target
 
 
-def _exec(client: Any, cid: str, cmd: list[str]) -> tuple[int, str]:
+def _exec(client: Any, cid: str, cmd: list[str], keep: int | None = None) -> tuple[int, str]:
+    """Polecenie w kontenerze: kod i wynik. `keep` zostawia z wyniku tylko końcówkę (tyle bajtów), resztę pomija od razu."""
     exec_id = client.api.exec_create(cid, cmd)["Id"]
-    output = client.api.exec_start(exec_id)
+    if keep is None:
+        output = client.api.exec_start(exec_id)
+    else:
+        tail = bytearray()
+        for part in client.api.exec_start(exec_id, stream=True):
+            tail += part
+            if len(tail) > 2 * keep:
+                del tail[:-keep]
+        output = bytes(tail[-keep:])
     code = (client.api.exec_inspect(exec_id) or {}).get("ExitCode", 0) or 0
     return int(code), output.decode("utf-8", errors="replace") if isinstance(output, bytes) else str(output)
 
@@ -803,7 +869,6 @@ def _list_archive(client: Any, cid: str, target: str, limit: tuple[int, float], 
     """Katalog odczytany z archiwum Dockera: (wpisy, czy lista jest pełna). Archiwum zawiera też całą zawartość plików,
     więc duży folder przerywamy po limicie."""
     import posixpath
-    import tarfile
 
     strm, _ = _archive(client, cid, target)
     found: dict[str, dict] = {}
@@ -974,21 +1039,13 @@ def _archive(client: Any, cid: str, path: str) -> tuple[Any, dict]:
         raise FileNotFoundError(tr("node.files.cant_read", path=path, error=exc)) from exc
 
 
-def _first_member(strm: Any) -> tuple[Any, bytes | None]:
-    """Pierwszy plik z archiwum Dockera (strumień kawałków)."""
-    import io
-    import tarfile
-
-    buffer = io.BytesIO()
-    for chunk in strm:
-        buffer.write(chunk)
-    buffer.seek(0)
-    tar = tarfile.open(fileobj=buffer, mode="r")
+def _open_archive(strm: Any) -> tuple[Any, Any]:
+    """Archiwum Dockera czytane po kolei, prosto z połączenia, i jego pierwszy wpis."""
+    tar = tarfile.open(fileobj=_Limited(strm, sys.maxsize, float("inf")), mode="r|", bufsize=CHUNK)
     member = tar.next()
     if member is None:
         raise FileNotFoundError(tr("node.files.empty_archive"))
-    data = tar.extractfile(member).read() if member.isfile() else None
-    return member, data
+    return tar, member
 
 
 def read_container_file(client: Any, cid: str, path: str, max_bytes: int = 2 * 1024 * 1024) -> dict:
@@ -999,10 +1056,10 @@ def read_container_file(client: Any, cid: str, path: str, max_bytes: int = 2 * 1
     strm, stat = _archive(client, cid, clean_path)
     if stat.get("size", 0) > 64 * 1024 * 1024:
         raise ValueError(tr("node.files.too_big"))
-    member, raw = _first_member(strm)
+    tar, member = _open_archive(strm)
     if member.isdir():
         raise IsADirectoryError(tr("node.files.is_dir", path=clean_path))
-    raw = raw or b""
+    raw = tar.extractfile(member).read(max_bytes + 1) if member.isfile() else b""
     truncated = len(raw) > max_bytes
     raw = raw[:max_bytes]
     is_binary = b"\x00" in raw[:4096]
@@ -1012,37 +1069,37 @@ def read_container_file(client: Any, cid: str, path: str, max_bytes: int = 2 * 1
     }  # fmt: skip
 
 
-def get_container_file_bytes(client: Any, cid: str, path: str) -> tuple[str, bytes]:
-    """Surowe bajty pliku do pobrania; folder → archiwum ZIP z całą zawartością."""
-    import io
+def download_container_file(client: Any, cid: str, path: str, spool: Callable[[], Any] = tempfile.TemporaryFile) -> tuple[str, Iterator[bytes], int]:
+    """Plik do pobrania: (nazwa, kawałki, rozmiar). Plik idzie prosto z Dockera, a folder jako ZIP przez plik od `spool`."""
     import posixpath
-    import tarfile
     import zipfile
 
     clean_path = _clean(path)
     strm, stat = _archive(client, cid, clean_path)
     name = stat.get("name") or posixpath.basename(clean_path) or "root"
-    buffer = io.BytesIO()
-    for chunk in strm:
-        buffer.write(chunk)
-    buffer.seek(0)
-    tar = tarfile.open(fileobj=buffer, mode="r")
-    first = tar.next()
-    if first is None:
-        raise FileNotFoundError(tr("node.files.empty_archive"))
+    tar, first = _open_archive(strm)
+    if first.isfile():
+        return name, pieces(tar.extractfile(first)), first.size
     if not first.isdir():
-        data = tar.extractfile(first).read() if first.isfile() else None
-        if data is None:
-            raise FileNotFoundError(tr("node.files.not_file", path=clean_path))
-        return name, data
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-        for member in tar:  # TarFile zwraca też wpis wczytany przez next()
-            if member.isdir():
-                zf.writestr(member.name.rstrip("/") + "/", b"")
-            elif member.isfile():
-                zf.writestr(member.name, tar.extractfile(member).read())  # dowiązania i urządzenia pomijamy
-    return f"{name}.zip", out.getvalue()
+        raise FileNotFoundError(tr("node.files.not_file", path=clean_path))
+    out = spool()
+    try:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=DUMP_LEVEL) as zf:
+            for member in tar:  # TarFile zwraca też wpis wczytany przez next()
+                if member.isdir():
+                    zf.writestr(member.name.rstrip("/") + "/", b"")
+                elif member.isfile():  # dowiązania i urządzenia pomijamy
+                    entry = zipfile.ZipInfo(member.name, max(time.localtime(member.mtime)[:6], (1980, 1, 1, 0, 0, 0)))
+                    entry.compress_type, entry.file_size = zipfile.ZIP_DEFLATED, member.size
+                    entry.external_attr = (member.mode & 0o777 or 0o644) << 16
+                    with zf.open(entry, "w") as target:
+                        shutil.copyfileobj(tar.extractfile(member), target, CHUNK)
+        size = out.tell()
+        out.seek(0)
+    except BaseException:
+        out.close()
+        raise
+    return f"{name}.zip", pieces(out), size
 
 
 def _rel_parts(rel: str) -> list[str]:
@@ -1060,8 +1117,6 @@ def upload_container_tar(client: Any, cid: str, directory: str, archive_path: st
     jak użytkownik kontenera. put_archive dostaje plik, więc docker-py wysyła go strumieniem — duży folder pluginów
     nie przekracza limitu pamięci węzła.
     """
-    import tarfile
-    import tempfile
     target = _clean(directory)
     uid, gid = _default_owner(client.api.inspect_container(cid))
     now = int(time.time())
@@ -1087,8 +1142,6 @@ def upload_container_tar(client: Any, cid: str, directory: str, archive_path: st
 
 def upload_container_tree(client: Any, cid: str, directory: str, files: list[tuple[str, bytes]]) -> list[dict]:
     """Wiele plików (także z podfolderami) jednym archiwum — put_archive sam tworzy brakujące foldery."""
-    import io
-    import tarfile
     target = _clean(directory)
     uid, gid = _default_owner(client.api.inspect_container(cid))
     now = int(time.time())
@@ -1114,13 +1167,11 @@ def upload_container_tree(client: Any, cid: str, directory: str, files: list[tup
 def _owner(client: Any, cid: str, path: str) -> tuple[int, int, int] | None:
     """(uid, gid, tryb) istniejącego pliku — zapis nie zmienia właściciela ani uprawnień."""
     try:
-        strm, stat = client.api.get_archive(cid, path)
+        strm, _ = client.api.get_archive(cid, path)
     except Exception:  # noqa: BLE001 — nowy plik
         return None
-    if stat.get("size", 0) > 64 * 1024 * 1024:
-        return None
     try:
-        member, _ = _first_member(strm)
+        _, member = _open_archive(strm)  # sam nagłówek, bez czytania pliku
     except Exception:  # noqa: BLE001
         return None
     return (member.uid, member.gid, member.mode) if member.isfile() else None
@@ -1136,9 +1187,7 @@ def _default_owner(info: dict) -> tuple[int, int]:
 
 def write_container_file(client: Any, cid: str, path: str, content: str | bytes) -> dict:
     """Zapis pliku przez put_archive (także w zatrzymanym kontenerze); zachowuje właściciela i tryb."""
-    import io
     import posixpath
-    import tarfile
     clean_path = _clean(path)
     if clean_path == "/":
         raise ValueError(tr("node.files.bad_path"))
@@ -1216,9 +1265,7 @@ def rename_container_path(client: Any, cid: str, path: str, name: str) -> dict:
 
 def _mkdir_archive(client: Any, cid: str, path: str) -> None:
     """Nowy folder przez put_archive. Istniejących nie dotyka, żeby nie zmienić im właściciela i uprawnień."""
-    import io
     import posixpath
-    import tarfile
     base, missing = path, []
     while base != "/" and _stat(client, cid, base) is None:
         base, name = posixpath.split(base)

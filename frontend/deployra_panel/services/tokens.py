@@ -1,7 +1,7 @@
 """Tokeny dla programów, dwa osobne rodzaje:
 
 - `dpl_mcp_…`: serwer MCP dla agentów AI, uprawnienia jak konto,
-- `dpl_api_…`: API `/api/v1` dla skryptów i GitHub Actions, tylko zaznaczone rzeczy (`SCOPES`) i tylko wybrane aplikacje.
+- `dpl_api_…`: API `/api/v1` dla skryptów i GitHub Actions, tylko zaznaczone rzeczy (`SCOPES`) i tylko wybrane aplikacje albo projekt.
 
 Token jednego rodzaju nie działa w drugim. Żaden nie da więcej, niż ma teraz jego właściciel.
 """
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 TOKEN_PREFIX = "dpl_mcp_"
 API_PREFIX = "dpl_api_"
-SCOPES = ("read", "deploy", "power", "logs")
+SCOPES = ("read", "deploy", "power", "logs", "metrics", "manage", "env", "backup", "proxy", "delete")
 
 
 def hash_token(raw: str) -> str:
@@ -26,9 +26,11 @@ def hash_token(raw: str) -> str:
 
 
 def create_token(panel: Panel, name: str, user_id: int, permissions: str = "", days: int | None = None,
-                 scopes: list[str] | None = None, app_ids: list[int] | None = None) -> tuple[str, dict[str, Any]]:
+                 scopes: list[str] | None = None, app_ids: list[int] | None = None,
+                 project_id: int | None = None) -> tuple[str, dict[str, Any]]:
     """Tworzy nowy token API i zapisuje jego hash w bazie. Zwraca surowy token (jednorazowo widoczny) i wiersz bazy.
-    `days` = ważność (None/0 = bez wygasania). `scopes` = token API; `app_ids` = tylko te aplikacje (None = wszystkie)."""
+    `days` = ważność (None/0 = bez wygasania). `scopes` = token API; `app_ids` = tylko te aplikacje (None = wszystkie),
+    `project_id` = to, co akurat należy do projektu, także rzeczy dodane do niego później."""
     raw = f"{API_PREFIX if scopes is not None else TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     thash = hash_token(raw)
     prefix = f"{raw[:14]}..."
@@ -46,6 +48,7 @@ def create_token(panel: Panel, name: str, user_id: int, permissions: str = "", d
         expires_at=time.time() + days * 86400 if days else None,
         scopes=",".join(s for s in SCOPES if s in scopes) if scopes is not None else None,
         app_ids=app_ids,
+        project_id=project_id,
     )
     row = panel.db.get("api_tokens", row_id)
     return raw, row
@@ -78,6 +81,11 @@ def verify_token(panel: Panel, raw: str, prefix: str = TOKEN_PREFIX) -> dict[str
     auth_user["token_name"] = row["name"]
     auth_user["scopes"] = set(filter(None, (row.get("scopes") or "").split(",")))
     auth_user["app_ids"] = row.get("app_ids")  # None = wszystkie; lista = tylko te
+    auth_user["project_id"] = row.get("project_id")
+    if row.get("project_id"):  # po usunięciu projektu token nie widzi już niczego
+        from . import projects
+
+        auth_user["app_ids"] = projects.app_ids(panel, row["project_id"])
     return auth_user
 
 

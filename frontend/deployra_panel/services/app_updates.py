@@ -279,7 +279,9 @@ def _summary(items: list[dict]) -> dict[str, Any]:
 
 
 async def check(panel: Any, job: Any = None, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
-    """Sprawdza wszystkie aplikacje; zapisuje dostępne aktualizacje, wysyła powiadomienia i (tryb auto) aktualizuje."""
+    """Sprawdza wszystkie aplikacje i stacki; zapisuje dostępne aktualizacje, wysyła powiadomienia i (tryb auto) aktualizuje."""
+    from . import stack_updates
+
     log = job.log if job else (lambda _line: None)
     if running(panel):
         raise LookupError(t("appupd.already_running"))
@@ -291,6 +293,8 @@ async def check(panel: Any, job: Any = None, transport: httpx.AsyncBaseTransport
         nodes = [n for n in panel.db.all("nodes") if n["status"] == "paired" and n.get("secret")]
         answers = await asyncio.gather(*(_digests(panel, node) for node in nodes))
         per_app: dict[int, list[dict]] = {}
+        per_stack: dict[stack_updates.Key, list[dict]] = {}
+        stacks_checked: set[tuple[int, str]] = set()
         checked: set[int] = set()
         for node, (data, error) in zip(nodes, answers):
             result["nodes"][str(node["id"])] = {"name": node["name"], "error": error}
@@ -300,8 +304,11 @@ async def check(panel: Any, job: Any = None, transport: httpx.AsyncBaseTransport
             found = _app_images(panel, node, data)
             checked |= {a["id"] for a in panel.db.fetchall("SELECT id FROM apps WHERE node_id = ?", [node["id"]])}
             per_app.update(found)
+            stacks, seen = await stack_updates.collect(panel, node, data)
+            per_stack.update(stacks)
+            stacks_checked |= seen
             log(t("appupd.log_node", node=node["name"], apps=len(found)))
-        refs = {c["image"]: parse_ref(c["image"]) for items in per_app.values() for c in items}
+        refs = {c["image"]: parse_ref(c["image"]) for items in [*per_app.values(), *per_stack.values()] for c in items}
         result["images"] = len(refs)
         log(t("appupd.log_registry", count=len(refs)))
         headers = {"User-Agent": f"Deployra/{__version__}"}
@@ -312,22 +319,15 @@ async def check(panel: Any, job: Any = None, transport: httpx.AsyncBaseTransport
         failed = [f"{image}: {r['error']}" for image, r in remote_of.items() if r["error"]]
         for line in failed[:20]:
             log("⚠ " + line)
-        updates: dict[int, list[dict]] = {}
-        for app_id, containers in per_app.items():
-            items = []
-            for c in containers:
-                info = remote_of.get(c["image"]) or {}
-                build = bool(info.get("digest")) and info["digest"] not in c["digests"]
-                if build or info.get("versions"):
-                    items.append({"container": c["name"], "image": c["image"], "base": c.get("base", False), "build": build,
-                                  "remote": info.get("digest") if build else None, "versions": info.get("versions")})  # fmt: skip
-            if items:
-                updates[app_id] = items
+        updates = {app_id: items for app_id, containers in per_app.items() if (items := _newer_images(containers, remote_of))}
+        stack_items = {key: items for key, containers in per_stack.items() if (items := _newer_images(containers, remote_of))}
         result["updates"] = len(updates)
+        result["stacks"] = len(stack_items)
         result["apps"] = sorted(per_app)  # aplikacje, których obrazy naprawdę sprawdziliśmy („aktualna” tylko dla nich)
         events = store(panel, updates, checked)
         log(t("appupd.log_done", count=len(updates)))
         await notify(panel, events)
+        await stack_updates.notify(panel, stack_updates.store(panel, stack_items, stacks_checked))
     except (httpx.HTTPError, ValueError) as exc:
         result["error"] = str(exc)[:300] or type(exc).__name__
         log(result["error"])
@@ -338,7 +338,19 @@ async def check(panel: Any, job: Any = None, transport: httpx.AsyncBaseTransport
         _drop_badges(panel)
     if not result["error"]:
         await auto_update(panel, config, job)
+        await stack_updates.auto_update(panel, job)
     return result
+
+
+def _newer_images(containers: list[dict], remote_of: dict[str, dict]) -> list[dict]:
+    items = []
+    for c in containers:
+        info = remote_of.get(c["image"]) or {}
+        build = bool(info.get("digest")) and info["digest"] not in c["digests"]
+        if build or info.get("versions"):
+            items.append({"container": c["name"], "image": c["image"], "base": c.get("base", False), "build": build,
+                          "remote": info.get("digest") if build else None, "versions": info.get("versions")})  # fmt: skip
+    return items
 
 
 def store(panel: Any, updates: dict[int, list[dict]], checked: set[int]) -> list[tuple[dict, list[dict]]]:
@@ -467,6 +479,13 @@ def plan(panel: Any, app: dict, items: list[dict], config: dict, auto: bool) -> 
     return changes if changes or build else None
 
 
+def retag(compose: str, changes: dict[str, str]) -> str:
+    """Nowe tagi w pliku compose, tylko w dokładnych wystąpieniach obrazu."""
+    for old, new in changes.items():
+        compose = re.sub(rf"(image:\s*[\"']?){re.escape(old)}([\"']?\s*(?:#.*)?$)", rf"\g<1>{new}\g<2>", compose, flags=re.MULTILINE)
+    return compose
+
+
 def apply_versions(panel: Any, app: dict, changes: dict[str, str]) -> None:
     """Nowy tag w zapisanej specyfikacji: obraz aplikacji albo dokładne wystąpienia w compose."""
     from . import deploy
@@ -477,9 +496,7 @@ def apply_versions(panel: Any, app: dict, changes: dict[str, str]) -> None:
     if spec.source.kind == "image" and spec.source.image in changes:
         spec = spec.model_copy(update={"source": spec.source.model_copy(update={"image": changes[spec.source.image]})})
     elif spec.source.kind == "compose" and spec.source.compose:
-        compose = spec.source.compose
-        for old, new in changes.items():
-            compose = re.sub(rf"(image:\s*[\"']?){re.escape(old)}([\"']?\s*(?:#.*)?$)", rf"\g<1>{new}\g<2>", compose, flags=re.MULTILINE)
+        compose = retag(spec.source.compose, changes)
         spec = spec.model_copy(update={"source": spec.source.model_copy(update={"compose": compose})})
     panel.db.update("apps", app["id"], spec=deploy.store(panel, spec, options))
 
@@ -518,16 +535,17 @@ def after_deploy(panel: Any, app: dict, refreshed: bool) -> None:
 
 
 async def auto_update(panel: Any, config: dict, job: Any = None) -> list[str]:
-    """Aplikacje w trybie „auto”: po kolei, w jednym zadaniu; nieudane zostają z alertem o nieudanym wdrożeniu."""
+    """Aplikacje w trybie „auto”: po kolei, w jednym zadaniu; nieudane zostają z alertem o nieudanym wdrożeniu.
+    Zatrzymane czekają, bo aktualizacja by je włączyła."""
     from deployra_common.jobs import JobFailed
 
-    from . import alerts
+    from . import alerts, app_versions
     from .notify import Message
 
     todo = []
     for row in panel.db.fetchall("SELECT * FROM app_updates"):
         app = panel.db.get("apps", row["app_id"])
-        if app and app["status"] != "deploying" and policy(panel, app, config) == "auto" and not is_ignored(row):
+        if app and app["status"] not in ("deploying", "stopped", "paused") and policy(panel, app, config) == "auto" and not is_ignored(row) and not app_versions.is_pinned(panel, app):
             changes = plan(panel, app, row.get("items") or [], config, auto=True)
             if changes is not None:
                 todo.append((app, changes))

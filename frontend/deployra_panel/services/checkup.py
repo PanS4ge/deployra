@@ -79,7 +79,7 @@ async def _open_databases(panel: Any) -> tuple[list[str], list[str]]:
 async def run(panel: Any, *, https: bool) -> dict[str, Any]:
     """{checks: [{key, level, count, items, href}], silent: [węzły bez odpowiedzi]} — najpierw to, co do poprawy."""
     db, now = panel.db, time.time()
-    accounts = db.fetchall("SELECT totp_secret, scoped FROM users")
+    accounts = db.fetchall("SELECT totp_secret, email_2fa, scoped FROM users")
     tokens = db.fetchall("SELECT name, expires_at, last_used_at FROM api_tokens")
     live = [k for k in tokens if not k["expires_at"] or k["expires_at"] > now]
     backup = db.setting("backup_config") or {}
@@ -93,7 +93,7 @@ async def run(panel: Any, *, https: bool) -> dict[str, Any]:
         _check("databases", databases, "/nodes", "err"),
         _check("vulns", found["critical"], "/security", "err") if vulns.status(panel).get("scanned_at") else _check("scan", 1, "/security"),
         _check("https", 0 if https else 1, "/settings", "err"),
-        _check("twofa", sum(1 for a in accounts if not a["scoped"] and not a["totp_secret"]), "/settings/users"),
+        _check("twofa", sum(1 for a in accounts if not a["scoped"] and not a["totp_secret"] and not a["email_2fa"]), "/settings/users"),
         _check("backup", 0 if int(backup.get("auto_hours") or 0) > 0 else 1, "/settings/backup"),
         _check("volumes", [a["name"] for a in apps if a["id"] not in covered and _keeps_data(panel, a)], "/apps"),
         _check("sites", [d for s in plain for d in (s.get("domains") or [])[:1]], "/proxy/hosts"),

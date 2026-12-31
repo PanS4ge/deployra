@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import sys
 
 import uvicorn
@@ -26,7 +27,15 @@ def _banner(lines: list[str]) -> None:
     logger.opt(colors=True).info("<magenta>" + "═" * width + "</magenta>")
 
 
+def settle() -> None:
+    """Wczytanie bibliotek zostawia kilka MB śmieci, które Python trzymałby godzinami. To, co przetrwa, zostaje na zawsze,
+    więc odśmiecanie nie musi tego więcej przeglądać."""
+    gc.collect()
+    gc.freeze()
+
+
 def main() -> None:
+    settle()
     i18n.current.set(i18n.default_language())  # logi w języku DEPLOYRA_LANG
     config = Config()
     if config.fake_docker:
@@ -79,12 +88,12 @@ def main() -> None:
 
     app = create_app(ctx, bind_host=bind)
     if config.lite:
-        import gc
-
-        gc.collect()
         logger.info("Tryb Lite aktywny: oszczędzanie RAM-u i CPU")
+    import docker  # noqa: F401 — i tak zaraz będzie potrzebny; wczytany teraz nie zostawi po sobie śmieci
+
+    settle()
     logger.success(tr("node.log.api_listening", address=f"{bind}:{config.api_port}"))
-    uvicorn.run(app, host=bind, port=config.api_port, log_level="warning", proxy_headers=False, server_header=False)
+    uvicorn.run(app, host=bind, port=config.api_port, log_level="warning", access_log=False, proxy_headers=False, server_header=False)
 
 
 if __name__ == "__main__":

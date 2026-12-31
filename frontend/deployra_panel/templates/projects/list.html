@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_macros.html" import empty with context %}
+{% set may = has(user, P.ALLOW_DEPLOYMENT_MODIFICATIONS) %}
+{% block content %}
+<div class="stack" x-data="{ adding: false }">
+  {% if may %}<div class="row" style="justify-content: flex-end"><button type="button" class="btn primary" @click="adding = !adding; if (adding) $nextTick(() => document.getElementById('p-name').focus())"><i class="bi bi-plus-lg"></i> {{ t("projects.new") }}</button></div>
+  <form class="card" x-show="adding" x-cloak hx-post="/projects" hx-swap="none">
+    <div class="card-head"><h3>{{ t("projects.new") }}</h3></div>
+    <div class="card-body form-grid">{% set project = none %}{% include "projects/_form.html" %}
+      <div class="row full" style="justify-content: flex-end; grid-column: 1 / -1"><button class="btn primary"><i class="bi bi-check-lg"></i> {{ t("common.create") }}</button></div>
+    </div>
+  </form>{% endif %}
+  {% if items %}
+  <div class="grid grid-auto">
+    {% for p in items %}
+    {% set up = p.apps | selectattr("status", "equalto", "running") | list | length %}{% set bad = p.apps | selectattr("status", "equalto", "error") | list | length %}
+    <div class="card link project-card" style="--project: {{ p.hex }}">
+      <div class="card-head" style="gap: 10px"><span class="project-dot"></span><h3 class="trunc"><a class="card-link" href="/projects/{{ p.id }}">{{ p.name }}</a></h3>
+        {% if bad %}<span class="badge err">{{ t("projects.broken", count=bad) }}</span>{% elif p.apps %}<span class="badge {{ 'ok' if up == p.apps | length }}">{{ t("projects.running", up=up, all=p.apps | length) }}</span>{% endif %}
+      </div>
+      <div class="card-body stack" style="gap: 8px">
+        {% if p.note %}<div class="small dim project-note">{{ p.note }}</div>{% endif %}
+        <div class="small dim row" style="gap: 6px 14px">
+          <span><i class="bi bi-rocket-takeoff"></i> {{ t("projects.apps") }}: {{ p.apps | length }}</span>
+          {% if p.stacks %}<span><i class="bi bi-layers"></i> {{ t("projects.stacks") }}: {{ p.stacks }}</span>{% endif %}
+          {% if p.dbs %}<span><i class="bi bi-database"></i> {{ t("projects.dbs") }}: {{ p.dbs }}</span>{% endif %}
+          {% if p.members %}<span><i class="bi bi-people"></i> {{ t("projects.members") }}: {{ p.members }}</span>{% endif %}
+        </div>
+        {% if p.mem %}<div class="usage mono small"><i class="bi bi-cpu"></i> {{ "%.0f" | format(p.cpu) }}% <i class="bi bi-memory"></i> {{ p.mem | bytes }}</div>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card">{{ empty("folder2", t("projects.empty_title"), t("projects.empty_text")) }}</div>
+  {% endif %}
+</div>
+{% endblock %}

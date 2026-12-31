@@ -1,0 +1,66 @@
+{% extends "settings/_layout.html" %}
+{% from "_macros.html" import empty, field, toggle %}
+{% set on = conf.smtp_host %}
+{% macro security(name, value) -%}
+  <div class="field"><label for="f-{{ name }}">{{ t("mail.security") }}</label>
+    <select class="select" id="f-{{ name }}" name="{{ name }}" x-ref="{{ name }}">
+      {% for key, label in [("ssl", "SSL/TLS"), ("starttls", "STARTTLS"), ("none", t("mail.security_none"))] %}<option value="{{ key }}" {{ "selected" if value == key }}>{{ label }}</option>{% endfor %}
+    </select></div>
+{%- endmacro %}
+{% set quiet = 'autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"' | safe %}
+{% block settings %}
+{% for a in down %}<div class="callout err"><i class="bi bi-x-octagon"></i><div><b>{{ t("alerts.title.mail_down", name=a.target_name) }}</b><br>{{ a.message }}</div></div>{% endfor %}
+<form class="card" hx-post="/settings/mail/save" hx-swap="none" x-data="mailForm({{ presets | jsonattr }})">
+  <div class="card-head"><h3><i class="bi bi-envelope"></i> {{ t("mail.title") }}</h3><span class="spacer"></span>{% if on %}<span class="badge ok"><i class="bi bi-check2"></i> {{ t("mail.connected") }}</span>{% endif %}</div>
+  <div class="card-body stack">
+    <div class="small muted">{{ t("mail.intro") }}</div>
+    <div class="field"><label>{{ t("mail.preset") }}</label>
+      <div class="row" style="gap: 6px; flex-wrap: wrap">{% for key, p in presets.items() %}<button type="button" class="chip" @click="use('{{ key }}')">{{ p.name }}</button>{% endfor %}</div>
+      <div class="hint">{{ t("mail.preset_hint") }}</div></div>
+    <h4>{{ t("mail.smtp") }}</h4>
+    <div class="form-grid">
+      {{ field("smtp_host", t("mail.host"), conf.smtp_host, placeholder="smtp.example.com", required=True) }}
+      {{ field("smtp_port", t("mail.port"), conf.smtp_port or 465, type="number", attrs='min="1" max="65535"' | safe) }}
+      {{ security("smtp_security", conf.smtp_security or "ssl") }}
+      {{ field("smtp_username", t("mail.username"), conf.smtp_username, placeholder="panel@example.com", attrs=quiet) }}
+      {{ field("smtp_password", t("mail.password"), type="password", placeholder=t("apps.set_leave_empty") if on else "", attrs=quiet) }}
+      {{ field("sender", t("mail.sender"), conf.sender, type="email", placeholder="panel@example.com") }}
+      {{ field("sender_name", t("mail.sender_name"), conf.sender_name or "Deployra") }}
+    </div>
+    <h4>{{ t("mail.imap") }}</h4>
+    <div class="hint small muted">{{ t("mail.imap_hint") }}</div>
+    <div class="form-grid">
+      {{ field("imap_host", t("mail.host"), conf.imap_host, placeholder="imap.example.com") }}
+      {{ field("imap_port", t("mail.port"), conf.imap_port or 993, type="number", attrs='min="1" max="65535"' | safe) }}
+      {{ security("imap_security", conf.imap_security or "ssl") }}
+      {{ field("imap_username", t("mail.username"), conf.imap_username if conf.imap_username != conf.smtp_username else "", attrs=quiet) }}
+      {{ field("imap_password", t("mail.password"), type="password", placeholder=t("apps.set_leave_empty") if conf.imap_host else "", attrs=quiet) }}
+      {{ field("folder", t("mail.folder"), conf.folder or "INBOX") }}
+    </div>
+    <h4>{{ t("mail.options") }}</h4>
+    <div class="stack" style="gap: 8px">
+      {{ toggle("activation", t("mail.activation"), conf.get("activation", True), t("mail.activation_hint")) }}
+      {{ toggle("notices", t("mail.notices"), conf.get("notices", True)) }}
+      {{ toggle("reset", t("mail.reset"), conf.get("reset", False), t("mail.reset_hint")) }}
+    </div>
+    <div class="row" style="justify-content: flex-end; gap: 8px; flex-wrap: wrap">
+      {% if on %}<button type="button" class="btn ghost" hx-post="/settings/mail/delete" hx-params="none" hx-swap="none" hx-confirm="{{ t('mail.disconnect_confirm') }}" data-danger><i class="bi bi-plug"></i> {{ t("mail.disconnect") }}</button>
+      <button type="button" class="btn" hx-post="/settings/mail/test" hx-params="none" hx-swap="none"><span class="spin"></span><i class="bi bi-send"></i> {{ t("mail.try") }}</button>{% endif %}
+      <button class="btn primary"><span class="spin"></span><i class="bi bi-check2"></i> {{ t("mail.connect") }}</button>
+    </div>
+  </div>
+</form>
+
+<div class="card">
+  <div class="card-head"><h3><i class="bi bi-clock-history"></i> {{ t("mail.log") }}</h3></div>
+  {% if log %}
+  <div class="table-wrap"><table class="table"><tbody>
+    {% for m in log %}<tr>
+      <td><span class="badge {{ {'sent': 'ok', 'failed': 'err', 'bounced': 'warn'}[m.status] }}">{{ {"sent": t("mail.status.sent"), "failed": t("mail.status.failed"), "bounced": t("mail.status.bounced")}[m.status] }}</span></td>
+      <td><div class="name">{{ m.recipient }}</div><div class="small muted">{{ m.subject }}{% if m.error %} · {{ m.error }}{% endif %}</div></td>
+      <td class="small muted nowrap">{{ m.created_at | ago }}</td>
+    </tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}{{ empty("envelope", t("mail.log_none")) }}{% endif %}
+</div>
+{% endblock %}

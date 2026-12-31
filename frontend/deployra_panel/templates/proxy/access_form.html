@@ -32,6 +32,18 @@
         </div>
         <div class="hint">{{ t("access.login_users_hint") }}</div>
       </div>
+      {% set sso = acl.sso or {} %}
+      <div class="field" x-data="{ on: {{ 'true' if sso.providers else 'false' }} }">
+        <label>{{ t("sso.list_title") }}</label>
+        {% if providers %}
+        <div class="stack" style="gap: 8px" x-ref="box" @change="on = !!$refs.box.querySelector('input:checked')">{% for p in providers %}
+          <label class="check"><input type="checkbox" name="sso_providers" value="{{ p.id }}" {{ "checked" if p.id in (sso.providers or []) }}><span class="sw"></span><span><i class="bi bi-{{ p.icon }}"></i> {{ p.name }}</span></label>{% endfor %}
+        </div>
+        <div x-show="on" {% if not sso.providers %}x-cloak{% endif %} style="margin-top: 10px"><label for="sso-allow">{{ t("sso.list_allow") }}</label>
+          <textarea class="textarea" id="sso-allow" name="sso_allow" style="min-height: 80px" spellcheck="false" placeholder="jan@example.com&#10;@example.com">{{ (sso.allow or []) | join("\n") }}</textarea>
+          <div class="hint">{{ t("sso.list_hint") }}</div></div>
+        {% else %}<div class="hint">{{ t("sso.list_none") }}</div>{% endif %}
+      </div>
       <div class="field" style="max-width: 220px"><label>{{ t("access.session_hours") }}</label><input class="input" name="session_hours" type="number" min="1" max="720" value="{{ acl.session_hours or 12 }}"></div>
     </div></template>
     <template x-if="mode === 'basic'"><div class="field full">

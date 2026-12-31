@@ -104,6 +104,14 @@ class SignedClient:
         finally:
             await response.aclose()
 
+    async def download(self, path: str, file_path: str, *, timeout: float = 600.0) -> httpx.Headers:
+        """Duża odpowiedź prosto do pliku, żeby zrzut bazy nie musiał zmieścić się w pamięci."""
+        async with self.stream("GET", path, timeout=httpx.Timeout(10.0, read=timeout)) as response:
+            with open(file_path, "wb") as fh:
+                async for chunk in response.aiter_bytes(1 << 20):
+                    fh.write(chunk)
+            return response.headers
+
     async def upload_file(self, path: str, file_path: str, *, timeout: float = 600.0) -> Any:
         """Wysyła duży plik strumieniowo; podpis obejmuje skrót SHA-256 pliku."""
         digest = hashlib.sha256()
